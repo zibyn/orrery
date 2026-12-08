@@ -620,6 +620,28 @@ func TestVolumeRefusals(t *testing.T) {
 	}
 }
 
+// Past the largest file a Generation holds (manifest.MaxFileSize), truncate,
+// write and fallocate fail with EFBIG and leave the file as it was.
+func TestVolumeRefusesAFileOverTheMaxSize(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	ino := v.ino("f")
+	var attr fuse.AttrOut
+	if st := v.f.SetAttr(nil, &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{
+		InHeader: hdr(ino), Valid: fuse.FATTR_SIZE, Size: uint64(manifest.MaxFileSize) + 1}}, &attr); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("truncate past the max = %v", st)
+	}
+	if _, st := v.f.Write(nil, &fuse.WriteIn{InHeader: hdr(ino), Offset: uint64(manifest.MaxFileSize)}, []byte("y")); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("write past the max = %v", st)
+	}
+	if st := v.fallocate("f", 0, int(manifest.MaxFileSize), 1); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("fallocate past the max = %v", st)
+	}
+	if a := v.stat("f"); a.Size != 1 || v.read("f", 0, 10) != "x" {
+		t.Fatalf("f is %d bytes, %q after the refusals", a.Size, v.read("f", 0, 10))
+	}
+}
+
 // A FIFO is committed with its mode and owner, and the Generation mounted
 // again has it as a FIFO (runtime.md §17).
 func TestVolumeFIFOSurvivesARemount(t *testing.T) {

@@ -231,6 +231,9 @@ func (f *volumeFS) lockContent(ino uint64, exclusive bool, keep int64) (*vnode, 
 
 // truncate sets a file's size, copying up only the bytes it keeps.
 func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
+	if size > manifest.MaxFileSize {
+		return errno(syscall.EFBIG) // no Generation could hold it
+	}
 	n, unlock, st := f.lockContent(ino, true, size)
 	if !st.Ok() {
 		return st
@@ -765,6 +768,12 @@ func (f *volumeFS) Lseek(_ <-chan struct{}, in *fuse.LseekIn, out *fuse.LseekOut
 var writeAt = (*os.File).WriteAt
 
 func (f *volumeFS) Write(_ <-chan struct{}, in *fuse.WriteIn, data []byte) (uint32, fuse.Status) {
+	// Up to manifest.MaxFileSize a write is short, past it EFBIG, as at a
+	// file system's largest file.
+	if int64(in.Offset) >= manifest.MaxFileSize {
+		return 0, errno(syscall.EFBIG)
+	}
+	data = data[:min(int64(len(data)), manifest.MaxFileSize-int64(in.Offset))]
 	n, unlock, st := f.lockContent(in.NodeId, false, math.MaxInt64)
 	if !st.Ok() {
 		return 0, st
@@ -823,6 +832,9 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 	case 0, keep, punch | keep, zero, zero | keep:
 	default:
 		return errno(syscall.EOPNOTSUPP) // COLLAPSE_RANGE, INSERT_RANGE (§17)
+	}
+	if in.Offset+in.Length > uint64(manifest.MaxFileSize) {
+		return errno(syscall.EFBIG)
 	}
 	n, unlock, st := f.lockContent(in.NodeId, true, math.MaxInt64)
 	if !st.Ok() {
