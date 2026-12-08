@@ -43,7 +43,7 @@ func testInterval(env string, fallback time.Duration) time.Duration {
 type volumeMounter interface {
 	MountVolume(ctx context.Context, volume, head string) error
 	UnmountVolume(ctx context.Context, volume string) error
-	SealVolume(ctx context.Context, volume string) (resourcefs.Sealed, error)
+	SealVolume(ctx context.Context, volume string, taken func()) (resourcefs.Sealed, error)
 	SetVolumeUpload(ctx context.Context, volume, upload string, seq uint64) error
 	VolumeCommitted(ctx context.Context, volume, generation string, seq uint64) error
 }
@@ -282,7 +282,7 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 	if r.client == nil {
 		return errors.New("the Node is not connected")
 	}
-	s, err := r.volumes.SealVolume(ctx, volume)
+	s, err := r.volumes.SealVolume(ctx, volume, nil)
 	if err != nil {
 		return err
 	}
@@ -299,7 +299,7 @@ func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s 
 		if err := r.finishVolumeCommit(ctx, volume, s.Upload, s.UploadSeq); err != nil && !errors.Is(err, errUploadRefused) {
 			return err
 		}
-		if s, err = r.volumes.SealVolume(ctx, volume); err != nil {
+		if s, err = r.volumes.SealVolume(ctx, volume, nil); err != nil {
 			return err
 		}
 	}

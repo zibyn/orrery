@@ -31,6 +31,7 @@ type fakeVolumes struct {
 	committed []string
 	unmounted []string
 	onSeal    func() // runs as each seal is taken
+	onHash    func() // runs as each seal hashes, once taken is reported
 }
 
 func (f *fakeVolumes) MountVolume(context.Context, string, string) error { return nil }
@@ -42,12 +43,18 @@ func (f *fakeVolumes) UnmountVolume(_ context.Context, volume string) error {
 	return nil
 }
 
-func (f *fakeVolumes) SealVolume(context.Context, string) (resourcefs.Sealed, error) {
+func (f *fakeVolumes) SealVolume(_ context.Context, _ string, taken func()) (resourcefs.Sealed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seals++
 	if f.onSeal != nil {
 		f.onSeal()
+	}
+	if taken != nil {
+		taken()
+	}
+	if f.onHash != nil {
+		f.onHash()
 	}
 	return f.sealed, nil
 }

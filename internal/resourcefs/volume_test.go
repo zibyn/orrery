@@ -123,7 +123,7 @@ func (v vol) unlink(path string) {
 // target content-digest", and the manifest.
 func (v vol) seal() (Sealed, []string) {
 	v.t.Helper()
-	s, err := v.f.seal()
+	s, err := v.f.seal(nil)
 	if err != nil {
 		v.t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func treeLines(s Sealed) []string {
 func goSeal(v vol) <-chan Sealed {
 	sealed := make(chan Sealed, 1)
 	go func() {
-		s, err := v.f.seal()
+		s, err := v.f.seal(nil)
 		if err != nil {
 			v.t.Error(err)
 		}
@@ -496,7 +496,7 @@ func TestVolumeConcurrentIO(t *testing.T) {
 				return
 			default:
 			}
-			if _, err := v.f.seal(); err != nil {
+			if _, err := v.f.seal(nil); err != nil {
 				t.Error(err)
 				return
 			}
@@ -643,6 +643,27 @@ func TestVolumeRefusesAFileOverTheMaxSize(t *testing.T) {
 	}
 }
 
+// A seal reports its point in time once its tree snapshot is taken, before
+// it hashes a dirty file: a CommitSandbox's freeze waits only for that.
+func TestVolumeSealReportsItsSnapshotBeforeHashing(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	wait, release := holdSeal(v, "f")
+	taken, sealed := make(chan struct{}), make(chan struct{})
+	go func() {
+		v.f.seal(func() { close(taken) }) //nolint:errcheck // the test is the order
+		close(sealed)
+	}()
+	wait()
+	select {
+	case <-taken:
+	default:
+		t.Error("the seal hashed before it reported its snapshot")
+	}
+	release()
+	<-sealed
+}
+
 // A FIFO is committed with its mode and owner, and the Generation mounted
 // again has it as a FIFO (runtime.md §17).
 func TestVolumeFIFOSurvivesARemount(t *testing.T) {
@@ -675,7 +696,7 @@ func TestVolumeHandoverKeepsUncommittedState(t *testing.T) {
 	if err := v.f.pause(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.f.seal(); err != ErrHandedOver {
+	if _, err := v.f.seal(nil); err != ErrHandedOver {
 		t.Fatalf("a paused mount sealed: %v", err)
 	}
 	next, err := loadVolumeFS(v.f.dir, v.f.store, testLog())

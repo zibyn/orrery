@@ -129,7 +129,7 @@ func TestVolumeReplayDuringSealKeepsSyncedChanges(t *testing.T) {
 	v.fsync("large")
 	wait, release := holdSeal(v, "large")
 	sealed := make(chan struct{})
-	go func() { v.f.seal(); close(sealed) }() //nolint:errcheck // the dead daemon's
+	go func() { v.f.seal(nil); close(sealed) }() //nolint:errcheck // the dead daemon's
 	defer func() { release(); <-sealed }()
 	wait()
 	changeTree(v)
@@ -387,12 +387,12 @@ func TestVolumeCleanCopyStaysUntilACheckpointNamesIt(t *testing.T) {
 	// Each seal's checkpoint fails: a directory holds its name.
 	hashing = func(uint64) { os.Mkdir(v.f.wal.basePath(v.f.wal.curN), 0o700) } //nolint:errcheck // once per seal
 	t.Cleanup(func() { hashing = func(uint64) {} })
-	if _, err := v.f.seal(); err == nil {
+	if _, err := v.f.seal(nil); err == nil {
 		t.Fatal("the seal succeeded without its checkpoint")
 	}
 	v.create("g", "dirty") // the next seal hashes g, and finds f a clean copy
 	v.fsync("g")
-	if _, err := v.f.seal(); err == nil {
+	if _, err := v.f.seal(nil); err == nil {
 		t.Fatal("the seal succeeded without its checkpoint")
 	}
 	if got := crash(v).read("f", 0, 100); got != "content" {

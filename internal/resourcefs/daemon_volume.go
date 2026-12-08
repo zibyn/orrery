@@ -89,7 +89,7 @@ func (d *daemon) volumeCommand(req request, resp *response) error {
 	defer d.mu.Lock()
 	switch req.Op {
 	case "seal-volume":
-		s, err := mt.volume.seal()
+		s, err := mt.volume.seal(req.taken)
 		resp.Sealed = &s
 		return err
 	case "upload-volume":

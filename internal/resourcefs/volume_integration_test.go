@@ -91,7 +91,7 @@ func TestVolumeMountPOSIX(t *testing.T) {
 	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
 	lock.Close()
 
-	s, err := h.client().SealVolume(context.Background(), testVolume)
+	s, err := h.client().SealVolume(context.Background(), testVolume, nil)
 	must(err)
 	got := map[string]generation.Entry{}
 	for _, e := range s.Manifest.Entries {
@@ -178,7 +178,7 @@ func TestVolumeMountFUSEOps(t *testing.T) {
 	}
 	must(sparse.Close())
 
-	s, err := h.client().SealVolume(context.Background(), testVolume)
+	s, err := h.client().SealVolume(context.Background(), testVolume, nil)
 	must(err)
 	got := map[string]generation.Entry{}
 	for _, e := range s.Manifest.Entries {
@@ -231,7 +231,7 @@ func TestVolumeHandoverDuringWrites(t *testing.T) {
 	}()
 	time.Sleep(300 * time.Millisecond)
 	// One commit lands before the handovers; the rest stays uncommitted.
-	s, err := h.client().SealVolume(context.Background(), testVolume)
+	s, err := h.client().SealVolume(context.Background(), testVolume, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestVolumeHandoverDuringWrites(t *testing.T) {
 	if !bytes.Equal(got, log.Bytes()) {
 		t.Fatalf("open-log has %d bytes, want %d", len(got), log.Len())
 	}
-	after, err := h.client().SealVolume(context.Background(), testVolume)
+	after, err := h.client().SealVolume(context.Background(), testVolume, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestVolumeConcurrentIOAcrossCommits(t *testing.T) {
 				return
 			default:
 			}
-			s, err := h.client().SealVolume(ctx, testVolume)
+			s, err := h.client().SealVolume(ctx, testVolume, nil)
 			if err != nil {
 				t.Error(err)
 				return
@@ -438,7 +438,7 @@ func TestVolumeConcurrentIOAcrossCommits(t *testing.T) {
 	for w := range writers {
 		want[fmt.Sprintf("w%d", w)] = expected(w, rounds)
 	}
-	s, err := h.client().SealVolume(ctx, testVolume)
+	s, err := h.client().SealVolume(ctx, testVolume, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestVolumeDaemonCrashKeepsSyncedFiles(t *testing.T) {
 	h.socket = filepath.Join(h.root, "control-2.sock")
 	h.start(false)
 	h.waitServing()
-	s, err := h.client().SealVolume(context.Background(), testVolume)
+	s, err := h.client().SealVolume(context.Background(), testVolume, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

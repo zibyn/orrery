@@ -160,6 +160,9 @@ func (d *daemon) serveConn(conn *net.UnixConn) {
 		d.handOver(conn, reader)
 		return
 	}
+	if req.Taken {
+		req.taken = func() { json.NewEncoder(conn).Encode(response{Taken: true}) } //nolint:errcheck // the answer follows
+	}
 	var resp response
 	if err := d.command(req, &resp); err != nil {
 		resp.Error = err.Error()

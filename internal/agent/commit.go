@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -272,19 +273,10 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	if mode == commitRequested {
 		volumes = readVolumeRecord(r.dataRoot, id)
 	}
-	sealed := make([]resourcefs.Sealed, len(volumes))
-	var seal func() error
+	var seal func()
+	sealed := func() ([]resourcefs.Sealed, error) { return nil, nil }
 	if len(volumes) > 0 {
-		seal = func() error {
-			for i, v := range volumes {
-				s, err := r.volumes.SealVolume(ctx, v.ID)
-				if err != nil {
-					return fmt.Errorf("seal Volume %s: %w", v.ID, err)
-				}
-				sealed[i] = s
-			}
-			return nil
-		}
+		seal = func() { sealed = r.sealVolumes(ctx, volumes) }
 	}
 	scan, from, ok, err := r.takeFilesystem(id, target, table, mode, seal)
 	if err != nil {
@@ -295,12 +287,40 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 			return err
 		}
 	}
-	for i, v := range volumes {
-		if err := r.submitVolume(ctx, gen, v.ID, sealed[i]); err != nil {
-			return fmt.Errorf("commit Volume %s: %w", v.ID, err)
+	seals, err := sealed()
+	if err != nil {
+		return err
+	}
+	for i, s := range seals {
+		if err := r.submitVolume(ctx, gen, volumes[i].ID, s); err != nil {
+			return fmt.Errorf("commit Volume %s: %w", volumes[i].ID, err)
 		}
 	}
 	return nil
+}
+
+// sealVolumes seals each Volume and returns once every seal has taken its
+// point in time (runtime.md §17); wait returns the seals once their dirty
+// files are hashed, which a freeze need not wait for.
+func (r *Runtime) sealVolumes(ctx context.Context, volumes []volumeMount) (wait func() ([]resourcefs.Sealed, error)) {
+	sealed := make([]resourcefs.Sealed, len(volumes))
+	var taken sync.WaitGroup
+	var g errgroup.Group
+	for i, v := range volumes {
+		taken.Add(1)
+		done := sync.OnceFunc(taken.Done)
+		g.Go(func() error {
+			defer done() // a failed seal takes nothing
+			s, err := r.volumes.SealVolume(ctx, v.ID, done)
+			if err != nil {
+				return fmt.Errorf("seal Volume %s: %w", v.ID, err)
+			}
+			sealed[i] = s
+			return nil
+		})
+	}
+	taken.Wait()
+	return func() ([]resourcefs.Sealed, error) { return sealed, g.Wait() }
 }
 
 // submitFilesystem uploads what a scan took from the directory from and
@@ -343,7 +363,7 @@ func manifestDigest(encoded []byte) string {
 // (runtime.md §16). A running commit calls seal, if any, at its point in
 // time: inside the freeze, which an unchanged filesystem takes for the seal
 // alone, or right after a Local scan.
-func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode, seal func() error) (scan fsScan, from string, ok bool, err error) {
+func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode, seal func()) (scan fsScan, from string, ok bool, err error) {
 	if mode == commitStopped {
 		scan, err := scanFilesystem(target.root, target.kind, target.exclude, table.Files)
 		if err != nil {
@@ -365,9 +385,7 @@ func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTa
 	}
 	if target.cgroup == "" { // Local: no freeze, each file as it is when read
 		if seal != nil {
-			if err := seal(); err != nil {
-				return fsScan{}, "", false, err
-			}
+			seal()
 		}
 		if unchanged(scan) {
 			return fsScan{}, "", false, nil
@@ -400,7 +418,7 @@ func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTa
 // periodic round's skip (ok false) when copied. The freeze only seals the
 // Volumes, rescans and copies the changed files to staging; they are hashed
 // after the thaw.
-func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode, seal func() error) (fsScan, bool, error) {
+func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode, seal func()) (fsScan, bool, error) {
 	staging := stagingPath(r.dataRoot, id)
 	if err := os.RemoveAll(staging); err != nil {
 		return fsScan{}, false, err
@@ -429,15 +447,9 @@ func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[str
 		return fsScan{}, false, err
 	}
 	if seal != nil {
-		// shortcut: a seal hashes the Volume's dirty files before it returns, so a
-		// large dirty Volume lengthens the freeze; a daemon seal that answered
-		// once its tree snapshot is taken would not.
-		err = seal()
+		seal()
 	}
-	var scan fsScan
-	if err == nil {
-		scan, err = statFilesystem(target.root, target.kind, target.exclude, prev)
-	}
+	scan, err := statFilesystem(target.root, target.kind, target.exclude, prev)
 	if err == nil {
 		rels := make([]string, 0, len(scan.stale))
 		for _, i := range scan.stale {

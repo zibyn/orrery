@@ -476,8 +476,9 @@ var hashing = func(uint64) {}
 // dirty files; outside it, they are hashed into CAS objects in parallel,
 // each under its own content lock, so a write waits only for its own
 // frozen file, and hashes it itself if no worker has begun. A clean copy a
-// seal finds has gone a commit unwritten and is dropped.
-func (f *volumeFS) seal() (Sealed, error) {
+// seal finds has gone a commit unwritten and is dropped. taken, if set, runs
+// once the point in time is taken, before the hashing.
+func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	f.sealMu.Lock()
 	defer f.sealMu.Unlock()
 	// A dirty tree's seal starts a log segment, created off the tree lock.
@@ -517,6 +518,9 @@ func (f *volumeFS) seal() (Sealed, error) {
 		}
 	}
 	f.treeMu.Unlock()
+	if taken != nil {
+		taken()
+	}
 	var g errgroup.Group
 	g.SetLimit(min(runtime.NumCPU(), maxSealWorkers))
 	for _, z := range frozen {

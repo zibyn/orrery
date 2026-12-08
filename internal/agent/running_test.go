@@ -322,6 +322,27 @@ func TestCommitSandboxSealsTheVolumesInTheFreeze(t *testing.T) {
 	}
 }
 
+// A Volume's seal holds the freeze only until its point in time is taken:
+// it hashes the dirty files after the thaw.
+func TestCommitSandboxHashesTheVolumesAfterTheThaw(t *testing.T) {
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, _, vols, cgroup, id := commitSandboxRuntime(t, upper)
+	thawed := false
+	vols.onHash = func() {
+		for deadline := time.Now().Add(2 * time.Second); !thawed && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			state, _ := os.ReadFile(filepath.Join(cgroup, "cgroup.freeze"))
+			thawed = strings.TrimSpace(string(state)) == "0"
+		}
+	}
+	if err := rt.commitSandbox(context.Background(), id, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !thawed {
+		t.Fatal("the Volume was hashed inside the freeze")
+	}
+}
+
 // A CommitSandbox that finds the filesystem unchanged still seals the Volumes
 // inside a freeze: the Volumes and the filesystem stay one point in time.
 func TestCommitSandboxSealsAnUnchangedSandboxInTheFreeze(t *testing.T) {
