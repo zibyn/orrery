@@ -100,9 +100,12 @@ type volumeLog struct {
 	flushMu sync.Mutex
 	mu      sync.Mutex
 	open    map[int]*os.File
-	dirty   bool  // a segment was created since wal/ was synced
-	data    bool  // a write-cache file was created since data/ was synced
-	err     error // an append failed: no flush succeeds again
+	dirty   bool // a segment was created since wal/ was synced
+	data    bool // a write-cache file was created since data/ was synced
+	// err is an append's failure: no flush succeeds until a checkpoint after
+	// errSeg, the segment it failed in, has what the lost record had.
+	err    error
+	errSeg int
 	// freed are inodes freed by logged records; their write-cache files go
 	// once a flush has made those records durable.
 	freed map[uint64]*vnode
@@ -184,6 +187,7 @@ func (f *volumeFS) appendLog(r walRecord) {
 		if f.wal.err == nil {
 			f.wal.err = err
 		}
+		f.wal.errSeg = f.wal.curN
 		f.wal.mu.Unlock()
 	}
 }
@@ -296,6 +300,9 @@ func (f *volumeFS) checkpoint(n int, b walBase) error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.errSeg < n {
+		w.err = nil
+	}
 	for old, file := range w.open {
 		if old < n {
 			file.Close() //nolint:errcheck // superseded

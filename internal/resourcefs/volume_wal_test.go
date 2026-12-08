@@ -362,6 +362,22 @@ func TestVolumeFsyncWaitsForAFlushInHand(t *testing.T) {
 	<-done
 }
 
+// A failed append fails every fsync until a checkpoint taken after it is
+// durable: that checkpoint has the change the lost record had.
+func TestVolumeFailedAppendFailsFsyncsUntilACheckpoint(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.f.wal.cur.Close() //nolint:errcheck // the next append fails
+	v.create("f", "x")
+	if st := v.f.FsyncDir(nil, &fuse.FsyncIn{}); st.Ok() {
+		t.Fatal("an fsync after a failed append succeeded")
+	}
+	v.seal()
+	v.fsyncdir("")
+	if got := crash(v).read("f", 0, 10); got != "x" {
+		t.Fatalf("f reads %q after a crash", got)
+	}
+}
+
 // A seal drops a clean copy only once its own checkpoint is durable: while
 // no checkpoint names the copy's digests, the copy is the file's content.
 func TestVolumeCleanCopyStaysUntilACheckpointNamesIt(t *testing.T) {
