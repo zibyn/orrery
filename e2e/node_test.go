@@ -234,7 +234,9 @@ func ensureResourceFS(t *testing.T, dataRoot string) (control, presign string) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "resources", "*"))
-		for _, mount := range mounts {
+		// A Volume stays mounted when its Agent dies before stopping the Sandbox (a lost Node).
+		volumes, _ := filepath.Glob(filepath.Join(dataRoot, "volumes", "*", "mnt"))
+		for _, mount := range append(mounts, volumes...) {
 			_ = syscall.Unmount(mount, syscall.MNT_DETACH)
 		}
 		if t.Failed() {
