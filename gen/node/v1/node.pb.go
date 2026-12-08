@@ -1774,6 +1774,7 @@ type ControlMessage struct {
 	//	*ControlMessage_SandboxLinks
 	//	*ControlMessage_PublishSandbox
 	//	*ControlMessage_DropSandboxDisk
+	//	*ControlMessage_CommitSandbox
 	Message       isControlMessage_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1915,6 +1916,15 @@ func (x *ControlMessage) GetDropSandboxDisk() *DropSandboxDisk {
 	return nil
 }
 
+func (x *ControlMessage) GetCommitSandbox() *CommitSandbox {
+	if x != nil {
+		if x, ok := x.Message.(*ControlMessage_CommitSandbox); ok {
+			return x.CommitSandbox
+		}
+	}
+	return nil
+}
+
 type isControlMessage_Message interface {
 	isControlMessage_Message()
 }
@@ -1963,6 +1973,10 @@ type ControlMessage_DropSandboxDisk struct {
 	DropSandboxDisk *DropSandboxDisk `protobuf:"bytes,14,opt,name=drop_sandbox_disk,json=dropSandboxDisk,proto3,oneof"`
 }
 
+type ControlMessage_CommitSandbox struct {
+	CommitSandbox *CommitSandbox `protobuf:"bytes,15,opt,name=commit_sandbox,json=commitSandbox,proto3,oneof"`
+}
+
 func (*ControlMessage_HelloAck) isControlMessage_Message() {}
 
 func (*ControlMessage_CreateSandbox) isControlMessage_Message() {}
@@ -1984,6 +1998,8 @@ func (*ControlMessage_SandboxLinks) isControlMessage_Message() {}
 func (*ControlMessage_PublishSandbox) isControlMessage_Message() {}
 
 func (*ControlMessage_DropSandboxDisk) isControlMessage_Message() {}
+
+func (*ControlMessage_CommitSandbox) isControlMessage_Message() {}
 
 // SandboxLinks is every Sandbox Link with an end on this Node and both ends
 // addressed, sent whole whenever it changes (node-protocol.md, runtime.md
@@ -3306,6 +3322,78 @@ func (x *StopSandbox) GetGeneration() int64 {
 	return 0
 }
 
+// CommitSandbox commits a running Sandbox's filesystem and every Volume it
+// holds at one point in time (node-protocol.md, runtime.md §16, §17).
+// request is sandboxes.commit_requested; the command id derives from
+// (sandbox_id, request), and a success moves commit_done to request.
+type CommitSandbox struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CommandId     string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	SandboxId     string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	Generation    int64                  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	Request       int64                  `protobuf:"varint,4,opt,name=request,proto3" json:"request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommitSandbox) Reset() {
+	*x = CommitSandbox{}
+	mi := &file_node_v1_node_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitSandbox) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitSandbox) ProtoMessage() {}
+
+func (x *CommitSandbox) ProtoReflect() protoreflect.Message {
+	mi := &file_node_v1_node_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitSandbox.ProtoReflect.Descriptor instead.
+func (*CommitSandbox) Descriptor() ([]byte, []int) {
+	return file_node_v1_node_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *CommitSandbox) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *CommitSandbox) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *CommitSandbox) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *CommitSandbox) GetRequest() int64 {
+	if x != nil {
+		return x.Request
+	}
+	return 0
+}
+
 // DropSandboxDisk removes a deleted Sandbox's cached diff and container
 // snapshot from the Node it last ran on (runtime.md §16).
 type DropSandboxDisk struct {
@@ -3318,7 +3406,7 @@ type DropSandboxDisk struct {
 
 func (x *DropSandboxDisk) Reset() {
 	*x = DropSandboxDisk{}
-	mi := &file_node_v1_node_proto_msgTypes[46]
+	mi := &file_node_v1_node_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3330,7 +3418,7 @@ func (x *DropSandboxDisk) String() string {
 func (*DropSandboxDisk) ProtoMessage() {}
 
 func (x *DropSandboxDisk) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[46]
+	mi := &file_node_v1_node_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3343,7 +3431,7 @@ func (x *DropSandboxDisk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropSandboxDisk.ProtoReflect.Descriptor instead.
 func (*DropSandboxDisk) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{46}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DropSandboxDisk) GetCommandId() string {
@@ -3383,7 +3471,7 @@ type StartExec struct {
 
 func (x *StartExec) Reset() {
 	*x = StartExec{}
-	mi := &file_node_v1_node_proto_msgTypes[47]
+	mi := &file_node_v1_node_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3395,7 +3483,7 @@ func (x *StartExec) String() string {
 func (*StartExec) ProtoMessage() {}
 
 func (x *StartExec) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[47]
+	mi := &file_node_v1_node_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3408,7 +3496,7 @@ func (x *StartExec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartExec.ProtoReflect.Descriptor instead.
 func (*StartExec) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{47}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StartExec) GetCommandId() string {
@@ -3512,7 +3600,7 @@ type CancelExec struct {
 
 func (x *CancelExec) Reset() {
 	*x = CancelExec{}
-	mi := &file_node_v1_node_proto_msgTypes[48]
+	mi := &file_node_v1_node_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3524,7 +3612,7 @@ func (x *CancelExec) String() string {
 func (*CancelExec) ProtoMessage() {}
 
 func (x *CancelExec) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[48]
+	mi := &file_node_v1_node_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3537,7 +3625,7 @@ func (x *CancelExec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelExec.ProtoReflect.Descriptor instead.
 func (*CancelExec) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{48}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CancelExec) GetCommandId() string {
@@ -3571,7 +3659,7 @@ type OutputFrame struct {
 
 func (x *OutputFrame) Reset() {
 	*x = OutputFrame{}
-	mi := &file_node_v1_node_proto_msgTypes[49]
+	mi := &file_node_v1_node_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3583,7 +3671,7 @@ func (x *OutputFrame) String() string {
 func (*OutputFrame) ProtoMessage() {}
 
 func (x *OutputFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[49]
+	mi := &file_node_v1_node_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3596,7 +3684,7 @@ func (x *OutputFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputFrame.ProtoReflect.Descriptor instead.
 func (*OutputFrame) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{49}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *OutputFrame) GetSeq() int64 {
@@ -3651,7 +3739,7 @@ type OutputBatch struct {
 
 func (x *OutputBatch) Reset() {
 	*x = OutputBatch{}
-	mi := &file_node_v1_node_proto_msgTypes[50]
+	mi := &file_node_v1_node_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3663,7 +3751,7 @@ func (x *OutputBatch) String() string {
 func (*OutputBatch) ProtoMessage() {}
 
 func (x *OutputBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[50]
+	mi := &file_node_v1_node_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3676,7 +3764,7 @@ func (x *OutputBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputBatch.ProtoReflect.Descriptor instead.
 func (*OutputBatch) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{50}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *OutputBatch) GetExecId() string {
@@ -3703,7 +3791,7 @@ type OutputAck struct {
 
 func (x *OutputAck) Reset() {
 	*x = OutputAck{}
-	mi := &file_node_v1_node_proto_msgTypes[51]
+	mi := &file_node_v1_node_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3715,7 +3803,7 @@ func (x *OutputAck) String() string {
 func (*OutputAck) ProtoMessage() {}
 
 func (x *OutputAck) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[51]
+	mi := &file_node_v1_node_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3728,7 +3816,7 @@ func (x *OutputAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputAck.ProtoReflect.Descriptor instead.
 func (*OutputAck) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{51}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *OutputAck) GetExecId() string {
@@ -3760,7 +3848,7 @@ type HelloAck struct {
 
 func (x *HelloAck) Reset() {
 	*x = HelloAck{}
-	mi := &file_node_v1_node_proto_msgTypes[52]
+	mi := &file_node_v1_node_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3772,7 +3860,7 @@ func (x *HelloAck) String() string {
 func (*HelloAck) ProtoMessage() {}
 
 func (x *HelloAck) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[52]
+	mi := &file_node_v1_node_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3785,7 +3873,7 @@ func (x *HelloAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloAck.ProtoReflect.Descriptor instead.
 func (*HelloAck) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{52}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *HelloAck) GetAccepted() bool {
@@ -3820,7 +3908,7 @@ type EgressRules struct {
 
 func (x *EgressRules) Reset() {
 	*x = EgressRules{}
-	mi := &file_node_v1_node_proto_msgTypes[53]
+	mi := &file_node_v1_node_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3832,7 +3920,7 @@ func (x *EgressRules) String() string {
 func (*EgressRules) ProtoMessage() {}
 
 func (x *EgressRules) ProtoReflect() protoreflect.Message {
-	mi := &file_node_v1_node_proto_msgTypes[53]
+	mi := &file_node_v1_node_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3845,7 +3933,7 @@ func (x *EgressRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressRules.ProtoReflect.Descriptor instead.
 func (*EgressRules) Descriptor() ([]byte, []int) {
-	return file_node_v1_node_proto_rawDescGZIP(), []int{53}
+	return file_node_v1_node_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *EgressRules) GetAllow() []string {
@@ -3997,7 +4085,7 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"version_id\x18\x01 \x01(\tR\tversionId\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\tR\x06digest\x12!\n" +
 	"\ffrom_digests\x18\x03 \x03(\tR\vfromDigests\x12\x14\n" +
-	"\x05cause\x18\x04 \x01(\tR\x05cause\"\x8d\x06\n" +
+	"\x05cause\x18\x04 \x01(\tR\x05cause\"\xd5\x06\n" +
 	"\x0eControlMessage\x127\n" +
 	"\thello_ack\x18\x01 \x01(\v2\x18.orrery.node.v1.HelloAckH\x00R\bhelloAck\x12F\n" +
 	"\x0ecreate_sandbox\x18\x04 \x01(\v2\x1d.orrery.node.v1.CreateSandboxH\x00R\rcreateSandbox\x12@\n" +
@@ -4014,7 +4102,8 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"mesh_peers\x18\v \x01(\v2\x19.orrery.node.v1.MeshPeersH\x00R\tmeshPeers\x12C\n" +
 	"\rsandbox_links\x18\f \x01(\v2\x1c.orrery.node.v1.SandboxLinksH\x00R\fsandboxLinks\x12I\n" +
 	"\x0fpublish_sandbox\x18\r \x01(\v2\x1e.orrery.node.v1.PublishSandboxH\x00R\x0epublishSandbox\x12M\n" +
-	"\x11drop_sandbox_disk\x18\x0e \x01(\v2\x1f.orrery.node.v1.DropSandboxDiskH\x00R\x0fdropSandboxDiskB\t\n" +
+	"\x11drop_sandbox_disk\x18\x0e \x01(\v2\x1f.orrery.node.v1.DropSandboxDiskH\x00R\x0fdropSandboxDisk\x12F\n" +
+	"\x0ecommit_sandbox\x18\x0f \x01(\v2\x1d.orrery.node.v1.CommitSandboxH\x00R\rcommitSandboxB\t\n" +
 	"\amessageJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
 	"\"A\n" +
 	"\fSandboxLinks\x121\n" +
@@ -4128,7 +4217,16 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x03 \x01(\x03R\n" +
-	"generation\"O\n" +
+	"generation\"\x87\x01\n" +
+	"\rCommitSandbox\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x03R\n" +
+	"generation\x12\x18\n" +
+	"\arequest\x18\x04 \x01(\x03R\arequest\"O\n" +
 	"\x0fDropSandboxDisk\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x1d\n" +
@@ -4218,7 +4316,7 @@ func file_node_v1_node_proto_rawDescGZIP() []byte {
 }
 
 var file_node_v1_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_node_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
+var file_node_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
 var file_node_v1_node_proto_goTypes = []any{
 	(CapabilityValue)(0),             // 0: orrery.node.v1.CapabilityValue
 	(*GenerationChunk)(nil),          // 1: orrery.node.v1.GenerationChunk
@@ -4267,16 +4365,17 @@ var file_node_v1_node_proto_goTypes = []any{
 	(*ResourceMount)(nil),            // 44: orrery.node.v1.ResourceMount
 	(*Limits)(nil),                   // 45: orrery.node.v1.Limits
 	(*StopSandbox)(nil),              // 46: orrery.node.v1.StopSandbox
-	(*DropSandboxDisk)(nil),          // 47: orrery.node.v1.DropSandboxDisk
-	(*StartExec)(nil),                // 48: orrery.node.v1.StartExec
-	(*CancelExec)(nil),               // 49: orrery.node.v1.CancelExec
-	(*OutputFrame)(nil),              // 50: orrery.node.v1.OutputFrame
-	(*OutputBatch)(nil),              // 51: orrery.node.v1.OutputBatch
-	(*OutputAck)(nil),                // 52: orrery.node.v1.OutputAck
-	(*HelloAck)(nil),                 // 53: orrery.node.v1.HelloAck
-	(*EgressRules)(nil),              // 54: orrery.node.v1.EgressRules
-	nil,                              // 55: orrery.node.v1.StartExec.EnvEntry
-	nil,                              // 56: orrery.node.v1.StartExec.SecretEnvEntry
+	(*CommitSandbox)(nil),            // 47: orrery.node.v1.CommitSandbox
+	(*DropSandboxDisk)(nil),          // 48: orrery.node.v1.DropSandboxDisk
+	(*StartExec)(nil),                // 49: orrery.node.v1.StartExec
+	(*CancelExec)(nil),               // 50: orrery.node.v1.CancelExec
+	(*OutputFrame)(nil),              // 51: orrery.node.v1.OutputFrame
+	(*OutputBatch)(nil),              // 52: orrery.node.v1.OutputBatch
+	(*OutputAck)(nil),                // 53: orrery.node.v1.OutputAck
+	(*HelloAck)(nil),                 // 54: orrery.node.v1.HelloAck
+	(*EgressRules)(nil),              // 55: orrery.node.v1.EgressRules
+	nil,                              // 56: orrery.node.v1.StartExec.EnvEntry
+	nil,                              // 57: orrery.node.v1.StartExec.SecretEnvEntry
 }
 var file_node_v1_node_proto_depIdxs = []int32{
 	6,  // 0: orrery.node.v1.GenerationChunk.entries:type_name -> orrery.node.v1.ManifestEntry
@@ -4295,55 +4394,56 @@ var file_node_v1_node_proto_depIdxs = []int32{
 	20, // 13: orrery.node.v1.Capabilities.entries:type_name -> orrery.node.v1.CapabilityEntry
 	21, // 14: orrery.node.v1.Capabilities.gpus:type_name -> orrery.node.v1.GPU
 	0,  // 15: orrery.node.v1.CapabilityEntry.value:type_name -> orrery.node.v1.CapabilityValue
-	53, // 16: orrery.node.v1.ControlMessage.hello_ack:type_name -> orrery.node.v1.HelloAck
+	54, // 16: orrery.node.v1.ControlMessage.hello_ack:type_name -> orrery.node.v1.HelloAck
 	40, // 17: orrery.node.v1.ControlMessage.create_sandbox:type_name -> orrery.node.v1.CreateSandbox
 	46, // 18: orrery.node.v1.ControlMessage.stop_sandbox:type_name -> orrery.node.v1.StopSandbox
-	48, // 19: orrery.node.v1.ControlMessage.start_exec:type_name -> orrery.node.v1.StartExec
-	49, // 20: orrery.node.v1.ControlMessage.cancel_exec:type_name -> orrery.node.v1.CancelExec
+	49, // 19: orrery.node.v1.ControlMessage.start_exec:type_name -> orrery.node.v1.StartExec
+	50, // 20: orrery.node.v1.ControlMessage.cancel_exec:type_name -> orrery.node.v1.CancelExec
 	35, // 21: orrery.node.v1.ControlMessage.open_tunnel:type_name -> orrery.node.v1.OpenTunnel
 	32, // 22: orrery.node.v1.ControlMessage.build_snapshot:type_name -> orrery.node.v1.BuildSnapshot
 	29, // 23: orrery.node.v1.ControlMessage.mesh_peers:type_name -> orrery.node.v1.MeshPeers
 	27, // 24: orrery.node.v1.ControlMessage.sandbox_links:type_name -> orrery.node.v1.SandboxLinks
 	31, // 25: orrery.node.v1.ControlMessage.publish_sandbox:type_name -> orrery.node.v1.PublishSandbox
-	47, // 26: orrery.node.v1.ControlMessage.drop_sandbox_disk:type_name -> orrery.node.v1.DropSandboxDisk
-	28, // 27: orrery.node.v1.SandboxLinks.links:type_name -> orrery.node.v1.SandboxLink
-	30, // 28: orrery.node.v1.MeshPeers.peers:type_name -> orrery.node.v1.MeshPeer
-	33, // 29: orrery.node.v1.BuildSnapshot.contexts:type_name -> orrery.node.v1.BuildContext
-	34, // 30: orrery.node.v1.BuildSnapshot.secrets:type_name -> orrery.node.v1.BuildSecret
-	45, // 31: orrery.node.v1.BuildSnapshot.limits:type_name -> orrery.node.v1.Limits
-	36, // 32: orrery.node.v1.OpenTunnel.agent_http:type_name -> orrery.node.v1.AgentHTTP
-	37, // 33: orrery.node.v1.OpenTunnel.sandbox_port:type_name -> orrery.node.v1.SandboxPort
-	45, // 34: orrery.node.v1.CreateSandbox.limits:type_name -> orrery.node.v1.Limits
-	44, // 35: orrery.node.v1.CreateSandbox.resources:type_name -> orrery.node.v1.ResourceMount
-	43, // 36: orrery.node.v1.CreateSandbox.egress:type_name -> orrery.node.v1.EgressMode
-	41, // 37: orrery.node.v1.CreateSandbox.restore:type_name -> orrery.node.v1.RestoreGeneration
-	42, // 38: orrery.node.v1.CreateSandbox.volumes:type_name -> orrery.node.v1.VolumeMount
-	55, // 39: orrery.node.v1.StartExec.env:type_name -> orrery.node.v1.StartExec.EnvEntry
-	56, // 40: orrery.node.v1.StartExec.secret_env:type_name -> orrery.node.v1.StartExec.SecretEnvEntry
-	39, // 41: orrery.node.v1.StartExec.pty:type_name -> orrery.node.v1.PtySpec
-	50, // 42: orrery.node.v1.OutputBatch.frames:type_name -> orrery.node.v1.OutputFrame
-	54, // 43: orrery.node.v1.HelloAck.egress_rules:type_name -> orrery.node.v1.EgressRules
-	10, // 44: orrery.node.v1.Node.Redeem:input_type -> orrery.node.v1.RedeemRequest
-	12, // 45: orrery.node.v1.Node.Control:input_type -> orrery.node.v1.AgentMessage
-	51, // 46: orrery.node.v1.Node.ExecOutput:input_type -> orrery.node.v1.OutputBatch
-	38, // 47: orrery.node.v1.Node.Tunnel:input_type -> orrery.node.v1.TunnelFrame
-	8,  // 48: orrery.node.v1.Node.Presign:input_type -> orrery.node.v1.PresignRequest
-	5,  // 49: orrery.node.v1.Node.SubmitManifest:input_type -> orrery.node.v1.ManifestChunk
-	1,  // 50: orrery.node.v1.Node.SubmitGeneration:input_type -> orrery.node.v1.GenerationChunk
-	3,  // 51: orrery.node.v1.Node.CommitGeneration:input_type -> orrery.node.v1.CommitGenerationRequest
-	11, // 52: orrery.node.v1.Node.Redeem:output_type -> orrery.node.v1.RedeemResponse
-	26, // 53: orrery.node.v1.Node.Control:output_type -> orrery.node.v1.ControlMessage
-	52, // 54: orrery.node.v1.Node.ExecOutput:output_type -> orrery.node.v1.OutputAck
-	38, // 55: orrery.node.v1.Node.Tunnel:output_type -> orrery.node.v1.TunnelFrame
-	9,  // 56: orrery.node.v1.Node.Presign:output_type -> orrery.node.v1.PresignResponse
-	7,  // 57: orrery.node.v1.Node.SubmitManifest:output_type -> orrery.node.v1.ManifestAck
-	2,  // 58: orrery.node.v1.Node.SubmitGeneration:output_type -> orrery.node.v1.GenerationAck
-	4,  // 59: orrery.node.v1.Node.CommitGeneration:output_type -> orrery.node.v1.CommitGenerationResponse
-	52, // [52:60] is the sub-list for method output_type
-	44, // [44:52] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	48, // 26: orrery.node.v1.ControlMessage.drop_sandbox_disk:type_name -> orrery.node.v1.DropSandboxDisk
+	47, // 27: orrery.node.v1.ControlMessage.commit_sandbox:type_name -> orrery.node.v1.CommitSandbox
+	28, // 28: orrery.node.v1.SandboxLinks.links:type_name -> orrery.node.v1.SandboxLink
+	30, // 29: orrery.node.v1.MeshPeers.peers:type_name -> orrery.node.v1.MeshPeer
+	33, // 30: orrery.node.v1.BuildSnapshot.contexts:type_name -> orrery.node.v1.BuildContext
+	34, // 31: orrery.node.v1.BuildSnapshot.secrets:type_name -> orrery.node.v1.BuildSecret
+	45, // 32: orrery.node.v1.BuildSnapshot.limits:type_name -> orrery.node.v1.Limits
+	36, // 33: orrery.node.v1.OpenTunnel.agent_http:type_name -> orrery.node.v1.AgentHTTP
+	37, // 34: orrery.node.v1.OpenTunnel.sandbox_port:type_name -> orrery.node.v1.SandboxPort
+	45, // 35: orrery.node.v1.CreateSandbox.limits:type_name -> orrery.node.v1.Limits
+	44, // 36: orrery.node.v1.CreateSandbox.resources:type_name -> orrery.node.v1.ResourceMount
+	43, // 37: orrery.node.v1.CreateSandbox.egress:type_name -> orrery.node.v1.EgressMode
+	41, // 38: orrery.node.v1.CreateSandbox.restore:type_name -> orrery.node.v1.RestoreGeneration
+	42, // 39: orrery.node.v1.CreateSandbox.volumes:type_name -> orrery.node.v1.VolumeMount
+	56, // 40: orrery.node.v1.StartExec.env:type_name -> orrery.node.v1.StartExec.EnvEntry
+	57, // 41: orrery.node.v1.StartExec.secret_env:type_name -> orrery.node.v1.StartExec.SecretEnvEntry
+	39, // 42: orrery.node.v1.StartExec.pty:type_name -> orrery.node.v1.PtySpec
+	51, // 43: orrery.node.v1.OutputBatch.frames:type_name -> orrery.node.v1.OutputFrame
+	55, // 44: orrery.node.v1.HelloAck.egress_rules:type_name -> orrery.node.v1.EgressRules
+	10, // 45: orrery.node.v1.Node.Redeem:input_type -> orrery.node.v1.RedeemRequest
+	12, // 46: orrery.node.v1.Node.Control:input_type -> orrery.node.v1.AgentMessage
+	52, // 47: orrery.node.v1.Node.ExecOutput:input_type -> orrery.node.v1.OutputBatch
+	38, // 48: orrery.node.v1.Node.Tunnel:input_type -> orrery.node.v1.TunnelFrame
+	8,  // 49: orrery.node.v1.Node.Presign:input_type -> orrery.node.v1.PresignRequest
+	5,  // 50: orrery.node.v1.Node.SubmitManifest:input_type -> orrery.node.v1.ManifestChunk
+	1,  // 51: orrery.node.v1.Node.SubmitGeneration:input_type -> orrery.node.v1.GenerationChunk
+	3,  // 52: orrery.node.v1.Node.CommitGeneration:input_type -> orrery.node.v1.CommitGenerationRequest
+	11, // 53: orrery.node.v1.Node.Redeem:output_type -> orrery.node.v1.RedeemResponse
+	26, // 54: orrery.node.v1.Node.Control:output_type -> orrery.node.v1.ControlMessage
+	53, // 55: orrery.node.v1.Node.ExecOutput:output_type -> orrery.node.v1.OutputAck
+	38, // 56: orrery.node.v1.Node.Tunnel:output_type -> orrery.node.v1.TunnelFrame
+	9,  // 57: orrery.node.v1.Node.Presign:output_type -> orrery.node.v1.PresignResponse
+	7,  // 58: orrery.node.v1.Node.SubmitManifest:output_type -> orrery.node.v1.ManifestAck
+	2,  // 59: orrery.node.v1.Node.SubmitGeneration:output_type -> orrery.node.v1.GenerationAck
+	4,  // 60: orrery.node.v1.Node.CommitGeneration:output_type -> orrery.node.v1.CommitGenerationResponse
+	53, // [53:61] is the sub-list for method output_type
+	45, // [45:53] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_node_v1_node_proto_init() }
@@ -4374,19 +4474,20 @@ func file_node_v1_node_proto_init() {
 		(*ControlMessage_SandboxLinks)(nil),
 		(*ControlMessage_PublishSandbox)(nil),
 		(*ControlMessage_DropSandboxDisk)(nil),
+		(*ControlMessage_CommitSandbox)(nil),
 	}
 	file_node_v1_node_proto_msgTypes[34].OneofWrappers = []any{
 		(*OpenTunnel_AgentHttp)(nil),
 		(*OpenTunnel_SandboxPort)(nil),
 	}
-	file_node_v1_node_proto_msgTypes[49].OneofWrappers = []any{}
+	file_node_v1_node_proto_msgTypes[50].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_v1_node_proto_rawDesc), len(file_node_v1_node_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   56,
+			NumMessages:   57,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

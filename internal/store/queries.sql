@@ -532,6 +532,27 @@ SET conditions = $3, updated_at = now()
 WHERE id = $1 AND generation = $2 AND state = 'ready'
   AND conditions IS DISTINCT FROM $3;
 
+-- RequestSandboxCommit numbers one POST /sandboxes/{id}/commit of a ready
+-- Sandbox (api.md §3). A request carrying the last keyed request's
+-- Idempotency-Key matches no row: it is a replay.
+-- name: RequestSandboxCommit :one
+UPDATE sandboxes
+SET commit_requested = commit_requested + 1,
+    commit_idempotency_key = COALESCE(sqlc.narg('idempotency_key')::text, commit_idempotency_key),
+    updated_at = now()
+WHERE id = $1 AND state = 'ready'
+  AND (sqlc.narg('idempotency_key')::text IS NULL
+       OR commit_idempotency_key IS DISTINCT FROM sqlc.narg('idempotency_key')::text)
+RETURNING *;
+
+-- AdvanceSandboxCommit records a CommandResult of CommitSandbox from the
+-- Sandbox's Node: every request up to request is committed (node-protocol.md).
+-- name: AdvanceSandboxCommit :execrows
+UPDATE sandboxes
+SET commit_done = sqlc.arg('request'), updated_at = now()
+WHERE id = $1 AND node_id = $2 AND state = 'ready'
+  AND commit_done < sqlc.arg('request') AND commit_requested >= sqlc.arg('request');
+
 -- name: MarkSandboxRuntimeLost :execrows
 UPDATE sandboxes
 SET state = 'stopped', cause = $3, conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now()

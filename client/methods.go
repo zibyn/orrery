@@ -489,6 +489,14 @@ func (c *Client) StopSandbox(ctx context.Context, id string) (*Sandbox, error) {
 	return c.sandboxAction(ctx, id, "stop")
 }
 
+// CommitSandbox requests a commit of a ready Sandbox's filesystem and
+// Volumes off its Node; GetSandbox with waitFor "committed" waits for it.
+func (c *Client) CommitSandbox(ctx context.Context, id, idempotencyKey string) (*Sandbox, error) {
+	var out Sandbox
+	err := c.do(ctx, http.MethodPost, "/api/v1/sandboxes/"+url.PathEscape(id)+"/commit", nil, nil, &out, idempotencyKey)
+	return &out, err
+}
+
 func (c *Client) sandboxAction(ctx context.Context, id, action string) (*Sandbox, error) {
 	path := "/api/v1/sandboxes/" + url.PathEscape(id)
 	method := http.MethodDelete

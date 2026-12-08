@@ -41,7 +41,7 @@ func TestToolListIsFixedAndComplete(t *testing.T) {
 	want := []string{
 		"exec_cancel", "exec_output", "exec_run", "file_delete", "file_list",
 		"file_mkdir", "file_move", "file_read", "file_stat", "file_write",
-		"port_url", "sandbox_create", "sandbox_delete", "sandbox_get",
+		"port_url", "sandbox_commit", "sandbox_create", "sandbox_delete", "sandbox_get",
 		"sandbox_list", "sandbox_start", "sandbox_stop",
 	}
 	result, err := cs.ListTools(context.Background(), nil)

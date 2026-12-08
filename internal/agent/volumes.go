@@ -281,8 +281,16 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 	if err != nil {
 		return err
 	}
+	return r.submitVolume(ctx, gen, volume, s)
+}
+
+// submitVolume uploads a seal and makes it the Volume's head.
+func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed) error {
 	if s.Upload != "" {
 		// A commit whose reply was lost: retry it before building on it.
+		// shortcut: the reseal is taken now, after CommitSandbox's freeze;
+		// rare (a lost reply), and the Volume is still committed whole.
+		var err error
 		if err := r.finishVolumeCommit(ctx, volume, s.Upload, s.UploadSeq); err != nil && !errors.Is(err, errUploadRefused) {
 			return err
 		}

@@ -209,6 +209,27 @@ func TestSandboxCreateWaitsForReady(t *testing.T) {
 	}
 }
 
+func TestSandboxCommitWaitsForCommitted(t *testing.T) {
+	api := fakeAPI(t)
+	var posted bool
+	api.handle("POST", "/api/v1/sandboxes/sb-1/commit", func(w http.ResponseWriter, r *http.Request) {
+		posted = true
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": "sb-1", "name": "one", "runtime": "container", "state": "ready", "commit_pending": true})
+	})
+	api.handle("GET", "/api/v1/sandboxes/sb-1", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("wait_for"); got != "committed" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_request", "detail": "wait_for = " + got})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": "sb-1", "name": "one", "runtime": "container", "state": "ready", "commit_pending": false})
+	})
+	cs := connect(t, clientAPI(api))
+	body := structured(t, callTool(t, cs, "sandbox_commit", map[string]any{"sandbox_id": "sb-1"}))
+	if !posted || body["commit_pending"] != false {
+		t.Fatalf("posted=%v commit_pending=%v, want the commit requested and waited for", posted, body["commit_pending"])
+	}
+}
+
 func TestSandboxGetSendsWaitFor(t *testing.T) {
 	api := fakeAPI(t)
 	var waited string

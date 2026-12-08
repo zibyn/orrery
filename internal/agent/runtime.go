@@ -90,6 +90,8 @@ type Runtime struct {
 	runningLoops runningLoops
 	// commitLocks holds each Sandbox's commitLock.
 	commitLocks sync.Map
+	// commitRequests is each Sandbox's last CommitSandbox request committed.
+	commitRequests sync.Map
 
 	registryMu sync.Mutex
 	registry   *registry.Credential

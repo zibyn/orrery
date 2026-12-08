@@ -90,6 +90,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, "/sandboxes/{id}", "user", "getSandbox", "Get a Sandbox", "", "Sandbox", []string{"wait_for"}, http.StatusOK, s.handleGetSandbox},
 		{http.MethodDelete, "/sandboxes/{id}", "user", "deleteSandbox", "Delete a Sandbox", "", "Sandbox", nil, http.StatusAccepted, s.handleDeleteSandbox},
 		{http.MethodPost, "/sandboxes/{id}/publish", "user", "publishSandbox", "Publish a path of a ready Sandbox as a Resource version", "PublishRequest", "ResourceVersion", nil, http.StatusAccepted, s.handlePublishSandbox},
+		{http.MethodPost, "/sandboxes/{id}/commit", "user", "commitSandbox", "Commit a ready Sandbox's filesystem and Volumes off its Node", "", "Sandbox", nil, http.StatusAccepted, s.handleCommitSandbox},
 		{http.MethodPost, "/sandboxes/{id}/start", "user", "startSandbox", "Start a Sandbox", "", "Sandbox", nil, http.StatusAccepted, s.handleStartSandbox},
 		{http.MethodPost, "/sandboxes/{id}/stop", "user", "stopSandbox", "Stop a Sandbox", "", "Sandbox", nil, http.StatusAccepted, s.handleStopSandbox},
 		{http.MethodPost, "/sandboxes/{id}/execs", "user", "createExec", "Run a command in a Sandbox", "CreateExecRequest", "Exec", nil, http.StatusCreated, s.handleCreateExec},

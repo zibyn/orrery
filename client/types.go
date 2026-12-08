@@ -372,6 +372,7 @@ type Sandbox struct {
 	IdleStop      int32             `json:"idle_stop"`
 	Volumes       []SandboxVolume   `json:"volumes"`
 	Conditions    []string          `json:"conditions"`
+	CommitPending bool              `json:"commit_pending"`
 	QueuePosition *int64            `json:"queue_position,omitempty"`
 	BlockedReason *string           `json:"blocked_reason,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
