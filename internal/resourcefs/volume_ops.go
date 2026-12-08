@@ -92,11 +92,14 @@ func (f *volumeFS) dirNode(ino uint64) (*vnode, fuse.Status) {
 	return n, fuse.OK
 }
 
+// nameMax is NAME_MAX: a longer name is ENAMETOOLONG, looked up or made.
+const nameMax = 255
+
 func validName(name string) fuse.Status {
 	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
 		return fuse.EINVAL
 	}
-	if len(name) > 255 {
+	if len(name) > nameMax {
 		return errno(syscall.ENAMETOOLONG)
 	}
 	return fuse.OK
@@ -109,6 +112,9 @@ func (f *volumeFS) Lookup(_ <-chan struct{}, h *fuse.InHeader, name string, out 
 	parent, st := f.dirNode(h.NodeId)
 	if !st.Ok() {
 		return st
+	}
+	if len(name) > nameMax {
+		return errno(syscall.ENAMETOOLONG)
 	}
 	d, ok := parent.index()[name]
 	if !ok {

@@ -614,6 +614,10 @@ func TestVolumeRefusals(t *testing.T) {
 	if _, lines := v.seal(); contains(lines, "sock socket 600 ") {
 		t.Fatal("a socket was committed")
 	}
+	h := hdr(rootID)
+	if st := v.f.Lookup(nil, &h, strings.Repeat("n", 256), &out); st != fuse.Status(syscall.ENAMETOOLONG) {
+		t.Fatalf("lookup of a name over NAME_MAX = %v", st)
+	}
 }
 
 // A FIFO is committed with its mode and owner, and the Generation mounted

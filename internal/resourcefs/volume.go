@@ -809,5 +809,5 @@ func (f *volumeFS) statfs(out *fuse.StatfsOut) {
 	f.treeMu.Lock()
 	out.Files = uint64(len(f.st.Nodes))
 	f.treeMu.Unlock()
-	out.Ffree, out.NameLen = 1<<32, 255
+	out.Ffree, out.NameLen = 1<<32, nameMax
 }
