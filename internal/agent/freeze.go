@@ -38,7 +38,7 @@ func stagingPath(dataRoot string, id uuid.UUID) string {
 // reports it frozen (runtime.md §16); runc and runsc both put the whole
 // Sandbox in it. The returned thaw must run whatever happens next.
 func freezeCgroup(dir string) (thaw func() error, err error) {
-	thaw = func() error { return os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte("0"), 0o644) }
+	thaw = func() error { return thawCgroup(dir) }
 	if err := os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte("1"), 0o644); err != nil {
 		return nil, fmt.Errorf("freeze %s: %w", dir, err)
 	}
@@ -54,6 +54,10 @@ func freezeCgroup(dir string) (thaw func() error, err error) {
 			return nil, errors.Join(fmt.Errorf("freeze %s: %w", dir, err), thaw())
 		}
 	}
+}
+
+func thawCgroup(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.freeze"), []byte("0"), 0o644)
 }
 
 // canReflink tries FICLONE of src into dir, the commit's first file: the

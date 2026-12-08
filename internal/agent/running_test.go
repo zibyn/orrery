@@ -357,3 +357,27 @@ func TestCommitSandboxRefusesAStoppedSandbox(t *testing.T) {
 		t.Fatalf("%d submits, want none", len(f.submitted))
 	}
 }
+
+// An Agent that reconnects while a running commit holds a Sandbox frozen
+// leaves it to that commit to thaw; a cgroup no commit holds, left frozen by
+// an Agent that died mid-commit, is thawed.
+func TestResumeThawsOnlyACgroupNoCommitHolds(t *testing.T) {
+	cgroup := t.TempDir()
+	freeze := filepath.Join(cgroup, "cgroup.freeze")
+	writeTestFile(t, freeze, "1", 0o644)
+	rt, _, _ := newRunningRuntime(t, commitTarget{root: t.TempDir(), kind: generation.KindDiff, cgroup: cgroup})
+	id := uuid.New()
+	rt.track(id, 1)
+	t.Cleanup(func() { rt.stopRunningCommits(id) })
+	lock := rt.commitLock(id)
+	lock.Lock()
+	rt.resumeRunningCommits(context.Background())
+	if state, _ := os.ReadFile(freeze); string(state) != "1" {
+		t.Fatalf("cgroup.freeze = %q under a commit in hand, want it left frozen", state)
+	}
+	lock.Unlock()
+	rt.resumeRunningCommits(context.Background())
+	if state, _ := os.ReadFile(freeze); string(state) != "0" {
+		t.Fatalf("cgroup.freeze = %q with no commit in hand, want it thawed", state)
+	}
+}

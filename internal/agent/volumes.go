@@ -231,17 +231,21 @@ func (r *Runtime) stopRunningCommits(id uuid.UUID) {
 }
 
 // resumeRunningCommits restarts the loops of Sandboxes adopted after an
-// Agent restart, thawing a cgroup the previous Agent died with frozen.
+// Agent restart or reconnect, thawing a cgroup the previous Agent died with
+// frozen; one a running commit holds is that commit's to thaw.
 func (r *Runtime) resumeRunningCommits(ctx context.Context) {
 	for id, generation := range r.managedSnapshot() {
 		sandboxID, err := uuid.Parse(id)
 		if err != nil {
 			continue
 		}
-		if target, ok, err := r.driver.commitTarget(ctx, sandboxID); err == nil && ok && target.cgroup != "" {
-			if err := os.WriteFile(filepath.Join(target.cgroup, "cgroup.freeze"), []byte("0"), 0o644); err != nil {
-				slog.Warn("thaw the Sandbox cgroup", "sandbox_id", sandboxID, "error", err)
+		if lock := r.commitLock(sandboxID); lock.TryLock() {
+			if target, ok, err := r.driver.commitTarget(ctx, sandboxID); err == nil && ok && target.cgroup != "" {
+				if err := thawCgroup(target.cgroup); err != nil {
+					slog.Warn("thaw the Sandbox cgroup", "sandbox_id", sandboxID, "error", err)
+				}
 			}
+			lock.Unlock()
 		}
 		r.startRunningCommits(sandboxID, generation)
 	}
