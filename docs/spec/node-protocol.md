@@ -93,7 +93,7 @@ Agent 推送 `OutputBatch{exec_id, frames[{seq, stream, data}], sandbox_id}`。`
 
 Gateway 需要访问某个 Node 时，Control Plane 先在 `Control` 上下发 `OpenTunnel`，Agent 再用同一个 `tunnel_id` 发起一条 `Tunnel` 流作为回拨。之后的 `TunnelFrame{tunnel_id?, data}` 都只承载原始字节。
 
-- `agent_http`：隧道另一端是 Agent 的内部 HTTP 接口。文件 API 和 PTY WebSocket 由 Gateway 原样反向代理过去。这个接口不对外，只能通过隧道访问。
+- `agent_http`：隧道另一端是 Agent 的内部 HTTP 接口。文件 API 和 PTY WebSocket 由 Gateway 原样反向代理过去。这个接口不对外，只能通过隧道访问。PTY 在 Agent 上的路径从 minor 7 起是 `/sandboxes/{sandbox_id}/execs/{id}/pty`，Agent 只在这个 Sandbox 的 run 目录里找记录；对 minor 7 以下的 Agent，Control Plane 仍用 `/execs/{id}/pty`（ADR-0014）。minor 7 同时给 `CancelExec`、`OutputBatch`、`ExecObserved` 加了 `sandbox_id`。
 - `sandbox_port`：Sandbox 里的 Supervisor 经运行目录上的 unix socket 转到 `127.0.0.1:PORT`，Agent 连这个 socket，不进入 Sandbox 的网络命名空间（`runtime.md` §14，ADR-0026）。用于端口转发。
 
 这样文件、PTY 和端口共用一种机制，不必在 Protobuf 里各自定义消息（ADR-0018）。

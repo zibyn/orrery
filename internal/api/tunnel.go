@@ -122,6 +122,11 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		writeProblem(w, "unavailable", "the Sandbox's Node is not connected")
 		return
 	}
+	node, err := s.q.GetNode(r.Context(), *row.SandboxNodeID)
+	if err != nil {
+		writeProblem(w, "unavailable", "the Sandbox's Node is not connected")
+		return
+	}
 	// A PTY attachment is data-plane activity (ADR-0015).
 	s.activity.begin(e.SandboxID)
 	defer s.activity.end(e.SandboxID)
@@ -130,7 +135,21 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		return
 	}
 	defer conn.Close() //nolint:errcheck // closes whichever copy is still running
-	proxyPTY(w, r, conn, e.SandboxID)
+	proxyPTY(w, r, conn, ptyAgentPath(node.ProtoMinor, e.SandboxID, r.PathValue("id")))
+}
+
+// ptySandboxPathMinor is the protocol minor whose Agent serves a PTY attach
+// at /sandboxes/{sandbox}/execs/{id}/pty.
+const ptySandboxPathMinor = 7
+
+// ptyAgentPath is the Agent's PTY route. From ptySandboxPathMinor on it names
+// the Exec's Sandbox, whose run directory alone holds the record; an older
+// Agent only serves /execs/{id}/pty (ADR-0014).
+func ptyAgentPath(agentMinor *int32, sandboxID uuid.UUID, execID string) string {
+	if agentMinor == nil || *agentMinor < ptySandboxPathMinor {
+		return "/execs/" + execID + "/pty"
+	}
+	return "/sandboxes/" + sandboxID.String() + "/execs/" + execID + "/pty"
 }
 
 // handlePortTunnel is the Gateway end of
@@ -255,10 +274,9 @@ func appCookies(values []string) string {
 }
 
 // proxyPTY forwards the upgrade request and then copies raw bytes (ADR-0018).
-// The Agent finds the record only in the Exec's own Sandbox.
-func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn, sandboxID uuid.UUID) {
+func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn, agentPath string) {
 	forward := forwardedRequest(r, false)
-	forward.URL.Path = "/sandboxes/" + sandboxID.String() + "/execs/" + r.PathValue("id") + "/pty"
+	forward.URL.Path = agentPath
 	proxyUpgrade(w, tunnelConn, forward)
 }
 
