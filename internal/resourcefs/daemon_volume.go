@@ -33,6 +33,18 @@ func (d *daemon) volumeCommand(req request, resp *response) error {
 		return fmt.Errorf("invalid Volume %q", req.Volume)
 	}
 	mt, mounted := d.volumes[req.Volume]
+	if !mounted && req.Op != "unmount-volume" && hasLog(d.volumeDir(req.Volume)) {
+		// A crashed daemon's or a rebooted Node's Volume: rebuilt from its
+		// metadata log before anything else (runtime.md §17).
+		fs, err := replayVolumeFS(req.Volume, d.volumeDir(req.Volume), d.store, d.cfg.Log)
+		if err == nil {
+			err = d.serveVolume(req.Volume, fs)
+		}
+		if err != nil && !errors.Is(err, errNoLog) {
+			return fmt.Errorf("replay Volume %s: %w", req.Volume, err)
+		}
+		mt, mounted = d.volumes[req.Volume]
+	}
 	switch req.Op {
 	case "mount-volume":
 		if mounted {
@@ -57,12 +69,14 @@ func (d *daemon) volumeCommand(req request, resp *response) error {
 		}
 		return d.mountVolume(req.Volume, req.Generation, m)
 	case "unmount-volume":
-		if !mounted {
-			return nil
-		}
-		delete(d.volumes, req.Volume)
-		if err := syscall.Unmount(mt.dir, syscall.MNT_DETACH); err != nil && !errors.Is(err, syscall.EINVAL) {
-			return fmt.Errorf("unmount Volume %s: %w", req.Volume, err)
+		// Sent once committed or no longer held: a log a crash left goes too.
+		if mounted {
+			delete(d.volumes, req.Volume)
+			if err := syscall.Unmount(mt.dir, syscall.MNT_DETACH); err != nil && !errors.Is(err, syscall.EINVAL) {
+				return fmt.Errorf("unmount Volume %s: %w", req.Volume, err)
+			}
+		} else {
+			detach(volumeMountDir(d.volumeDir(req.Volume)))
 		}
 		return os.RemoveAll(d.volumeDir(req.Volume))
 	}
@@ -86,13 +100,19 @@ func (d *daemon) volumeCommand(req request, resp *response) error {
 }
 
 func (d *daemon) mountVolume(volume, head string, m generation.Manifest) error {
-	dir := d.volumeDir(volume)
-	mnt := volumeMountDir(dir)
-	detach(mnt)
-	fs, err := newVolumeFS(volume, dir, head, m, d.store, d.cfg.Log)
+	detach(volumeMountDir(d.volumeDir(volume)))
+	fs, err := newVolumeFS(volume, d.volumeDir(volume), head, m, d.store, d.cfg.Log)
 	if err != nil {
 		return err
 	}
+	return d.serveVolume(volume, fs)
+}
+
+// serveVolume mounts fs at its Volume's mount point; a dead mount a crashed
+// daemon left there is detached first.
+func (d *daemon) serveVolume(volume string, fs *volumeFS) error {
+	mnt := volumeMountDir(fs.dir)
+	detach(mnt)
 	if err := os.MkdirAll(mnt, 0o755); err != nil {
 		return err
 	}

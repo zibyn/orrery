@@ -379,3 +379,47 @@ func TestVolumeConcurrentIOAcrossCommits(t *testing.T) {
 	}
 	t.Logf("%d commits during the run", commits)
 }
+
+// A daemon that dies without a handover leaves its Volume's log: the next
+// daemon, asked to seal the Volume, replays it and mounts it again, with
+// every fsynced file (runtime.md §17 "元数据日志").
+func TestVolumeDaemonCrashKeepsSyncedFiles(t *testing.T) {
+	h := newHarness(t)
+	stop, done := h.start(false)
+	h.waitServing()
+	h.mountVolume()
+	dir := h.volumeDir()
+	f, err := os.Create(filepath.Join(dir, "synced"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("durable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close() //nolint:errcheck // synced
+	// The session ends as a killed daemon's does; this one forgets the Volume.
+	detach(dir)
+	stop()
+	<-done
+
+	h.socket = filepath.Join(h.root, "control-2.sock")
+	h.start(false)
+	h.waitServing()
+	s, err := h.client().SealVolume(context.Background(), testVolume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range s.Manifest.Entries {
+		got[e.Path] = e.SHA256
+	}
+	if got["synced"] != digest([]byte("durable")) || got["seed"] != digest([]byte("seed")) {
+		t.Fatalf("the replayed seal has %v", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "synced")); err != nil || string(data) != "durable" {
+		t.Fatalf("the remount reads %q, %v", data, err)
+	}
+}

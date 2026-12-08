@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"strings"
@@ -79,5 +80,50 @@ stat -c %h /data/run/late`)
 	}
 	if strings.Contains(got, "early\n") {
 		t.Fatal("the renamed file kept its old name")
+	}
+}
+
+// TestVolumeFsyncSurvivesADaemonCrash is #311's scenario (runtime.md §17
+// "元数据日志", "丢失"): a file a Sandbox fsynced on a Volume survives
+// orrery-resourcefs being killed with SIGKILL. The restarted daemon rebuilds
+// the Volume from its metadata log; the Sandbox, restarted on the same Node,
+// reads the file, and the stop commit puts it in the Volume's file API.
+func TestVolumeFsyncSurvivesADaemonCrash(t *testing.T) {
+	admin := adminToken(t)
+	nodeName := fmt.Sprintf("e2e-volume-crash-node-%d", time.Now().UnixNano())
+	state, dataRoot := enrollAgent(t, admin, nodeName)
+	startAgentWith(t, state, dataRoot)
+	waitForNodeReady(t, admin, nodeName)
+	raiseSandboxQuota(t, admin, 10)
+	name := fmt.Sprintf("e2e-volume-crash-%d", time.Now().UnixNano())
+	volumeID := createVolume(t, admin, name)
+	sandbox := createReadySandboxWith(t, admin, map[string]any{
+		"name": name, "cpu": 0.5, "memory": 256 << 20, "idle_stop": 0,
+		"volumes": []map[string]string{{"volume": name, "path": "/data"}},
+	})
+	t.Cleanup(func() { deleteSandbox(t, admin, sandbox) })
+
+	// dd conv=fsync is write(2) then fsync(2); B is never synced.
+	execOutput(t, admin, sandbox, `set -e
+head -c 300000 /dev/urandom > /tmp/a && sha256sum /tmp/a | cut -d' ' -f1 > /tmp/a.sum
+dd if=/tmp/a of=/data/a conv=fsync status=none
+printf 'unsynced' > /data/b`)
+	want := strings.TrimSpace(execOutput(t, admin, sandbox, "cat /tmp/a.sum"))
+	killResourceFS(t, dataRoot)
+
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sandbox+"/stop", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("stop: %d %s", status, data)
+	}
+	waitForSandboxState(t, admin, sandbox, "stopped", 3*time.Minute)
+	status, data := call(t, http.MethodGet, "/api/v1/volumes/"+volumeID+"/files/content?path=a", admin, nil)
+	if status != http.StatusOK || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+		t.Fatalf("the Volume file API has a: %d, %d bytes", status, len(data))
+	}
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sandbox+"/start", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("start: %d %s", status, data)
+	}
+	waitForSandboxState(t, admin, sandbox, "ready", 3*time.Minute)
+	if got := strings.TrimSpace(execOutput(t, admin, sandbox, "sha256sum /data/a | cut -d' ' -f1")); got != want {
+		t.Fatalf("a after the restart hashes to %s, want %s", got, want)
 	}
 }

@@ -1,0 +1,227 @@
+package resourcefs
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/hanwen/go-fuse/v2/fuse"
+)
+
+// crash drops v's daemon without a handover, as SIGKILL or a Node reboot
+// does, and rebuilds the Volume from its directory (runtime.md §17
+// "元数据日志").
+func crash(v vol) vol {
+	v.t.Helper()
+	f, err := replayVolumeFS(v.f.st.Volume, v.f.dir, v.f.store, testLog())
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return vol{t: v.t, f: f}
+}
+
+func (v vol) fsync(path string) {
+	v.t.Helper()
+	v.check("fsync "+path, v.f.Fsync(nil, &fuse.FsyncIn{InHeader: hdr(v.ino(path))}))
+}
+
+func (v vol) fsyncdir(path string) {
+	v.t.Helper()
+	v.check("fsyncdir "+path, v.f.FsyncDir(nil, &fuse.FsyncIn{InHeader: hdr(v.ino(path))}))
+}
+
+func (v vol) setattr(path string, in fuse.SetAttrIn) {
+	v.t.Helper()
+	in.InHeader = hdr(v.ino(path))
+	var out fuse.AttrOut
+	v.check("setattr "+path, v.f.SetAttr(nil, &in, &out))
+}
+
+// changeTree makes one of every logged change, fsyncing as a program would.
+func changeTree(v vol) {
+	v.t.Helper()
+	v.write("docs/a.txt", 5, "+more") // a committed file, copied up
+	v.fsync("docs/a.txt")
+	v.create("new", "fresh")
+	v.fsync("new")
+	v.unlink("keep") // one name of a hard link
+	v.check("rename", v.rename("docs/a.txt", "renamed.txt"))
+	v.create("tmp", "replaces the symlink")
+	v.fsync("tmp")
+	v.check("rename over", v.rename("tmp", "ln"))
+	v.link("renamed.txt", "docs/hard")
+	v.mkdir("gone")
+	h := hdr(rootID)
+	v.check("rmdir", v.f.Rmdir(nil, &h, "gone"))
+	v.setattr("big", fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_MODE, Mode: 0o600}})
+	v.setattr("new", fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_SIZE, Size: 3}})
+	v.check("setxattr", v.f.SetXAttr(nil, &fuse.SetXAttrIn{InHeader: hdr(v.ino("docs"))}, "user.tag", []byte("x")))
+	var out fuse.EntryOut
+	v.check("mkfifo", v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFIFO | 0o600}, "pipe", &out))
+	v.fsyncdir("")
+}
+
+// changedTree is the tree changeTree leaves, sealed.
+func changedTree(big []byte) []string {
+	return []string{
+		"big file 600  " + digestOf(big),
+		"docs dir 755 ",
+		"docs/hard file 644  " + digest([]byte("alpha+more")),
+		"keep2 file 644  " + digest([]byte("k")),
+		"ln file 644  " + digest([]byte("replaces the symlink")),
+		"new file 644  " + digest([]byte("fre")),
+		"renamed.txt hardlink 0 docs/hard",
+	}
+}
+
+// checkTree compares sealed lines with want, in any order.
+func checkTree(t *testing.T, got, want []string) {
+	t.Helper()
+	want = slices.Sorted(slices.Values(want))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tree:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Every synced change survives a crash, with the inode numbers the dead
+// daemon gave out, and the replayed Volume commits it.
+func TestVolumeReplayKeepsSyncedChanges(t *testing.T) {
+	v, _ := newTestVolume(t)
+	changeTree(v)
+	inos := map[string]uint64{}
+	for _, path := range []string{"docs/hard", "new", "ln", "big", "docs"} {
+		inos[path] = v.ino(path)
+	}
+
+	w := crash(v)
+	for path, ino := range inos {
+		if got := w.ino(path); got != ino {
+			t.Errorf("%s is node %d after the replay, was %d", path, got, ino)
+		}
+	}
+	if got := w.read("renamed.txt", 0, 100); got != "alpha+more" {
+		t.Fatalf("renamed.txt reads %q", got)
+	}
+	if w.ino("pipe") == 0 {
+		t.Fatal("the FIFO is gone")
+	}
+	s, lines := w.seal()
+	if !s.Dirty || s.Base != "base-gen" {
+		t.Fatalf("replayed seal = dirty %v base %q", s.Dirty, s.Base)
+	}
+	checkTree(t, lines, changedTree(pattern(9<<20, 3)))
+}
+
+// A crash while a seal hashes keeps every synced change, those before the
+// seal and those after it.
+func TestVolumeReplayDuringSealKeepsSyncedChanges(t *testing.T) {
+	v, _ := newTestVolume(t)
+	data := pattern(6<<20, 9)
+	v.create("large", string(data))
+	v.fsync("large")
+	wait, release := holdSeal(v, "large")
+	sealed := make(chan struct{})
+	go func() { v.f.seal(); close(sealed) }() //nolint:errcheck // the dead daemon's
+	defer func() { release(); <-sealed }()
+	wait()
+	changeTree(v)
+
+	w := crash(v)
+	if got := w.read("large", 0, len(data)+1); got != string(data) {
+		t.Fatalf("large reads %d bytes after the replay, want %d", len(got), len(data))
+	}
+	h := hdr(rootID)
+	w.check("unlink large", w.f.Unlink(nil, &h, "large"))
+	_, lines := w.seal()
+	checkTree(t, lines, changedTree(pattern(9<<20, 3)))
+}
+
+// A crash after a seal, with its commit sent but not confirmed, resumes the
+// commit: the replayed Volume has the upload, the objects it needs, and the
+// changes made since the seal.
+func TestVolumeReplayResumesAPendingUpload(t *testing.T) {
+	v, _ := newTestVolume(t)
+	changeTree(v)
+	s, _ := v.seal()
+	if err := v.f.setUpload("upload-1", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+	v.create("late", "after the seal")
+	v.fsync("late")
+
+	w := crash(v)
+	again, lines := w.seal()
+	if again.Upload != "upload-1" || again.UploadSeq != s.Seq || again.Base != "base-gen" {
+		t.Fatalf("replayed seal = upload %q at %d, base %q", again.Upload, again.UploadSeq, again.Base)
+	}
+	checkTree(t, lines, append(changedTree(pattern(9<<20, 3)), "late file 644  "+digest([]byte("after the seal"))))
+	for _, d := range s.Pending {
+		if !contains(again.Pending, d) {
+			t.Errorf("the replayed seal lacks pending object %s", d)
+		}
+	}
+	if err := w.f.committed("upload-1", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(w.f.store.path(digest([]byte("fre")))); err != nil {
+		t.Fatal("a sealed object did not move into the block cache")
+	}
+}
+
+// After a commit, a crash replays onto the committed tree: the base is the
+// new Generation, and files whose clean copies a later seal dropped read
+// their committed content.
+func TestVolumeReplayAfterACommit(t *testing.T) {
+	v, _ := newTestVolume(t)
+	changeTree(v)
+	s, _ := v.seal()
+	if err := v.f.setUpload("gen-2", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.f.committed("gen-2", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+	v.create("late", "after the commit")
+	v.fsync("late")
+	v.seal() // drops the clean copies of the first seal
+
+	w := crash(v)
+	if got := w.read("renamed.txt", 0, 100); got != "alpha+more" {
+		t.Fatalf("renamed.txt reads %q", got)
+	}
+	again, lines := w.seal()
+	if again.Base != "gen-2" || again.Upload != "" {
+		t.Fatalf("replayed seal = base %q upload %q", again.Base, again.Upload)
+	}
+	checkTree(t, lines, append(changedTree(pattern(9<<20, 3)), "late file 644  "+digest([]byte("after the commit"))))
+}
+
+// A crash mid-append leaves a torn record: the replay keeps what came
+// before it, and what the replayed Volume logs next survives another crash.
+func TestVolumeReplayPastATornRecord(t *testing.T) {
+	v, _ := newTestVolume(t)
+	changeTree(v)
+	segs, _ := filepath.Glob(filepath.Join(walDir(v.f.dir), "[0-9]*"))
+	for _, seg := range segs {
+		if filepath.Ext(seg) != "" {
+			continue // a checkpoint is written whole
+		}
+		file, err := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Write([]byte{0x40, 0, 0, 0, 1, 2}) //nolint:errcheck // a torn append
+		file.Close()                            //nolint:errcheck // written
+	}
+	w := crash(v)
+	w.create("late", "after the tear")
+	w.fsync("late")
+
+	x := crash(w)
+	_, lines := x.seal()
+	checkTree(t, lines, append(changedTree(pattern(9<<20, 3)), "late file 644  "+digest([]byte("after the tear"))))
+}

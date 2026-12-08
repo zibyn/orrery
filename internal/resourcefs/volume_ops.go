@@ -232,6 +232,7 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 	defer f.treeMu.Unlock()
 	n.Size, n.Mtime = size, now()
 	f.wrote(n)
+	f.logSize(ino)
 	return fuse.OK
 }
 
@@ -277,6 +278,7 @@ func (f *volumeFS) SetAttr(_ <-chan struct{}, in *fuse.SetAttrIn, out *fuse.Attr
 		n.Mtime = mtime.UnixNano()
 	}
 	f.changed(n)
+	f.logChange(nil, in.NodeId)
 	out.SetTimeout(volumeTTL)
 	f.fill(in.NodeId, n, &out.Attr)
 	return fuse.OK
@@ -313,6 +315,7 @@ func (f *volumeFS) add(h *fuse.InHeader, name string, n *vnode, out *fuse.EntryO
 	parent.addKid(name, ino)
 	parent.Mtime = t
 	f.changed(parent)
+	f.logChange([]walName{{h.NodeId, name, ino}}, h.NodeId, ino)
 	f.entry(ino, out)
 	return fuse.OK
 }
@@ -377,6 +380,7 @@ func (f *volumeFS) Link(_ <-chan struct{}, in *fuse.LinkIn, name string, out *fu
 	parent.Mtime = now()
 	f.changed(parent)
 	f.changed(n)
+	f.logChange([]walName{{in.NodeId, name, in.Oldnodeid}}, in.NodeId, in.Oldnodeid)
 	f.entry(in.Oldnodeid, out)
 	return fuse.OK
 }
@@ -416,6 +420,7 @@ func (f *volumeFS) remove(ino uint64, name string, dir bool) fuse.Status {
 		return errno(syscall.ENOTEMPTY)
 	}
 	f.unlink(parent, name, d.Ino, n)
+	f.logChange([]walName{{ino, name, 0}}, ino, d.Ino)
 	return fuse.OK
 }
 
@@ -453,6 +458,7 @@ func (f *volumeFS) Rename(_ <-chan struct{}, in *fuse.RenameIn, oldName, newName
 		return fuse.ENOENT
 	}
 	n := f.st.Nodes[src.Ino]
+	inos := []uint64{in.NodeId, in.Newdir, src.Ino}
 	if dst, exists := to.index()[newName]; exists {
 		if in.Flags&renameNoReplace != 0 {
 			return errno(syscall.EEXIST)
@@ -470,6 +476,7 @@ func (f *volumeFS) Rename(_ <-chan struct{}, in *fuse.RenameIn, oldName, newName
 			return errno(syscall.ENOTEMPTY)
 		}
 		f.unlink(to, newName, dst.Ino, old)
+		inos = append(inos, dst.Ino)
 	}
 	from.removeKid(oldName)
 	to.addKid(newName, src.Ino)
@@ -482,6 +489,7 @@ func (f *volumeFS) Rename(_ <-chan struct{}, in *fuse.RenameIn, oldName, newName
 	f.changed(from)
 	f.changed(to)
 	f.changed(n)
+	f.logChange([]walName{{in.NodeId, oldName, 0}, {in.Newdir, newName, src.Ino}}, inos...)
 	return fuse.OK
 }
 
@@ -555,6 +563,7 @@ func (f *volumeFS) SetXAttr(_ <-chan struct{}, in *fuse.SetXAttrIn, attr string,
 	}
 	n.Xattrs[attr] = append([]byte{}, data...)
 	f.changed(n)
+	f.logChange(nil, in.NodeId)
 	return fuse.OK
 }
 
@@ -570,6 +579,7 @@ func (f *volumeFS) RemoveXAttr(_ <-chan struct{}, h *fuse.InHeader, attr string)
 	}
 	delete(n.Xattrs, attr)
 	f.changed(n)
+	f.logChange(nil, h.NodeId)
 	return fuse.OK
 }
 
@@ -670,32 +680,46 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 	defer f.treeMu.Unlock()
 	n.Size = end
 	f.wrote(n)
+	f.logSize(in.NodeId)
 	return fuse.OK
 }
 
 // syncFile is fsync(2); a test makes one slow.
 var syncFile = (*os.File).Sync
 
-// Fsync makes the local data durable on the Node; it does not wait for a
+// Fsync makes the file durable on the Node: its write-cache file, then its
+// attributes and every change logged before them. It does not wait for a
 // commit (runtime.md §17).
 func (f *volumeFS) Fsync(_ <-chan struct{}, in *fuse.FsyncIn) fuse.Status {
 	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
 	if !st.Ok() {
 		return st
 	}
-	defer unlock()
 	if n.file != nil {
 		if err := syncFile(n.file); err != nil {
+			unlock()
 			return fuse.EIO
 		}
+	}
+	f.treeMu.Lock()
+	f.logSize(in.NodeId)
+	f.treeMu.Unlock()
+	unlock()
+	return f.FsyncDir(nil, in)
+}
+
+// FsyncDir makes every logged change durable (runtime.md §17).
+func (f *volumeFS) FsyncDir(_ <-chan struct{}, _ *fuse.FsyncIn) fuse.Status {
+	if err := f.flushLog(); err != nil {
+		f.log.Error("flush a Volume's metadata log", "error", err)
+		return fuse.EIO
 	}
 	return fuse.OK
 }
 
-func (f *volumeFS) Flush(<-chan struct{}, *fuse.FlushIn) fuse.Status    { return fuse.OK }
-func (f *volumeFS) Release(<-chan struct{}, *fuse.ReleaseIn)            {}
-func (f *volumeFS) FsyncDir(<-chan struct{}, *fuse.FsyncIn) fuse.Status { return fuse.OK }
-func (f *volumeFS) ReleaseDir(*fuse.ReleaseIn)                          {}
+func (f *volumeFS) Flush(<-chan struct{}, *fuse.FlushIn) fuse.Status { return fuse.OK }
+func (f *volumeFS) Release(<-chan struct{}, *fuse.ReleaseIn)         {}
+func (f *volumeFS) ReleaseDir(*fuse.ReleaseIn)                       {}
 func (f *volumeFS) OpenDir(_ <-chan struct{}, in *fuse.OpenIn, _ *fuse.OpenOut) fuse.Status {
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
