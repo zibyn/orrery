@@ -256,3 +256,94 @@ func TestPeriodicCommitSkipsACopyOverTheCap(t *testing.T) {
 		t.Fatal("the requested commit did not take the file")
 	}
 }
+
+// commitSandboxRuntime is a running containerd Sandbox at generation 1 with
+// one dirty Volume.
+func commitSandboxRuntime(t *testing.T, upper string) (*Runtime, *fakeGenerationNode, *fakeVolumes, string, uuid.UUID) {
+	t.Helper()
+	cgroup, _ := fakeCgroup(t, nil)
+	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
+	volume := uuid.NewString()
+	vols := &fakeVolumes{sealed: dirtyVolume(t, rt.dataRoot, volume, "volume-data")}
+	rt.volumes = vols
+	id := uuid.New()
+	if _, err := rt.mountVolumes(context.Background(), id, []volumeMount{{ID: volume, Path: "/data", Name: "data"}}); err != nil {
+		t.Fatal(err)
+	}
+	rt.track(id, 1)
+	return rt, f, vols, cgroup, id
+}
+
+// CommitSandbox takes the filesystem and every held Volume in one freeze and
+// commits both (runtime.md §16, §17).
+func TestCommitSandboxSealsTheVolumesInTheFreeze(t *testing.T) {
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, f, vols, cgroup, id := commitSandboxRuntime(t, upper)
+	var frozenAtSeal []bool
+	vols.onSeal = func() {
+		state, _ := os.ReadFile(filepath.Join(cgroup, "cgroup.freeze"))
+		frozenAtSeal = append(frozenAtSeal, strings.TrimSpace(string(state)) == "1")
+	}
+	if err := rt.commitSandbox(context.Background(), id, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(frozenAtSeal) == 0 || !frozenAtSeal[0] {
+		t.Fatalf("seals frozen = %v, want the first inside the freeze", frozenAtSeal)
+	}
+	if len(vols.committed) != 1 {
+		t.Fatalf("Volume commits = %v, want one", vols.committed)
+	}
+	if _, ok := f.objects[digestOf("a")]; !ok {
+		t.Fatal("the filesystem was not committed")
+	}
+	if _, ok := f.objects[digestOf("volume-data")]; !ok {
+		t.Fatal("the Volume's object was not uploaded")
+	}
+}
+
+// A redelivered request, or one older than a request already committed, is
+// answered without another commit; a newer one commits again.
+func TestCommitSandboxCommitsEachRequestOnce(t *testing.T) {
+	closeRacyWindow(t)
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, f, _, _, id := commitSandboxRuntime(t, upper)
+	if err := rt.commitSandbox(context.Background(), id, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	submits := len(f.submitted)
+	writeTestFile(t, filepath.Join(upper, "workspace/b"), "b", 0o644)
+	for _, request := range []int64{2, 1} {
+		if err := rt.commitSandbox(context.Background(), id, 1, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.submitted) != submits {
+		t.Fatalf("%d submits after requests 2 and 1 again, want %d", len(f.submitted), submits)
+	}
+	if err := rt.commitSandbox(context.Background(), id, 1, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.objects[digestOf("b")]; !ok {
+		t.Fatal("request 3 did not commit")
+	}
+}
+
+// A Sandbox the Agent no longer runs (stopped meanwhile, or at another
+// generation) is not committed: its stop's commit covers the request.
+func TestCommitSandboxRefusesAStoppedSandbox(t *testing.T) {
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, f, _, _, id := commitSandboxRuntime(t, upper)
+	if err := rt.commitSandbox(context.Background(), id, 2, 1); err == nil {
+		t.Fatal("a commit at another generation succeeded")
+	}
+	rt.forget(id.String())
+	if err := rt.commitSandbox(context.Background(), id, 1, 1); err == nil {
+		t.Fatal("a commit of an untracked Sandbox succeeded")
+	}
+	if len(f.submitted) != 0 {
+		t.Fatalf("%d submits, want none", len(f.submitted))
+	}
+}

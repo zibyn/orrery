@@ -24,6 +24,7 @@ import (
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 	"github.com/zibyn/orrery/internal/nodeproto"
+	"github.com/zibyn/orrery/internal/resourcefs"
 )
 
 // commitRetryMin and commitRetryMax bound the backoff between commit
@@ -142,6 +143,38 @@ func (r *Runtime) commitRunning(ctx context.Context, id uuid.UUID, gen int64, pe
 	lock := r.commitLock(id)
 	lock.Lock()
 	defer lock.Unlock()
+	return r.commitRunningLocked(ctx, id, gen, periodic)
+}
+
+// commitSandbox is CommitSandbox (node-protocol.md): the filesystem and every
+// held Volume, taken in one freeze, all committed before it returns. A
+// request no newer than one already committed is answered at once; one that
+// arrives during another commit waits for it and commits again.
+func (r *Runtime) commitSandbox(ctx context.Context, id uuid.UUID, gen, request int64) error {
+	lock := r.commitLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	// shortcut: kept in memory, so after an Agent restart a redelivered
+	// request commits again; an unchanged Sandbox makes that a cheap scan.
+	if done, ok := r.commitRequests.Load(id); ok && done.(int64) >= request {
+		return nil
+	}
+	// A stop that took the lock first has committed already; its Runtime is gone.
+	r.mu.Lock()
+	running, ok := r.managed[id.String()]
+	r.mu.Unlock()
+	if !ok || running != gen {
+		return fmt.Errorf("the Sandbox is not running at generation %d", gen)
+	}
+	if err := r.commitRunningLocked(ctx, id, gen, false); err != nil {
+		return err
+	}
+	r.commitRequests.Store(id, request)
+	return nil
+}
+
+// commitRunningLocked is commitRunning under the Sandbox's commitLock.
+func (r *Runtime) commitRunningLocked(ctx context.Context, id uuid.UUID, gen int64, periodic bool) error {
 	target, ok, err := r.driver.commitTarget(ctx, id)
 	if err != nil || !ok {
 		return err
@@ -227,10 +260,44 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 		return err
 	}
 	defer os.RemoveAll(stagingPath(r.dataRoot, id)) //nolint:errcheck // the next running commit clears it too
-	scan, from, err := r.takeFilesystem(id, target, table, mode)
-	if err != nil || from == "" {
+	// CommitSandbox takes the held Volumes too, sealed at the filesystem's
+	// point in time (runtime.md §16, §17).
+	var volumes []volumeMount
+	if mode == commitRequested {
+		volumes = readVolumeRecord(r.dataRoot, id)
+	}
+	sealed := make([]resourcefs.Sealed, len(volumes))
+	seal := func() error {
+		for i, v := range volumes {
+			s, err := r.volumes.SealVolume(ctx, v.ID)
+			if err != nil {
+				return fmt.Errorf("seal Volume %s: %w", v.ID, err)
+			}
+			sealed[i] = s
+		}
+		return nil
+	}
+	scan, from, err := r.takeFilesystem(id, target, table, mode, seal)
+	if err != nil {
 		return err
 	}
+	if from != "" {
+		if err := r.submitFilesystem(ctx, id, gen, table, scan, from); err != nil {
+			return err
+		}
+	}
+	for i, v := range volumes {
+		if err := r.submitVolume(ctx, gen, v.ID, sealed[i]); err != nil {
+			return fmt.Errorf("commit Volume %s: %w", v.ID, err)
+		}
+	}
+	return nil
+}
+
+// submitFilesystem uploads what a scan took from the directory from and
+// makes it the Sandbox's head.
+func (r *Runtime) submitFilesystem(ctx context.Context, id uuid.UUID, gen int64, table statTable, scan fsScan, from string) error {
+	tablePath, pendingPath := statTablePath(r.dataRoot, id), pendingTablePath(r.dataRoot, id)
 	encoded, err := generation.Encode(scan.manifest)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errCommitFailed, err)
@@ -264,7 +331,9 @@ func manifestDigest(encoded []byte) string {
 // staging copy of a frozen container. A running commit returns no directory
 // when nothing changed since the last commit, or for a periodic round that
 // would copy more than noReflinkCopyCap under the freeze (runtime.md §16).
-func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode) (fsScan, string, error) {
+// A running commit calls seal at its point in time: inside the freeze, right
+// after a Local scan, or once it finds nothing changed.
+func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode, seal func() error) (fsScan, string, error) {
 	if mode == commitStopped {
 		scan, err := scanFilesystem(target.root, target.kind, target.exclude, table.Files)
 		if err != nil {
@@ -280,14 +349,14 @@ func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTa
 	}
 	if len(scan.stale) == 0 {
 		if encoded, err := generation.Encode(scan.manifest); err == nil && manifestDigest(encoded) == table.Manifest {
-			return fsScan{}, "", nil
+			return fsScan{}, "", seal()
 		}
 	}
 	from := target.root
 	if target.cgroup != "" {
-		scan, from, err = r.freezeAndStage(id, target, table.Files, scan, mode)
-	} else {
-		err = scan.hashStale(os.DirFS(from)) // Local: each file as it is when read
+		scan, from, err = r.freezeAndStage(id, target, table.Files, scan, mode, seal)
+	} else if err = scan.hashStale(os.DirFS(from)); err == nil { // Local: each file as it is when read
+		err = seal()
 	}
 	if err != nil || from == "" {
 		return fsScan{}, "", err
@@ -306,7 +375,7 @@ func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTa
 // written back first when they will be cloned, or decide a periodic round's
 // skip when copied. The freeze only rescans and copies the changed files to
 // staging; they are hashed after the thaw. No directory means skipped.
-func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode) (fsScan, string, error) {
+func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode, seal func() error) (fsScan, string, error) {
 	staging := stagingPath(r.dataRoot, id)
 	if err := os.RemoveAll(staging); err != nil {
 		return fsScan{}, "", err
@@ -334,8 +403,14 @@ func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[str
 	if err != nil {
 		return fsScan{}, "", err
 	}
-	// #316: CommitSandbox seals the held Volumes here, inside the same freeze.
-	scan, err := statFilesystem(target.root, target.kind, target.exclude, prev)
+	// shortcut: a seal hashes the Volume's dirty files before it returns, so a
+	// large dirty Volume lengthens the freeze; a daemon seal that answered
+	// once its tree snapshot is taken would not.
+	err = seal()
+	var scan fsScan
+	if err == nil {
+		scan, err = statFilesystem(target.root, target.kind, target.exclude, prev)
+	}
 	if err == nil {
 		rels := make([]string, 0, len(scan.stale))
 		for _, i := range scan.stale {

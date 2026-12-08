@@ -32,6 +32,7 @@ type sandboxView struct {
 	QueuePosition *int64   `json:"queue_position"`
 	BlockedBy     *string  `json:"blocked_reason"`
 	Conditions    []string `json:"conditions"`
+	CommitPending bool     `json:"commit_pending"`
 }
 
 // TestSandboxLifecycle is the "sandbox-lifecycle" acceptance scenario (#50):

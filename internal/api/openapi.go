@@ -741,7 +741,7 @@ func schemas() map[string]any {
 		},
 		"Sandbox": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "idle_stop", "volumes", "created_at"},
+			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "idle_stop", "volumes", "commit_pending", "created_at"},
 			"properties": map[string]any{
 				"id":       map[string]any{"type": "string", "format": "uuid"},
 				"name":     map[string]any{"type": "string"},
@@ -767,6 +767,7 @@ func schemas() map[string]any {
 				"idle_stop":      map[string]any{"type": "integer"},
 				"conditions":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Current conditions: commit_stalled while a commit is being retried (a stop's stays stopping, a running Sandbox stays ready); changes_lost after the Sandbox's Node was declared lost (ADR-0031)."},
 				"volumes":        map[string]any{"type": "array", "items": schemaRef("SandboxVolume")},
+				"commit_pending": map[string]any{"type": "boolean", "description": "A POST /sandboxes/{id}/commit has not finished; GET with wait_for=committed waits for false. Cleared by a stop (its commit covers it) and by a lost Node (with changes_lost)."},
 				"queue_position": map[string]any{"type": "integer", "description": "1-based position in the admission queue while pending."},
 				"blocked_reason": nullableString,
 				"created_at":     map[string]any{"type": "string", "format": "date-time"},

@@ -226,36 +226,39 @@ type ResourceVersionObject struct {
 }
 
 type Sandbox struct {
-	ID               uuid.UUID
-	OwnerID          uuid.UUID
-	Name             string
-	Labels           json.RawMessage
-	DesiredState     string
-	State            string
-	Cause            *string
-	NodeID           *uuid.UUID
-	SnapshotDigest   string
-	Cpu              float64
-	Memory           int64
-	GpuCount         int32
-	IdleStopSeconds  int32
-	LastActivityAt   pgtype.Timestamptz
-	SecretEnvCt      []byte
-	Generation       int64
-	IdempotencyKey   *string
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	DeletedAt        pgtype.Timestamptz
-	GpuModel         *string
-	Conditions       json.RawMessage
-	Kind             string
-	Runtime          string
-	EgressMode       string
-	EgressAllow      []string
-	Address          *string
-	LinksFrom        []uuid.UUID
-	LinksPorts       []int32
-	HeadGenerationID *uuid.UUID
+	ID                   uuid.UUID
+	OwnerID              uuid.UUID
+	Name                 string
+	Labels               json.RawMessage
+	DesiredState         string
+	State                string
+	Cause                *string
+	NodeID               *uuid.UUID
+	SnapshotDigest       string
+	Cpu                  float64
+	Memory               int64
+	GpuCount             int32
+	IdleStopSeconds      int32
+	LastActivityAt       pgtype.Timestamptz
+	SecretEnvCt          []byte
+	Generation           int64
+	IdempotencyKey       *string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	DeletedAt            pgtype.Timestamptz
+	GpuModel             *string
+	Conditions           json.RawMessage
+	Kind                 string
+	Runtime              string
+	EgressMode           string
+	EgressAllow          []string
+	Address              *string
+	LinksFrom            []uuid.UUID
+	LinksPorts           []int32
+	HeadGenerationID     *uuid.UUID
+	CommitRequested      int64
+	CommitDone           int64
+	CommitIdempotencyKey *string
 }
 
 type SandboxResource struct {

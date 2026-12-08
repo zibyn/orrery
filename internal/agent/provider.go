@@ -167,6 +167,7 @@ func (r *Runtime) dropSandboxDisk(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	r.commitLocks.Delete(id)
+	r.commitRequests.Delete(id)
 	return os.RemoveAll(sandboxPath(r.dataRoot, id))
 }
 

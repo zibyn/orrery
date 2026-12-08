@@ -232,6 +232,7 @@ type sandboxDTO struct {
 	IdleStop      int32              `json:"idle_stop"`
 	Volumes       []sandboxVolumeDTO `json:"volumes"`
 	Conditions    []string           `json:"conditions"`
+	CommitPending bool               `json:"commit_pending"`
 	QueuePosition *int64             `json:"queue_position,omitempty"`
 	BlockedReason *string            `json:"blocked_reason,omitempty"`
 	CreatedAt     time.Time          `json:"created_at"`
@@ -709,7 +710,7 @@ func (s *Server) handleGetSandbox(w http.ResponseWriter, r *http.Request, p *pri
 		return
 	}
 	if want := r.URL.Query().Get("wait_for"); want != "" {
-		if !slices.Contains(sandboxStateNames, want) {
+		if want != waitForCommitted && !slices.Contains(sandboxStateNames, want) {
 			writeProblem(w, "invalid_request", "unknown Sandbox state")
 			return
 		}
@@ -911,11 +912,22 @@ func (s *Server) getOwnedSandbox(w http.ResponseWriter, ctx context.Context, p *
 		})
 }
 
-// waitForSandbox polls until the wanted state, a terminal state, or the
-// 60-second cap. Expiry returns the current state, not an error (api.md §1).
+// waitForCommitted is the wait_for that ends when commit_pending is false
+// (api.md §1).
+const waitForCommitted = "committed"
+
+// waitForSandbox polls until the wanted state (or, for committed, no pending
+// commit), a terminal state, or the 60-second cap. Expiry returns the current
+// state, not an error (api.md §1).
 func (s *Server) waitForSandbox(ctx context.Context, sb store.Sandbox, want SandboxState) store.Sandbox {
 	deadline := time.Now().Add(waitForLimit)
-	for state := SandboxState(sb.State); state != want && state != SandboxFailed && state != SandboxDeleted && time.Now().Before(deadline); state = SandboxState(sb.State) {
+	reached := func(sb store.Sandbox) bool {
+		if want == waitForCommitted {
+			return sb.CommitDone >= sb.CommitRequested
+		}
+		return SandboxState(sb.State) == want
+	}
+	for state := SandboxState(sb.State); !reached(sb) && state != SandboxFailed && state != SandboxDeleted && time.Now().Before(deadline); state = SandboxState(sb.State) {
 		select {
 		case <-ctx.Done():
 			return sb
@@ -970,7 +982,8 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 		State:   sb.State, Cause: sb.Cause, NodeID: uuidPtr(sb.NodeID),
 		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory,
 		IdleStop: sb.IdleStopSeconds, CreatedAt: sb.CreatedAt.Time.UTC(),
-		Conditions: parseSandboxConditions(sb.Conditions).names(),
+		Conditions:    parseSandboxConditions(sb.Conditions).names(),
+		CommitPending: sb.CommitDone < sb.CommitRequested,
 	}
 	if sb.Address != nil {
 		dto.Address = *sb.Address
