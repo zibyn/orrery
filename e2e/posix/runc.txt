@@ -24,7 +24,7 @@ pjdfstest mkdir/10.t:10-13,15-16,18-19,21  # §17 device nodes
 pjdfstest mkfifo/01.t:8-13  # §17 device nodes
 pjdfstest mkfifo/09.t:10-11,13-14  # §17 device nodes
 pjdfstest mknod/01.t:12-21  # §17 device nodes
-pjdfstest mknod/02.t:5-12  # §17 device nodes
+pjdfstest mknod/02.t:5-7,9-11  # §17 device nodes
 pjdfstest mknod/03.t:5-7,9-11  # §17 device nodes
 pjdfstest mknod/08.t:16-19,21-24  # §17 device nodes
 pjdfstest mknod/11.t:2-6,8-19,21-27  # §17 device nodes
