@@ -327,7 +327,7 @@ func (r *Runtime) reconcileRecord(ctx context.Context, sandboxID, execID uuid.UU
 	if raw, err := readRecord(dir, "started"); err == nil {
 		// The observation is lost whenever the Control stream was down; the
 		// record still knows the truth.
-		r.sendExecObserved(execID.String(), string(raw))
+		r.sendExecObserved(sandboxID, execID, string(raw))
 	}
 	if runtimeAlive {
 		if !recordExists(dir, "exit") {

@@ -171,7 +171,7 @@ func (r *reconciler) cleanupBuild(ctx context.Context, row store.ListBuildRunsRo
 		id := commandID("cancel-exec", row.ExecID, row.ExecGeneration)
 		r.send(ctx, row.Sandbox.NodeID, id, &nodev1.ControlMessage{
 			Message: &nodev1.ControlMessage_CancelExec{CancelExec: &nodev1.CancelExec{
-				CommandId: id, ExecId: row.ExecID.String(),
+				CommandId: id, ExecId: row.ExecID.String(), SandboxId: row.Sandbox.ID.String(),
 			}},
 		})
 	}

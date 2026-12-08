@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -105,6 +106,58 @@ func TestRunDirSymlinksStayInsideRunDir(t *testing.T) {
 		plant(outside, dir)
 		if _, ok := readExit(dir); ok {
 			t.Fatal("read a host file through a symlinked record directory")
+		}
+	})
+
+	t.Run("another Sandbox's record", func(t *testing.T) {
+		// Any Sandbox can create run/<exec_id> for an Exec of another one.
+		execID := uuid.New()
+		listen := func(sandbox uuid.UUID) <-chan string {
+			dir := filepath.Join(sandboxRunPath(root, sandbox), execID.String())
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			d, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			// Through the dir fd: the full path exceeds sun_path's 108 bytes.
+			l, err := net.Listen("unix", fmt.Sprintf("/proc/self/fd/%d/ctl.sock", d.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { l.Close() })
+			got := make(chan string, 1)
+			go func() {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				buf := make([]byte, 64)
+				n, _ := conn.Read(buf)
+				got <- string(buf[:n])
+			}()
+			return got
+		}
+		planted := listen(uuid.New())
+		own := listen(sandboxID)
+		if err := r.cancelExec(short(), sandboxID, execID); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case line := <-own:
+			if line != "cancel\n" {
+				t.Fatalf("own Supervisor got %q, want cancel", line)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the Exec's own Supervisor got no cancel")
+		}
+		select {
+		case line := <-planted:
+			t.Fatalf("another Sandbox's socket got %q", line)
+		case <-time.After(100 * time.Millisecond):
 		}
 	})
 

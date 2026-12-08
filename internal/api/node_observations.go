@@ -168,7 +168,7 @@ func (n *nodeService) recordExecObserved(ctx context.Context, nodeID uuid.UUID, 
 		return
 	}
 	row, err := n.s.q.GetExecWithNode(ctx, id)
-	if err != nil || row.SandboxNodeID == nil || *row.SandboxNodeID != nodeID {
+	if err != nil || row.SandboxNodeID == nil || *row.SandboxNodeID != nodeID || !recordFromOwnSandbox(obs.SandboxId, row.Exec.SandboxID) {
 		return
 	}
 	started, err := time.Parse(time.RFC3339Nano, obs.StartedAt)

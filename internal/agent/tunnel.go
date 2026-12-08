@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -134,7 +135,7 @@ func (r *Runtime) dialSandboxPort(ctx context.Context, sandboxID uuid.UUID, port
 
 func (r *Runtime) tunnelMux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /execs/{id}/pty", r.handlePTY)
+	mux.HandleFunc("GET /sandboxes/{sandbox}/execs/{id}/pty", r.handlePTY)
 	mux.HandleFunc("GET /sandboxes/{id}/files", r.handleFileList)
 	mux.HandleFunc("DELETE /sandboxes/{id}/files", r.handleFileDelete)
 	mux.HandleFunc("GET /sandboxes/{id}/files/stat", r.handleFileStat)
@@ -147,23 +148,25 @@ func (r *Runtime) tunnelMux() http.Handler {
 	return mux
 }
 
-// handlePTY is the Agent end of `GET /execs/{id}/pty` (api.md §4). Binary
+// handlePTY is the Agent end of `GET /execs/{id}/pty` (api.md §4); the
+// Control Plane names the Exec's Sandbox, whose run directory alone holds the
+// record, since any Sandbox can create run/<exec_id>. Binary
 // frames are terminal bytes; text frames are controls.
 func (r *Runtime) handlePTY(w http.ResponseWriter, req *http.Request) {
 	execID := req.PathValue("id")
 	execUUID, err := uuid.Parse(execID)
-	if err != nil {
+	sandboxID, sandboxErr := uuid.Parse(req.PathValue("sandbox"))
+	if err != nil || sandboxErr != nil {
 		http.NotFound(w, req)
 		return
 	}
 	r.attachPTY(execID)
 	defer r.detachPTY(execID)
-	matches, _ := filepath.Glob(filepath.Join(r.dataRoot, "sandboxes", "*", "run", execID))
-	if len(matches) == 0 {
+	dir := filepath.Join(sandboxRunPath(r.dataRoot, sandboxID), execID)
+	if _, err := os.Lstat(dir); err != nil {
 		http.NotFound(w, req)
 		return
 	}
-	dir := matches[0]
 	ctl, dialErr := r.dialCtl(dir, execUUID)
 	if dialErr != nil {
 		// A finished Exec still answers: the client learns the exit result.

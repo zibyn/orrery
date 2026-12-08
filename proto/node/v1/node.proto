@@ -239,6 +239,9 @@ message ExecObserved {
   string exec_id = 1;
   // RFC 3339, read from the Supervisor's `started` file.
   string started_at = 2;
+  // The Sandbox whose run directory holds the record; the Control Plane
+  // ignores the observation when the Exec belongs to another Sandbox.
+  string sandbox_id = 3;
 }
 
 // BuildObserved reports the terminal state of a Snapshot build. Success
@@ -478,6 +481,8 @@ message StartExec {
 message CancelExec {
   string command_id = 1;
   string exec_id = 2;
+  // The Exec's Sandbox: the Agent reaches the record only in its run directory.
+  string sandbox_id = 3;
 }
 
 message OutputFrame {
@@ -495,6 +500,9 @@ message OutputFrame {
 message OutputBatch {
   string exec_id = 1;
   repeated OutputFrame frames = 2;
+  // The Sandbox whose run directory holds the record, on the first batch; the
+  // Control Plane refuses the stream when the Exec belongs to another Sandbox.
+  string sandbox_id = 3;
 }
 
 message OutputAck {

@@ -178,8 +178,13 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 			c.result(cmd.CommandId, "invalid exec id")
 			return
 		}
+		sandboxID, err := uuid.Parse(cmd.SandboxId)
+		if err != nil {
+			c.result(cmd.CommandId, "invalid sandbox id")
+			return
+		}
 		go c.run("exec:"+cmd.ExecId, cmd.CommandId, noGenerationFence, func() error {
-			return c.rt.cancelExec(c.ctx, execID)
+			return c.rt.cancelExec(c.ctx, sandboxID, execID)
 		})
 	case *nodev1.ControlMessage_PublishSandbox:
 		cmd := m.PublishSandbox

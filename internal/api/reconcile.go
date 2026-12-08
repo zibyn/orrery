@@ -176,7 +176,7 @@ func (r *reconciler) execs(ctx context.Context) {
 			id := commandID("cancel-exec", e.ID, e.Generation)
 			r.send(ctx, row.SandboxNodeID, id, &nodev1.ControlMessage{
 				Message: &nodev1.ControlMessage_CancelExec{CancelExec: &nodev1.CancelExec{
-					CommandId: id, ExecId: e.ID.String(),
+					CommandId: id, ExecId: e.ID.String(), SandboxId: e.SandboxID.String(),
 				}},
 			})
 		case execCancelSandbox:

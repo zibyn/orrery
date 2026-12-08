@@ -70,7 +70,7 @@ func (r *Runtime) awaitDeliveries(sandboxID string) {
 		r.execMu.Lock()
 		busy := false
 		for _, dir := range dirs {
-			_, inFlight := r.execs[filepath.Base(dir)]
+			_, inFlight := r.execs[sandboxID+"/"+filepath.Base(dir)]
 			busy = busy || inFlight
 		}
 		r.execMu.Unlock()

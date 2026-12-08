@@ -36,7 +36,7 @@ func (r *Runtime) deliverExecSpec(ctx context.Context, sandboxID, execID uuid.UU
 	// The record outlives the control socket: the Supervisor writes `exit` and
 	// removes ctl.sock before the Agent can reconnect. Delivery therefore never
 	// waits for the spec dial; both goroutines poll the record instead.
-	go r.observeStarted(ctx, execID.String(), dir)
+	go r.observeStarted(ctx, sandboxID, execID, dir)
 	go r.streamExec(ctx, sandboxID, execID, dir)
 
 	conn, err := dialUnix(ctx, func() (net.Conn, error) { return r.dialCtl(dir, execID) }, execDial)
@@ -111,24 +111,19 @@ func execEnv(caller map[string]string, basePath, binDir string) map[string]strin
 
 // cancelExec relays the persistent cancel intent. It waits for the Supervisor's
 // socket so a cancel that arrives before StartExec still lands.
-func (r *Runtime) cancelExec(ctx context.Context, execID uuid.UUID) error {
+func (r *Runtime) cancelExec(ctx context.Context, sandboxID, execID uuid.UUID) error {
 	// A build has no Supervisor socket: CancelExec aborts the buildx process.
 	if r.cancelBuild(execID.String()) {
 		return nil
 	}
-	pattern := filepath.Join(r.dataRoot, "sandboxes", "*", "run", execID.String())
-	// ponytail: one glob over every Sandbox on this Node; index run/ by Exec if
-	// the Sandbox count makes the scan visible.
+	// Only the Exec's own Sandbox: any Sandbox can create run/<exec_id>.
+	dir := filepath.Join(sandboxRunPath(r.dataRoot, sandboxID), execID.String())
 	deadline := time.Now().Add(execDial)
 	for {
-		matches, _ := filepath.Glob(pattern)
-		if len(matches) > 0 {
-			conn, err := r.dialCtl(matches[0], execID)
-			if err == nil {
-				_, writeErr := conn.Write([]byte("cancel\n"))
-				conn.Close() //nolint:errcheck // one line
-				return writeErr
-			}
+		if conn, err := r.dialCtl(dir, execID); err == nil {
+			_, writeErr := conn.Write([]byte("cancel\n"))
+			conn.Close() //nolint:errcheck // one line
+			return writeErr
 		}
 		if time.Now().After(deadline) {
 			return errors.New("supervisor socket never appeared")
@@ -161,12 +156,12 @@ func dialUnix(ctx context.Context, dial func() (net.Conn, error), timeout time.D
 }
 
 // observeStarted reports execve success from the `started` record.
-func (r *Runtime) observeStarted(ctx context.Context, execID, dir string) {
+func (r *Runtime) observeStarted(ctx context.Context, sandboxID, execID uuid.UUID, dir string) {
 	deadline := time.Now().Add(supervisor.SpecWait)
 	for {
 		raw, err := readRecord(dir, "started")
 		if err == nil {
-			r.sendExecObserved(execID, string(raw))
+			r.sendExecObserved(sandboxID, execID, string(raw))
 			return
 		}
 		if recordExists(dir, "exit") {
@@ -183,9 +178,9 @@ func (r *Runtime) observeStarted(ctx context.Context, execID, dir string) {
 	}
 }
 
-func (r *Runtime) sendExecObserved(execID, startedAt string) {
+func (r *Runtime) sendExecObserved(sandboxID, execID uuid.UUID, startedAt string) {
 	r.send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_ExecObserved{
-		ExecObserved: &nodev1.ExecObserved{ExecId: execID, StartedAt: startedAt},
+		ExecObserved: &nodev1.ExecObserved{ExecId: execID.String(), StartedAt: startedAt, SandboxId: sandboxID.String()},
 	}})
 }
 
@@ -195,10 +190,13 @@ func (r *Runtime) sendExecObserved(execID, startedAt string) {
 // connection lives; a finished record left behind would otherwise keep its
 // Exec running until the Agent reconnects.
 func (r *Runtime) streamExec(ctx context.Context, sandboxID, execID uuid.UUID, dir string) {
-	if !r.beginExec(execID.String()) {
+	// Keyed by Sandbox too: another Sandbox's run/<exec_id> must not hold
+	// the Exec's own delivery off.
+	key := execKey(sandboxID, execID.String())
+	if !r.beginExec(key) {
 		return
 	}
-	defer r.endExec(execID.String())
+	defer r.endExec(key)
 
 	backoff := time.Second
 	for {
@@ -235,7 +233,7 @@ func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, 
 		return err
 	}
 	defer stream.CloseSend() //nolint:errcheck // best effort
-	if err := stream.Send(&nodev1.OutputBatch{ExecId: execID.String()}); err != nil {
+	if err := stream.Send(&nodev1.OutputBatch{ExecId: execID.String(), SandboxId: sandboxID.String()}); err != nil {
 		return err
 	}
 	ack, err := stream.Recv()
@@ -369,6 +367,8 @@ func readExit(dir string) (supervisor.Exit, bool) {
 	}
 	return exit, true
 }
+
+func execKey(sandboxID uuid.UUID, execID string) string { return sandboxID.String() + "/" + execID }
 
 func (r *Runtime) beginExec(id string) bool {
 	r.execMu.Lock()

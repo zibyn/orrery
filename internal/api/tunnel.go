@@ -130,7 +130,7 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		return
 	}
 	defer conn.Close() //nolint:errcheck // closes whichever copy is still running
-	proxyPTY(w, r, conn)
+	proxyPTY(w, r, conn, e.SandboxID)
 }
 
 // handlePortTunnel is the Gateway end of
@@ -255,9 +255,10 @@ func appCookies(values []string) string {
 }
 
 // proxyPTY forwards the upgrade request and then copies raw bytes (ADR-0018).
-func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn) {
+// The Agent finds the record only in the Exec's own Sandbox.
+func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn, sandboxID uuid.UUID) {
 	forward := forwardedRequest(r, false)
-	forward.URL.Path = "/execs/" + r.PathValue("id") + "/pty"
+	forward.URL.Path = "/sandboxes/" + sandboxID.String() + "/execs/" + r.PathValue("id") + "/pty"
 	proxyUpgrade(w, tunnelConn, forward)
 }
 
