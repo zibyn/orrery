@@ -259,7 +259,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 |---|---|
 | `GET /sandboxes/{id}/files?path=` | 列目录 |
 | `GET /sandboxes/{id}/files/stat?path=` | |
-| `GET /sandboxes/{id}/files/content?path=` | 支持 `Range` |
+| `GET /sandboxes/{id}/files/content?path=` | 支持 `Range`；`Content-Type` 按文件名，另带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`：文件由 Sandbox 写入，在控制台源上只下载不渲染 |
 | `PUT /sandboxes/{id}/files/content?path=` | 写到临时文件后原子 rename |
 | `POST /sandboxes/{id}/files/mkdir` · `POST /sandboxes/{id}/files/move` | `{path}` · `{from, to}` |
 | `DELETE /sandboxes/{id}/files?path=` | |

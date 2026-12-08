@@ -68,6 +68,13 @@ func proxyFile(w http.ResponseWriter, r *http.Request, conn net.Conn, suffix str
 	forward.RequestURI = ""
 	forward.URL.Path = "/sandboxes/" + r.PathValue("id") + "/files" + suffix
 	forward.URL.RawPath = ""
+	if suffix == "/content" && r.Method != http.MethodPut {
+		// The file is Sandbox-written and served on the console origin: it must
+		// download, never render. Content-Type stays, as clients read it.
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	relayHTTP(w, conn, forward, "the Agent did not answer")
 }
 
