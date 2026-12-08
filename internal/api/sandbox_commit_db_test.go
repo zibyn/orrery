@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,7 @@ func commitFixture(t *testing.T) (*generationFixture, *principal, chan *nodev1.C
 	f.s.reconcile.hub.register(&agentConn{nodeID: f.node.ID, send: sent, done: make(chan struct{})})
 	f.exec(`UPDATE sandboxes SET state = 'ready', desired_state = 'running', generation = 1 WHERE id = $1`, f.sandbox)
 	f.exec(`INSERT INTO allocations (sandbox_id, node_id, cpu, memory, generation) VALUES ($1, $2, 1, 1, 1)`, f.sandbox, f.node.ID)
+	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, commitSandboxMinor)
 	return f, &principal{user: store.User{ID: f.user}, token: store.GetTokenWithUserRow{Scope: "user"}}, sent
 }
 
@@ -94,6 +96,7 @@ func (f *generationFixture) requestCommit(p *principal, key string) (int, sandbo
 	f.s.handleCommitSandbox(rec, req, p)
 	var dto sandboxDTO
 	_ = json.Unmarshal(rec.Body.Bytes(), &dto)
+	f.lastBody = rec.Body.String()
 	return rec.Code, dto
 }
 
@@ -178,6 +181,26 @@ func TestSandboxCommitRequestsAreNumberedAndAdvanced(t *testing.T) {
 	f.s.reconcile.once(f.ctx)
 	if again := sentCommits(sent); len(again) != 0 {
 		t.Fatalf("a committed Sandbox was sent %v", again)
+	}
+}
+
+// An Agent below the CommitSandbox minor would ignore it, so the request is
+// refused with 409 and nothing is requested; a request already standing when
+// the Agent is older is not sent to it (ADR-0014, api.md §3).
+func TestSandboxCommitNeedsAnUpgradedAgent(t *testing.T) {
+	f, p, sent := commitFixture(t)
+	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, commitSandboxMinor-1)
+	if code, _ := f.requestCommit(p, ""); code != http.StatusConflict || !strings.Contains(f.lastBody, "upgraded") {
+		t.Fatalf("commit on an old Agent = %d %s, want 409 saying it must be upgraded", code, f.lastBody)
+	}
+	if got := f.sandboxRow().CommitRequested; got != 0 {
+		t.Fatalf("commit_requested = %d after a refused request, want 0", got)
+	}
+
+	f.exec(`UPDATE sandboxes SET commit_requested = 1 WHERE id = $1`, f.sandbox)
+	f.s.reconcile.once(f.ctx)
+	if cmds := sentCommits(sent); len(cmds) != 0 {
+		t.Fatalf("an old Agent was sent %v", cmds)
 	}
 }
 

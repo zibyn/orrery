@@ -43,6 +43,17 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 		writeJSON(w, http.StatusAccepted, s.sandboxToDTO(ctx, sb))
 		return
 	}
+	if SandboxState(sb.State) == SandboxReady && sb.NodeID != nil {
+		node, err := s.q.GetNode(ctx, *sb.NodeID)
+		if err != nil {
+			s.internal(w, "get Sandbox Node", err)
+			return
+		}
+		if !commitCapable(node) {
+			writeProblem(w, "conflict", "the Sandbox's Node runs an Agent too old to commit a running Sandbox; that Node's Agent must be upgraded")
+			return
+		}
+	}
 	requested, err := s.q.RequestSandboxCommit(ctx, store.RequestSandboxCommitParams{ID: id, IdempotencyKey: key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Not ready, or a concurrent request with the same key won.
@@ -62,12 +73,28 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(ctx, requested))
 }
 
+// commitSandboxMinor is the protocol minor that carries CommitSandbox.
+const commitSandboxMinor = 7
+
+// commitCapable reports whether a Node's Agent understands CommitSandbox; an
+// older one would ignore it and commit_pending would never clear (ADR-0014).
+func commitCapable(node store.Node) bool {
+	return node.ProtoMinor != nil && *node.ProtoMinor >= commitSandboxMinor
+}
+
 // commitSandboxCommandPrefix names CommitSandbox by (sandbox_id, request), so
 // a redelivery of one request is the same command (node-protocol.md).
 const commitSandboxCommandPrefix = "commit-sandbox"
 
-// commitSandbox sends CommitSandbox for a ready Sandbox's latest request.
+// commitSandbox sends CommitSandbox for a ready Sandbox's latest request, if
+// its Node's Agent understands it.
 func (r *reconciler) commitSandbox(ctx context.Context, sb store.Sandbox) {
+	if sb.NodeID == nil {
+		return
+	}
+	if node, err := r.s.q.GetNode(ctx, *sb.NodeID); err != nil || !commitCapable(node) {
+		return
+	}
 	id := commandID(commitSandboxCommandPrefix, sb.ID, sb.CommitRequested)
 	r.send(ctx, sb.NodeID, id, &nodev1.ControlMessage{Message: &nodev1.ControlMessage_CommitSandbox{
 		CommitSandbox: &nodev1.CommitSandbox{
