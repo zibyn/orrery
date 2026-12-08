@@ -95,11 +95,14 @@ type volumeLog struct {
 	cur  *os.File
 	curN int
 
-	mu    sync.Mutex
-	open  map[int]*os.File
-	dirty bool  // a segment was created since wal/ was synced
-	data  bool  // a write-cache file was created since data/ was synced
-	err   error // an append failed: no flush succeeds again
+	// flushMu runs one flush at a time: a flush that finds dirty or data
+	// already taken waits until the flush that took them has synced.
+	flushMu sync.Mutex
+	mu      sync.Mutex
+	open    map[int]*os.File
+	dirty   bool  // a segment was created since wal/ was synced
+	data    bool  // a write-cache file was created since data/ was synced
+	err     error // an append failed: no flush succeeds again
 	// freed are inodes freed by logged records; their write-cache files go
 	// once a flush has made those records durable.
 	freed map[uint64]*vnode
@@ -222,6 +225,7 @@ func (f *volumeFS) logSize(ino uint64) {
 // write-cache files of the inodes they freed; no lock is held.
 func (f *volumeFS) flushLog() error {
 	w := f.wal
+	w.flushMu.Lock()
 	w.mu.Lock()
 	files := make([]*os.File, 0, len(w.open))
 	for _, file := range w.open {
@@ -242,6 +246,7 @@ func (f *volumeFS) flushLog() error {
 	if err == nil && data {
 		err = syncDir(filepath.Join(filepath.Dir(w.dir), "data"))
 	}
+	w.flushMu.Unlock()
 	if err != nil {
 		w.mu.Lock()
 		w.dirty, w.data = w.dirty || dirty, w.data || data
@@ -264,7 +269,8 @@ func (w *volumeLog) dataChanged() {
 	w.mu.Unlock()
 }
 
-func syncDir(dir string) error {
+// syncDir is fsync(2) of a directory; a test holds one.
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

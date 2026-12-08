@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -336,6 +337,29 @@ func TestVolumeFreedFileStaysUntilItsUnlinkIsSynced(t *testing.T) {
 	if got := crash(w).read("f", 0, 100); got != "synced" {
 		t.Fatalf("f reads %q after a crash lost its unlink", got)
 	}
+}
+
+// An fsync returns only once everything logged before it is durable, even
+// when another flush has taken the log's new segment to sync.
+func TestVolumeFsyncWaitsForAFlushInHand(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	v.seal() // a new segment: the next flush syncs wal/
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	dirSync := syncDir
+	syncDir = func(dir string) error {
+		once.Do(func() { close(held); <-release })
+		return dirSync(dir)
+	}
+	t.Cleanup(func() { syncDir = dirSync })
+	go v.f.flushLog() //nolint:errcheck // the flush in hand
+	<-held
+	done := make(chan struct{})
+	go func() { v.fsyncdir(""); close(done) }()
+	notYet(t, done, "an fsync returned while the segment it follows was not synced")
+	close(release)
+	<-done
 }
 
 // A seal drops a clean copy only once its own checkpoint is durable: while
