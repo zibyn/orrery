@@ -232,6 +232,7 @@ ADR-0031。卷不绑 Node，内容是对象存储里的 Generation（`kind=tree`
 - **与 POSIX 的偏差**：下面这份清单就是对外的承诺；e2e 的一致性测试（pjdfstest 和 fsx，runc、runsc 各一份清单）在清单外的项失败时失败，在清单内的项通过时也失败（说明清单过时）。增删条目要经过评审。
   - 设备节点：`mknod` 字符设备和块设备返回 `EPERM`（容器一般没有 `CAP_MKNOD`）。
   - socket 可以建、可以用，但不提交，跨重启没有意义。
+  - runsc 下 FIFO 只在 gVisor 的 Sentry 里，不落到卷上，也不落到 upperdir，所以不提交，停止后就没了（卷上和 Sandbox 自己的文件系统都一样）。
   - `RENAME_WHITEOUT` 返回 `EINVAL`（overlayfs 内部使用）；`fallocate` 的 `COLLAPSE_RANGE`、`INSERT_RANGE` 返回 `EOPNOTSUPP`。
   - POSIX ACL：`system.posix_acl_*` 作为扩展属性保存，但不参与权限检查（`default_permissions` 只看 mode）。
   - `flock` 和 `fcntl` 锁由内核处理，只在本 Node 有效（单写者够用）。

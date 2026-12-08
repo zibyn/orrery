@@ -81,11 +81,11 @@ func TestVolumePOSIXConformance(t *testing.T) {
 	}
 	waitForSandboxReady(t, admin, sb)
 	after := fifos("")
-	if want := "fifo 640"; before["/workspace/fifo"] != want || after["/workspace/fifo"] != want {
-		t.Errorf("/workspace/fifo was %q, after a stop and start %q, want %q both times", before["/workspace/fifo"], after["/workspace/fifo"], want)
-	}
-	if v := before["/data/probe/fifo"]; !strings.HasPrefix(v, "fifo ") || after["/data/probe/fifo"] != v {
-		failed["probe fifo_commit"] = true
+	for path, key := range map[string]string{"/data/probe/fifo": "probe fifo_commit", "/workspace/fifo": "probe fifo_workspace"} {
+		if v := before[path]; !strings.HasPrefix(v, "fifo ") || after[path] != v {
+			failed[key] = true
+			t.Logf("%s was %q, after a stop and start %q", path, v, after[path])
+		}
 	}
 
 	var unexpected, stale []string

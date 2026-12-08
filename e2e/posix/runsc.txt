@@ -5,7 +5,6 @@
 # numbers them); an fsx key is a mode and an op fsx disabled; a probe key is a
 # call probe.c checks. A failure off this list fails the test, and so does a
 # listed item that passes. What removes an item:
-#   #313                    the ticket that implements the call
 #   §17 device nodes        runtime.md §17: mknod of a block or char device is
 #                           EPERM; pjdfstest's later steps on that node fail too
 #   §17 atime               runtime.md §17: atime is mtime
@@ -14,9 +13,10 @@
 #                           over NAME_MAX is ENOENT, not ENAMETOOLONG
 #   untracked: EFBIG        a bug with no ticket yet: truncate past the largest
 #                           file the Node's disk holds does not fail with EFBIG
-#   gVisor FIFO             not in §17: under runsc a FIFO lives in the Sentry,
-#                           not on the Volume (nlink reads 2, link is
-#                           EOPNOTSUPP, its directory looks empty to rename)
+#   gVisor FIFO             runtime.md §17's runsc note: a FIFO lives in the
+#                           Sentry, not on the Volume or in the upperdir (nlink
+#                           reads 2, link is EOPNOTSUPP, its directory looks
+#                           empty to rename), so a stop does not commit it
 #   gVisor socket           not in §17: bind of a Unix socket on the Volume is
 #                           EINVAL; pjdfstest's later steps on it fail too
 #   gVisor nlink            not in §17: fstat of an open, unlinked file reads
@@ -114,4 +114,5 @@ probe o_tmpfile  # gVisor: not passed to the Volume
 probe seek_hole  # gVisor: not passed to the Volume
 probe seek_data  # gVisor: not passed to the Volume
 probe st_blocks  # gVisor: not passed to the Volume
-probe fifo_commit  # #313, if the FIFO reaches the Volume under runsc (gVisor FIFO)
+probe fifo_commit  # gVisor FIFO
+probe fifo_workspace  # gVisor FIFO
