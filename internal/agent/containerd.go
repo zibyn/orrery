@@ -681,7 +681,7 @@ func (d *containerdDriver) startExec(ctx context.Context, cmd *nodev1.StartExec)
 	slog.Info("start exec", "exec_id", execID, "sandbox_id", sandboxID)
 	dir := filepath.Join(sandboxRunPath(d.r.dataRoot, sandboxID), execID.String())
 	// Reconnect replay: the record still holds every frame still owed.
-	if _, err := os.Stat(filepath.Join(dir, "exit")); err == nil {
+	if recordExists(dir, "exit") {
 		go d.r.streamExec(ctx, sandboxID, execID, dir)
 		return nil
 	}

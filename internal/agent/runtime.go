@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -323,20 +324,20 @@ func (r *Runtime) reconcileRecords(ctx context.Context, report func(sandboxID st
 // socket has had a moment to appear (a Supervisor listens before it waits for
 // its spec).
 func (r *Runtime) reconcileRecord(ctx context.Context, sandboxID, execID uuid.UUID, dir string, runtimeAlive bool) {
-	if raw, err := os.ReadFile(filepath.Join(dir, "started")); err == nil {
+	if raw, err := readRecord(dir, "started"); err == nil {
 		// The observation is lost whenever the Control stream was down; the
 		// record still knows the truth.
 		r.sendExecObserved(execID.String(), string(raw))
 	}
 	if runtimeAlive {
-		if _, err := os.Stat(filepath.Join(dir, "exit")); err != nil {
+		if !recordExists(dir, "exit") {
 			if !r.supervisorSocketUp(dir, execID) && !r.waitSupervisorSocket(ctx, dir, execID) {
 				// A canceled context means this connection is going away, not
 				// that the Supervisor died: settle on the next one.
 				if ctx.Err() != nil {
 					return
 				}
-				if _, err := os.Stat(filepath.Join(dir, "exit")); err != nil {
+				if !recordExists(dir, "exit") {
 					r.writeRuntimeLost(sandboxID, dir)
 				}
 			}
@@ -352,7 +353,7 @@ func (r *Runtime) finalizeLost(sandboxID string) {
 	dirs, _ := filepath.Glob(filepath.Join(r.dataRoot, "sandboxes", sandboxID, "run", "*"))
 	id, _ := uuid.Parse(sandboxID) // a bad id names no cgroup, so nothing is attributed
 	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, "exit")); err == nil {
+		if recordExists(dir, "exit") {
 			continue
 		}
 		r.writeRuntimeLost(id, dir)
@@ -362,25 +363,24 @@ func (r *Runtime) finalizeLost(sandboxID string) {
 func (r *Runtime) writeRuntimeLost(sandboxID uuid.UUID, dir string) {
 	exit := supervisor.Exit{Cause: "runtime_lost", FinishedAt: time.Now().UTC()}
 	exit.Cause = hostOOMCause(exit, r.hostOOMRose(sandboxID, dir))
-	if err := supervisor.WriteExit(dir, exit); err != nil {
+	if err := writeExitRecord(dir, exit); err != nil {
 		slog.Warn("write runtime_lost record", "dir", dir, "error", err)
 	}
 }
 
-// ctlSocket is where the Supervisor listens. A container mounts the record
-// directory at /.orrery/run, so its socket is short; Local Runtime keeps the
-// record on the host, where <data-root>/sandboxes/<id>/run/<exec>/ctl.sock can
-// exceed unix sockets' 108-byte sun_path, so it uses an abstract name
-// (runtime.md §10).
-func (r *Runtime) ctlSocket(dir string, execID uuid.UUID) string {
+// dialCtl connects to the Supervisor's control socket. A container's is the
+// record's ctl.sock; Local Runtime keeps the record on the host, where
+// <data-root>/sandboxes/<id>/run/<exec>/ctl.sock can exceed unix sockets'
+// 108-byte sun_path, so its Supervisor uses an abstract name (runtime.md §10).
+func (r *Runtime) dialCtl(dir string, execID uuid.UUID) (net.Conn, error) {
 	if r.provider == ProviderLocal {
-		return localCtlSocket(execID)
+		return net.Dial("unix", localCtlSocket(execID))
 	}
-	return filepath.Join(dir, "ctl.sock")
+	return dialRecordSocket(dir, "ctl.sock")
 }
 
 func (r *Runtime) supervisorSocketUp(dir string, execID uuid.UUID) bool {
-	conn, err := dialSocket(r.ctlSocket(dir, execID))
+	conn, err := r.dialCtl(dir, execID)
 	if err != nil {
 		return false
 	}
@@ -396,7 +396,7 @@ func (r *Runtime) waitSupervisorSocket(ctx context.Context, dir string, execID u
 		if r.supervisorSocketUp(dir, execID) {
 			return true
 		}
-		if _, err := os.Stat(filepath.Join(dir, "exit")); err == nil {
+		if recordExists(dir, "exit") {
 			return false
 		}
 		if time.Now().After(deadline) {

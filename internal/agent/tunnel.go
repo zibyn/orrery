@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -119,22 +118,18 @@ func (r *Runtime) dialSandboxPort(ctx context.Context, sandboxID uuid.UUID, port
 		return (&net.Dialer{}).DialContext(ctx, "tcp",
 			net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	}
+	// The forwarder makes ports/ inside the Sandbox (supervisor.Forward).
 	dir := filepath.Join(sandboxRunPath(r.dataRoot, sandboxID), "ports")
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		return nil, err
-	}
-	socket := filepath.Join(dir, strconv.Itoa(port)+".sock")
-	if conn, err := dialSocket(socket); err == nil {
+	socket := strconv.Itoa(port) + ".sock"
+	dial := func() (net.Conn, error) { return dialRecordSocket(dir, socket) }
+	if conn, err := dial(); err == nil {
 		return conn, nil
 	}
 	if err := r.driver.startForward(ctx, sandboxID, supervisorBin, "forward", strconv.Itoa(port),
-		runMount+"/ports/"+filepath.Base(socket)); err != nil {
+		runMount+"/ports/"+socket); err != nil {
 		return nil, err
 	}
-	return dialUnix(ctx, socket, 5*time.Second)
+	return dialUnix(ctx, dial, 5*time.Second)
 }
 
 func (r *Runtime) tunnelMux() http.Handler {
@@ -169,10 +164,10 @@ func (r *Runtime) handlePTY(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	dir := matches[0]
-	ctl, dialErr := dialSocket(r.ctlSocket(dir, execUUID))
+	ctl, dialErr := r.dialCtl(dir, execUUID)
 	if dialErr != nil {
 		// A finished Exec still answers: the client learns the exit result.
-		if _, err := os.Stat(filepath.Join(dir, "exit")); err != nil {
+		if !recordExists(dir, "exit") {
 			http.Error(w, "exec is not attachable", http.StatusServiceUnavailable)
 			return
 		}
@@ -302,7 +297,7 @@ func servePTY(ws *websocket.Conn, ctl net.Conn, dir string) {
 }
 
 func sendExit(ws *websocket.Conn, dir string) {
-	raw, err := os.ReadFile(filepath.Join(dir, "exit"))
+	raw, err := readRecord(dir, "exit")
 	if err != nil {
 		return
 	}
