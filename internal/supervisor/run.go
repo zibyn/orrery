@@ -38,6 +38,8 @@ const (
 
 	// HeaderSize is the stream byte plus the four-byte big-endian length.
 	HeaderSize = 5
+
+	maxFrameSize = 1 << 20
 )
 
 // Spec is the `spec` control message: everything about the command that must
@@ -675,7 +677,13 @@ func ReadFrame(r io.Reader) (byte, []byte, error) {
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, nil, err
 	}
-	data := make([]byte, binary.BigEndian.Uint32(header[1:]))
+	n := binary.BigEndian.Uint32(header[1:])
+	// A writer's frame is at most one 32 KiB read plus a held UTF-8 tail; a
+	// larger length is a corrupt record, refused before it is allocated.
+	if n > maxFrameSize {
+		return 0, nil, fmt.Errorf("frame length %d exceeds %d", n, maxFrameSize)
+	}
+	data := make([]byte, n)
 	if _, err := io.ReadFull(r, data); err != nil {
 		return 0, nil, err
 	}
