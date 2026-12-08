@@ -79,7 +79,7 @@ func (s *Server) UserToken(ctx context.Context, opts UserTokenOptions) (CreatedT
 		return CreatedToken{tokenDTO: tokenToDTO(token), Token: raw}, nil
 	}
 	req := createTokenRequest{Name: opts.TokenName, Scope: opts.Scope}
-	if _, detail, ok := s.validateTokenRequest(req, &principal{user: user}); !ok {
+	if _, detail, ok := s.validateTokenRequest(req, user.IsAdmin); !ok {
 		return CreatedToken{}, errors.New(detail)
 	}
 	token, raw, _, err := s.issueNamedToken(ctx, user.ID, req, nil)

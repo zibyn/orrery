@@ -1,7 +1,10 @@
 package supervisor
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -148,6 +151,15 @@ func TestRunCancel(t *testing.T) {
 	}
 	if exit.Cause != "canceled" {
 		t.Fatalf("exit = %+v, want canceled", exit)
+	}
+}
+
+func TestReadFrameRejectsALengthNoFrameCanHave(t *testing.T) {
+	// A writer never emits a frame this large, so the record is corrupt and
+	// must fail outright rather than read as a frame still being written.
+	_, _, err := ReadFrame(bytes.NewReader([]byte{FrameStdout, 0xff, 0xff, 0xff, 0xff}))
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("err = %v, want a corrupt-record error", err)
 	}
 }
 

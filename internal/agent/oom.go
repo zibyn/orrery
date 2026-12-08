@@ -2,7 +2,6 @@ package agent
 
 import (
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,12 +38,7 @@ func (r *Runtime) writeOOMBaseline(sandboxID uuid.UUID, dir string) {
 	if r.hostCgroup == "" {
 		return
 	}
-	tmp := filepath.Join(dir, oomBaselineFile+".tmp")
-	err := os.WriteFile(tmp, []byte(strconv.FormatInt(r.hostOOMKills(sandboxID), 10)), 0o644)
-	if err == nil {
-		err = os.Rename(tmp, filepath.Join(dir, oomBaselineFile))
-	}
-	if err != nil {
+	if err := writeRecord(dir, oomBaselineFile, []byte(strconv.FormatInt(r.hostOOMKills(sandboxID), 10))); err != nil {
 		slog.Warn("write oom_kill baseline", "dir", dir, "error", err)
 	}
 }
@@ -55,7 +49,7 @@ func (r *Runtime) hostOOMRose(sandboxID uuid.UUID, dir string) bool {
 	if r.hostCgroup == "" {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, oomBaselineFile))
+	raw, err := readRecord(dir, oomBaselineFile)
 	if err != nil {
 		return false
 	}
@@ -76,7 +70,7 @@ func (r *Runtime) awaitDeliveries(sandboxID string) {
 		r.execMu.Lock()
 		busy := false
 		for _, dir := range dirs {
-			_, inFlight := r.execs[filepath.Base(dir)]
+			_, inFlight := r.execs[sandboxID+"/"+filepath.Base(dir)]
 			busy = busy || inFlight
 		}
 		r.execMu.Unlock()
@@ -94,7 +88,7 @@ func (r *Runtime) attributeHostOOM(sandboxID uuid.UUID, dir string, exit supervi
 	}
 	if cause := hostOOMCause(exit, r.hostOOMRose(sandboxID, dir)); cause != exit.Cause {
 		exit.Cause = cause
-		if err := supervisor.WriteExit(dir, exit); err != nil {
+		if err := writeExitRecord(dir, exit); err != nil {
 			slog.Warn("rewrite exit as oom_killed", "dir", dir, "error", err)
 		}
 	}

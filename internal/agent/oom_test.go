@@ -101,7 +101,7 @@ func TestAwaitDeliveriesBeforeGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newTestRuntime(root, nil)
-	r.beginExec(execID.String())
+	r.beginExec(execKey(sandboxID, execID.String()))
 	done := make(chan struct{})
 	go func() { r.awaitDeliveries(sandboxID.String()); close(done) }()
 	select {
@@ -109,7 +109,7 @@ func TestAwaitDeliveriesBeforeGone(t *testing.T) {
 		t.Fatal("returned while a delivery was in flight")
 	case <-time.After(200 * time.Millisecond):
 	}
-	r.endExec(execID.String())
+	r.endExec(execKey(sandboxID, execID.String()))
 	select {
 	case <-done:
 	case <-time.After(time.Second):

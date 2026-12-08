@@ -43,6 +43,9 @@ func (n *nodeService) ExecOutput(stream nodev1.Node_ExecOutputServer) error {
 	if row.SandboxNodeID == nil || *row.SandboxNodeID != node.ID {
 		return status.Error(codes.PermissionDenied, "the Exec does not belong to this Node")
 	}
+	if !recordFromOwnSandbox(first.GetSandboxId(), row.Exec.SandboxID) {
+		return status.Error(codes.PermissionDenied, "the record is not in the Exec's Sandbox")
+	}
 	if err := stream.Send(&nodev1.OutputAck{ExecId: execID.String(), StoredSeq: row.Exec.StoredSeq}); err != nil {
 		return err
 	}
@@ -99,6 +102,14 @@ func (n *nodeService) ExecOutput(stream nodev1.Node_ExecOutputServer) error {
 			return err
 		}
 	}
+}
+
+// recordFromOwnSandbox reports whether a record the Agent read from Sandbox
+// sandboxID's run directory may speak for an Exec of execSandbox: any Sandbox
+// can create run/<exec_id>. An Agent too old to name the Sandbox is let
+// through.
+func recordFromOwnSandbox(sandboxID string, execSandbox uuid.UUID) bool {
+	return sandboxID == "" || sandboxID == execSandbox.String()
 }
 
 // storeExecBatch writes a batch's frames and advances stored_seq in one

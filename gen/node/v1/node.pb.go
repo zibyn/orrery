@@ -1637,7 +1637,10 @@ type ExecObserved struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	ExecId string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
 	// RFC 3339, read from the Supervisor's `started` file.
-	StartedAt     string `protobuf:"bytes,2,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	StartedAt string `protobuf:"bytes,2,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// The Sandbox whose run directory holds the record; the Control Plane
+	// ignores the observation when the Exec belongs to another Sandbox.
+	SandboxId     string `protobuf:"bytes,3,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1682,6 +1685,13 @@ func (x *ExecObserved) GetExecId() string {
 func (x *ExecObserved) GetStartedAt() string {
 	if x != nil {
 		return x.StartedAt
+	}
+	return ""
+}
+
+func (x *ExecObserved) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
 	}
 	return ""
 }
@@ -3591,9 +3601,11 @@ func (x *StartExec) GetPtyIdleSeconds() int64 {
 }
 
 type CancelExec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CommandId     string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
-	ExecId        string                 `protobuf:"bytes,2,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	ExecId    string                 `protobuf:"bytes,2,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
+	// The Exec's Sandbox: the Agent reaches the record only in its run directory.
+	SandboxId     string `protobuf:"bytes,3,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3638,6 +3650,13 @@ func (x *CancelExec) GetCommandId() string {
 func (x *CancelExec) GetExecId() string {
 	if x != nil {
 		return x.ExecId
+	}
+	return ""
+}
+
+func (x *CancelExec) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
 	}
 	return ""
 }
@@ -3730,9 +3749,12 @@ func (x *OutputFrame) GetSignal() int32 {
 }
 
 type OutputBatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ExecId        string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
-	Frames        []*OutputFrame         `protobuf:"bytes,2,rep,name=frames,proto3" json:"frames,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	ExecId string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
+	Frames []*OutputFrame         `protobuf:"bytes,2,rep,name=frames,proto3" json:"frames,omitempty"`
+	// The Sandbox whose run directory holds the record, on the first batch; the
+	// Control Plane refuses the stream when the Exec belongs to another Sandbox.
+	SandboxId     string `protobuf:"bytes,3,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3779,6 +3801,13 @@ func (x *OutputBatch) GetFrames() []*OutputFrame {
 		return x.Frames
 	}
 	return nil
+}
+
+func (x *OutputBatch) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
 }
 
 type OutputAck struct {
@@ -4075,11 +4104,13 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\rCommandResult\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"F\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"e\n" +
 	"\fExecObserved\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +
-	"started_at\x18\x02 \x01(\tR\tstartedAt\"\x7f\n" +
+	"started_at\x18\x02 \x01(\tR\tstartedAt\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"\x7f\n" +
 	"\rBuildObserved\x12\x1d\n" +
 	"\n" +
 	"version_id\x18\x01 \x01(\tR\tversionId\x12\x16\n" +
@@ -4257,12 +4288,14 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a<\n" +
 	"\x0eSecretEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"D\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"c\n" +
 	"\n" +
 	"CancelExec\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x17\n" +
-	"\aexec_id\x18\x02 \x01(\tR\x06execId\"\xb9\x01\n" +
+	"\aexec_id\x18\x02 \x01(\tR\x06execId\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"\xb9\x01\n" +
 	"\vOutputFrame\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x03R\x03seq\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\tR\x06stream\x12\x12\n" +
@@ -4272,10 +4305,12 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x06signal\x18\x06 \x01(\x05H\x01R\x06signal\x88\x01\x01B\f\n" +
 	"\n" +
 	"_exit_codeB\t\n" +
-	"\a_signal\"[\n" +
+	"\a_signal\"z\n" +
 	"\vOutputBatch\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x123\n" +
-	"\x06frames\x18\x02 \x03(\v2\x1b.orrery.node.v1.OutputFrameR\x06frames\"C\n" +
+	"\x06frames\x18\x02 \x03(\v2\x1b.orrery.node.v1.OutputFrameR\x06frames\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"C\n" +
 	"\tOutputAck\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +

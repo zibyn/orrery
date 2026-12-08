@@ -575,7 +575,7 @@ func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) erro
 
 	slog.Info("start local exec", "exec_id", execID, "sandbox_id", sandboxID)
 	// Reconnect replay: the record holds everything still owed.
-	if _, err := os.Stat(filepath.Join(dir, "exit")); err == nil {
+	if recordExists(dir, "exit") {
 		go d.r.streamExec(ctx, sandboxID, execID, dir)
 		return nil
 	}

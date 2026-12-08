@@ -8,7 +8,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 - **ID**：服务端生成的 UUIDv7，不带类型前缀。Sandbox 的 `name` 每个 User 内唯一，只用于过滤，不进路径。
 - **认证**：`Authorization: Bearer <token>`，或者浏览器的 Session cookie。API Token 形如 `orr_<id>_<secret>`；服务端按 id 取行，比较 secret 的哈希（`schema.md`）。前缀便于 secret scanning。User 在 Polaris 被停用（`disabled_at` 非空）期间，它的 Session 和 API Token 都按 `401` 拒绝（ADR-0029）。
 - **Session cookie**：`orrery_session; HttpOnly; Secure; SameSite=Lax; Path=/`，不带 `Domain`，端口转发子域名收不到。值的格式同 API Token，对应 `api_tokens` 里 `kind=session` 的一行。cookie 与 Bearer 等价；用 cookie 认证时，非安全方法要过 `http.CrossOriginProtection`，WebSocket 升级要求 `Origin` 等于 `api` 自己的源（ADR-0020）。
-- **Scope**：`read_only` 只能 `GET`；`user` 能操作自己的资源；`admin` 另能调用标 **admin** 的接口。Session 的 scope 是 `user`，admin User 是 `admin`；Session 的 admin 权限始终随 User 当前的 admin 状态，不受创建时 scope 限制。
+- **Scope**：`read_only` 只能 `GET`，也不能 attach PTY（`GET /execs/{id}/pty`）或开端口隧道（`GET /sandboxes/{id}/ports/{port}/tunnel`）：这两个 WebSocket 会写入 Sandbox；`user` 能操作自己的资源；`admin` 另能调用标 **admin** 的接口。Session 的 scope 是 `user`，admin User 是 `admin`；Session 的 admin 权限始终随 User 当前的 admin 状态，不受创建时 scope 限制。
 - **存在性**：非 owner 访问别人的资源一律 `404 not_found`，不透露是否存在。`admin` 可读写所有资源。
 - **创建**返回 `201` 和初始状态的资源；**动作**（`POST /{资源}/{id}/{动词}`）返回 `202` 和当前资源；删除用 `DELETE`，返回 `202`，资源进入 `deleting`。
 - **幂等**：创建接口接受 `Idempotency-Key` 请求头，按 (User, 接口, key) 唯一（接口含路径参数，所以沙箱下的创建按 (Sandbox, key) 唯一），重复请求返回已有资源，不比较请求体；key 保留 24 小时。例外是 `POST /enrollment-packets`：响应里的 secret 只存哈希，重试拿不回旧值，只能新发一个，所以不读该头。
@@ -49,7 +49,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 | `GET /users` · `GET /users/{id}` · `PATCH /users/{id}` · `DELETE /users/{id}` | **admin**。User 带 `machine`：没有 Polaris 身份的 Machine User 为 `true`。`PATCH` 只改 `{name?, email?}`；admin 身份来自 Polaris 的 `orrery:admin`，Machine User 的来自 `user-token --admin`。API 不能建 User：人在首次 Polaris 登录时建号，Machine User 只由服务器上的 `orrery-server user-token --name` 建（ADR-0029）。第一个 admin 用 `user-token --sub` 或 `--name --admin` 拿 token |
 | `PUT /users/{id}/quota` | **admin**。`{gpus, sandboxes}` |
 | `GET /users/me` · `GET /users/me/quota` | quota 返回上限与当前用量 |
-| `POST /users/me/tokens` · `GET /users/me/tokens` · `DELETE /users/me/tokens/{id}` | `{name, scope, expires_at?}`；明文只在创建响应里出现一次；列表带 `kind`（`token`/`session`）和 `last_used_at`，发起请求的那个凭据带 `current: true`，Session 也能单独吊销 |
+| `POST /users/me/tokens` · `GET /users/me/tokens` · `DELETE /users/me/tokens/{id}` | `{name, scope, expires_at?}`；`scope: admin` 只能由有 admin 权限的凭据（admin User 的 Session 或 `admin` scope 的 token）申请；明文只在创建响应里出现一次；列表带 `kind`（`token`/`session`）和 `last_used_at`，发起请求的那个凭据带 `current: true`，Session 也能单独吊销 |
 
 **登录**（不需要已有凭据）
 
@@ -259,7 +259,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 |---|---|
 | `GET /sandboxes/{id}/files?path=` | 列目录 |
 | `GET /sandboxes/{id}/files/stat?path=` | |
-| `GET /sandboxes/{id}/files/content?path=` | 支持 `Range` |
+| `GET /sandboxes/{id}/files/content?path=` | 支持 `Range`；`Content-Type` 按文件名，另带 `Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`：文件由 Sandbox 写入，在控制台源上只下载不渲染 |
 | `PUT /sandboxes/{id}/files/content?path=` | 写到临时文件后原子 rename |
 | `POST /sandboxes/{id}/files/mkdir` · `POST /sandboxes/{id}/files/move` | `{path}` · `{from, to}` |
 | `DELETE /sandboxes/{id}/files?path=` | |

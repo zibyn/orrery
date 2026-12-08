@@ -96,6 +96,11 @@ func (n *nodeService) Tunnel(stream nodev1.Node_TunnelServer) error {
 // handleExecPTY is the Gateway end of `GET /execs/{id}/pty` (api.md §4). It
 // reverse-proxies the WebSocket verbatim to the Agent over a tunnel.
 func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *principal) {
+	// A PTY attachment is a GET, but it writes into the Sandbox.
+	if p.token.Scope == "read_only" {
+		writeProblem(w, "permission_denied", "a read_only token cannot attach to a PTY")
+		return
+	}
 	e, ok := s.getOwnedExec(w, r, p)
 	if !ok {
 		return
@@ -117,6 +122,11 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		writeProblem(w, "unavailable", "the Sandbox's Node is not connected")
 		return
 	}
+	node, err := s.q.GetNode(r.Context(), *row.SandboxNodeID)
+	if err != nil {
+		writeProblem(w, "unavailable", "the Sandbox's Node is not connected")
+		return
+	}
 	// A PTY attachment is data-plane activity (ADR-0015).
 	s.activity.begin(e.SandboxID)
 	defer s.activity.end(e.SandboxID)
@@ -125,13 +135,32 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		return
 	}
 	defer conn.Close() //nolint:errcheck // closes whichever copy is still running
-	proxyPTY(w, r, conn)
+	proxyPTY(w, r, conn, ptyAgentPath(node.ProtoMinor, e.SandboxID, r.PathValue("id")))
+}
+
+// ptySandboxPathMinor is the protocol minor whose Agent serves a PTY attach
+// at /sandboxes/{sandbox}/execs/{id}/pty.
+const ptySandboxPathMinor = 7
+
+// ptyAgentPath is the Agent's PTY route. From ptySandboxPathMinor on it names
+// the Exec's Sandbox, whose run directory alone holds the record; an older
+// Agent only serves /execs/{id}/pty (ADR-0014).
+func ptyAgentPath(agentMinor *int32, sandboxID uuid.UUID, execID string) string {
+	if agentMinor == nil || *agentMinor < ptySandboxPathMinor {
+		return "/execs/" + execID + "/pty"
+	}
+	return "/sandboxes/" + sandboxID.String() + "/execs/" + execID + "/pty"
 }
 
 // handlePortTunnel is the Gateway end of
 // `GET /sandboxes/{id}/ports/{port}/tunnel` (api.md §6). It carries raw TCP so
 // the CLI can forward any protocol.
 func (s *Server) handlePortTunnel(w http.ResponseWriter, r *http.Request, p *principal) {
+	// A port tunnel is a GET, but it writes into the Sandbox.
+	if p.token.Scope == "read_only" {
+		writeProblem(w, "permission_denied", "a read_only token cannot open a port tunnel")
+		return
+	}
 	id, ok := pathUUID(r, "id")
 	if !ok {
 		writeProblem(w, "invalid_request", "id must be a UUID")
@@ -245,9 +274,9 @@ func appCookies(values []string) string {
 }
 
 // proxyPTY forwards the upgrade request and then copies raw bytes (ADR-0018).
-func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn) {
+func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn, agentPath string) {
 	forward := forwardedRequest(r, false)
-	forward.URL.Path = "/execs/" + r.PathValue("id") + "/pty"
+	forward.URL.Path = agentPath
 	proxyUpgrade(w, tunnelConn, forward)
 }
 

@@ -24,6 +24,27 @@ func (c *captureConn) SetDeadline(time.Time) error      { return nil }
 func (c *captureConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *captureConn) SetWriteDeadline(time.Time) error { return nil }
 
+// A downloaded Sandbox file is written by code in the Sandbox; served on the
+// console origin, it must download rather than render, whatever its type.
+func TestSandboxFileDownloadNeverRenders(t *testing.T) {
+	body := "<script>alert(1)</script>"
+	conn := &captureConn{response: bytes.NewReader([]byte(
+		"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 25\r\n\r\n" + body))}
+	req := httptest.NewRequest(http.MethodGet, "https://cp.example.test/api/v1/sandboxes/x/files/content?path=report.html", nil)
+	rec := httptest.NewRecorder()
+
+	proxyFile(rec, req, conn, "/content")
+
+	h := rec.Result().Header
+	if h.Get("Content-Disposition") != "attachment" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		h.Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("download headers = %v, want attachment, nosniff and a sandbox CSP", h)
+	}
+	if h.Get("Content-Type") != "text/html; charset=utf-8" || rec.Body.String() != body {
+		t.Fatalf("download = %q %q, want the Agent's type and body unchanged", h.Get("Content-Type"), rec.Body)
+	}
+}
+
 // A proxy in front of the Control Plane (nginx's connection_upgrade map) sends
 // Connection: close for ordinary requests. Forwarding that flag down the
 // tunnel makes the Agent close the tunnel as soon as it writes the response,

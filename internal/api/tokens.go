@@ -23,7 +23,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request, p *pr
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if code, detail, ok := s.validateTokenRequest(req, p); !ok {
+	if code, detail, ok := s.validateTokenRequest(req, p.isAdmin()); !ok {
 		writeProblem(w, code, detail)
 		return
 	}
@@ -138,17 +138,18 @@ func (s *Server) handleRevokeToken(w http.ResponseWriter, r *http.Request, p *pr
 	writeJSON(w, http.StatusAccepted, tokenToDTO(token))
 }
 
-// validateTokenRequest validates everything except the permission to ask for
-// admin, which the caller checks with its own principal.
-func (s *Server) validateTokenRequest(req createTokenRequest, p *principal) (code, detail string, ok bool) {
+// validateTokenRequest validates a token request; admin is whether the caller
+// has admin authority, which for an API request is the calling token's, not
+// only its User's.
+func (s *Server) validateTokenRequest(req createTokenRequest, admin bool) (code, detail string, ok bool) {
 	if !validDisplayName(req.Name) {
 		return "invalid_request", "name must be non-empty, trimmed, and at most 255 characters", false
 	}
 	if !validScope(req.Scope) {
 		return "invalid_request", "scope must be read_only, user, or admin", false
 	}
-	if req.Scope == "admin" && !p.user.IsAdmin {
-		return "permission_denied", "only an admin User may create an admin-scoped token", false
+	if req.Scope == "admin" && !admin {
+		return "permission_denied", "only an admin Session or admin-scoped token may create an admin-scoped token", false
 	}
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
 		return "invalid_request", "expires_at must be in the future", false

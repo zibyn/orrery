@@ -23,14 +23,14 @@ service Node {
 
 Agent 发的第一条消息必须是 `Hello`；Control Plane 回 `HelloAck`，或用 `incompatible` 拒绝（ADR-0014）。
 
-`proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 8 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 8 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
+`proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 7 起 PTY 走带 `sandbox_id` 的路径（见下文 `agent_http`）；minor 8 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 8 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
 
 `AgentMessage`（oneof）：
 - `Hello{node_id, agent_version, proto_major, proto_minor, mesh?{public_key, sandbox_subnet, endpoint?}}`；`mesh` 只在 containerd Node 且内核有 WireGuard 时带，`endpoint` 是 `--mesh-endpoint`（`runtime.md` §15，ADR-0027）
 - `Heartbeat{runtime_health, disk_free, gpu_health[]}`
 - `Capabilities{runtime_provider, entries[{name, value: enforced|best_effort|unsupported}], gpus[{uuid, model}]}`；`runtime_provider` 是这台 Node 唯一的 Runtime Provider（`containerd`、`local`，由 Agent 的 `--runtime` 选定）；`entries` 含 `resource_mount`、`snapshot_build`、`kernel_isolation`、`egress_policy` 和 `sandbox_links`；`sandbox_links` 由注册时的 Link 自检决定，Local 上为 `unsupported`；`kernel_isolation` 在 runsc Node 上为 `enforced`，runc 和 Local 上为 `unsupported`；`egress_policy` 由注册时的出网自检决定，Local 上为 `unsupported`（`runtime.md` §13，ADR-0026）；`resource_mount` 由 Agent 对 `orrery-resourcefs` 的自检决定，containerd 和 Local 都一样（`runtime.md` §10、§11）；`snapshot_build` 由 BuildKit 端点的自检决定，与 Runtime 无关（ADR-0021）
 - `SandboxObserved{sandbox_id, generation, phase: running|committing|gone|create_failed|commit_failed|disk_dropped, cause?, address?, commit_retrying?}`；`address` 随 `running` 上报，是 CNI 分给这次 Create 的地址，Control Plane 存为 Sandbox 的 `address`，`gone` 时清空；`create_failed` 的 cause 可以是 `resource_fetch_failed`，即 manifest 读不到（`runtime.md` §11）。ADR-0030 去掉了 `fetching_resources`。Runtime 结束后（`StopSandbox` 或 Runtime 死亡），Agent 先报 `committing`，文件系统和所挂卷的 Generation 都提交成功后才报 `gone`；`commit_retrying` 为真时 Control Plane 挂上 `commit_stalled`（运行中的提交在重试时，Agent 报 `running` 并带 `commit_retrying`，`runtime.md` §16）；upperdir 读不出时报 `commit_failed`（`runtime.md` §16，ADR-0031）；`disk_dropped` 不带 `generation`，是 Agent 按磁盘水位淘汰了停止 Sandbox 的缓存差异，Control Plane 在该 Sandbox 没有 Allocation、`node_id` 仍是这台 Node 时把 `node_id` 置空，放置不再偏好这台 Node（不按 generation 过滤：有 Allocation 就说明已经重新放置）；消息丢了只多一次恢复
-- `ExecObserved{exec_id, started_at}`（结果不走这里，见 ExecOutput）
+- `ExecObserved{exec_id, started_at, sandbox_id}`（结果不走这里，见 ExecOutput）
 - `BuildObserved{version_id, digest?, from_digests[], cause?}`：构建结束时上报，见下文「构建」
 - `MeshReport{peers[{node_id, last_handshake_at}]}`：每个上报间隔一次，Control Plane 据此维护内存里的连通矩阵（`runtime.md` §15）
 - `CommandResult{command_id, error?}`
@@ -43,7 +43,7 @@ Agent 发的第一条消息必须是 `Hello`；Control Plane 回 `HelloAck`，�
 - `MeshPeers{peers[{node_id, public_key, sandbox_subnet, endpoint?}]}`：除本机外所有带 `mesh` 的 Node，Sandbox 子网与本机重叠的除外；整份下发，由 Reconciler 的 sweep 在内容变化时发出（Node 注册、重连、删除或被宣告失联都会唤醒一次 sweep），命令 id 由内容派生，所以内容不变不重发，发送队列满或连接断开后下一轮 sweep 会重发
 - `SandboxLinks{links[{target_id, target_address, source_id, source_address, ports[]}]}`：一端在本机的全部 Sandbox Link，只含目标有地址的条目；来源不在运行或已删除时 `source_address` 为空，Agent 不为它渲染放行规则，目标的入站链照样以丢弃结尾；整份下发，任一端地址变化时重发。Agent 收到后重新渲染 `orrery` 和 `orrery_mesh` 两张表（`runtime.md` §13、§15）。这两种消息只发一次，Agent 应用失败时自己按退避重新应用最新一份，直到成功、被新的一份取代或流断开（`defaults.md`）
 - `StartExec{exec_id, sandbox_id, generation, argv, env, secret_env, cwd, timeout, log_cap, stdin?, pty?}`
-- `CancelExec{exec_id}`
+- `CancelExec{exec_id, sandbox_id}`
 - `PublishSandbox{version_id, sandbox_id, path}`：只对运行中的 Sandbox，见下文「Sandbox publish」
 - `CommitSandbox{sandbox_id, generation, request}`：只对运行中的 Sandbox。`request` 是 `sandboxes.commit_requested`；`command_id` 由 (`sandbox_id`, `request`) 派生，所以重发不会多提交一次。Agent 收到后冻结 Sandbox 取时间点，提交文件系统和它持有的每个卷（`runtime.md` §16、§17）。都成为 head 后回 `CommandResult`，Control Plane 据此把 `commit_done` 推进到 `request`。同一个 Sandbox 已有提交在进行时，Agent 等它结束后再为这个 `request` 提交一次；已经为不小于 `request` 的请求提交过的，直接回成功。Reconciler 在 `commit_done < commit_requested` 且 Sandbox 为 `ready` 时反复下发
 - `BuildSnapshot{version_id, sandbox_id, exec_id, dockerfile, base_digest?, contexts[{name, address}], secrets[{id, value}], limits, timeout, push_repository}`
@@ -89,13 +89,13 @@ ADR-0031。Sandbox 的文件系统和卷都按 Generation 提交，流程相同�
 
 ## ExecOutput：每个 Exec 一条
 
-Agent 推送 `OutputBatch{exec_id, frames[{seq, stream, data}]}`。Control Plane 写入 `exec_log_chunks` 后回 `OutputAck{exec_id, stored_seq}`。重连后，Agent 从 `stored_seq` 之后接着推。`seq` 是帧在 Node 记录文件里的字节偏移（`runtime.md`）。最后一帧的 `stream` 是 `exit`，携带 `{cause, exit_code?, signal?}`；它的 `OutputAck` 到达后，Agent 删除该 Exec 在 Node 上的记录（ADR-0019）。PTY 的输出不走这条流（ADR-0017），PTY Exec 的这条流只传 exit 帧。
+Agent 推送 `OutputBatch{exec_id, frames[{seq, stream, data}], sandbox_id}`。`sandbox_id` 是记录所在的 Sandbox：每个 Sandbox 都能在自己的 run 目录里建 `run/<exec_id>`，所以 Agent 只在 Exec 自己的 Sandbox 里找记录（`CancelExec`、PTY attach 都带 Sandbox），Control Plane 也拒绝 `sandbox_id` 不是该 Exec 的 Sandbox 的流（`PermissionDenied`）和 `ExecObserved`；为空时（旧 Agent）不检查。Control Plane 写入 `exec_log_chunks` 后回 `OutputAck{exec_id, stored_seq}`。重连后，Agent 从 `stored_seq` 之后接着推。`seq` 是帧在 Node 记录文件里的字节偏移（`runtime.md`）。最后一帧的 `stream` 是 `exit`，携带 `{cause, exit_code?, signal?}`；它的 `OutputAck` 到达后，Agent 删除该 Exec 在 Node 上的记录（ADR-0019）。PTY 的输出不走这条流（ADR-0017），PTY Exec 的这条流只传 exit 帧。
 
 ## Tunnel：反向拨号的字节流
 
 Gateway 需要访问某个 Node 时，Control Plane 先在 `Control` 上下发 `OpenTunnel`，Agent 再用同一个 `tunnel_id` 发起一条 `Tunnel` 流作为回拨。之后的 `TunnelFrame{tunnel_id?, data}` 都只承载原始字节。
 
-- `agent_http`：隧道另一端是 Agent 的内部 HTTP 接口。文件 API 和 PTY WebSocket 由 Gateway 原样反向代理过去。这个接口不对外，只能通过隧道访问。
+- `agent_http`：隧道另一端是 Agent 的内部 HTTP 接口。文件 API 和 PTY WebSocket 由 Gateway 原样反向代理过去。这个接口不对外，只能通过隧道访问。PTY 在 Agent 上的路径从 minor 7 起是 `/sandboxes/{sandbox_id}/execs/{id}/pty`，Agent 只在这个 Sandbox 的 run 目录里找记录；对 minor 7 以下的 Agent，Control Plane 仍用 `/execs/{id}/pty`（ADR-0014）。minor 7 同时给 `CancelExec`、`OutputBatch`、`ExecObserved` 加了 `sandbox_id`。
 - `sandbox_port`：Sandbox 里的 Supervisor 经运行目录上的 unix socket 转到 `127.0.0.1:PORT`，Agent 连这个 socket，不进入 Sandbox 的网络命名空间（`runtime.md` §14，ADR-0026）。用于端口转发。
 
 这样文件、PTY 和端口共用一种机制，不必在 Protobuf 里各自定义消息（ADR-0018）。

@@ -29,7 +29,7 @@ Supervisor 是同一个平台二进制，有四种模式：
 
 Node 的部署包同时带外部 CLI。Agent 在自身可执行文件旁边找到 `orrery`，和 Supervisor 一起放进 `/.orrery/bin`；沙箱内的 CLI 对 CA 的信任见 `defaults.md` 的 `access.url`。每个 Exec 的 `PATH` 末尾追加 `/.orrery/bin`，环境变量的拼装见 `node-protocol.md`。Supervisor 把 spec 里的 `env` 和 `secret_env` 原样合进命令的环境，不再改动。
 
-Supervisor 和命令都以镜像默认的 USER 运行，平台不另选 uid。`/.orrery/run` 在宿主上要让这个用户可写。沙箱内的进程能篡改本 Sandbox 的记录。记录不是防 Sandbox 自身进程的边界：Sandbox 本来就属于它的 owner，而记录按 Sandbox 分目录，影响不到别的 Sandbox。
+Supervisor 和命令都以镜像默认的 USER 运行，平台不另选 uid。`/.orrery/run` 在宿主上要让这个用户可写。沙箱内的进程能篡改本 Sandbox 的记录。记录不是防 Sandbox 自身进程的边界：Sandbox 本来就属于它的 owner，而记录按 Sandbox 分目录，影响不到别的 Sandbox。但 Agent 以 root 在宿主上访问这个目录，所以只经以 `run/` 为根的 `os.Root` 访问，其中的符号链接带不出 `run/`：socket（`ctl.sock`、`ports/<port>.sock`）以 `O_PATH|O_NOFOLLOW` 打开，确认是 socket 后经 `/proc/self/fd` 连接；记录只读普通文件，`started`、`exit`、`oom_kill` 最多读 64 KiB；`ports/` 由 §14 的转发进程在 Sandbox 里建，Agent 不建也不改它的权限。
 
 ## 3. 记录目录 `run/<exec_id>/`
 
