@@ -273,21 +273,24 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 		volumes = readVolumeRecord(r.dataRoot, id)
 	}
 	sealed := make([]resourcefs.Sealed, len(volumes))
-	seal := func() error {
-		for i, v := range volumes {
-			s, err := r.volumes.SealVolume(ctx, v.ID)
-			if err != nil {
-				return fmt.Errorf("seal Volume %s: %w", v.ID, err)
+	var seal func() error
+	if len(volumes) > 0 {
+		seal = func() error {
+			for i, v := range volumes {
+				s, err := r.volumes.SealVolume(ctx, v.ID)
+				if err != nil {
+					return fmt.Errorf("seal Volume %s: %w", v.ID, err)
+				}
+				sealed[i] = s
 			}
-			sealed[i] = s
+			return nil
 		}
-		return nil
 	}
-	scan, from, err := r.takeFilesystem(id, target, table, mode, seal)
+	scan, from, ok, err := r.takeFilesystem(id, target, table, mode, seal)
 	if err != nil {
 		return err
 	}
-	if from != "" {
+	if ok {
 		if err := r.submitFilesystem(ctx, id, gen, table, scan, from); err != nil {
 			return err
 		}
@@ -334,38 +337,53 @@ func manifestDigest(encoded []byte) string {
 
 // takeFilesystem scans target into what this commit submits, and returns the
 // directory the changed files are read from: the target itself, or the
-// staging copy of a frozen container. A running commit returns no directory
-// when nothing changed since the last commit, or for a periodic round that
-// would copy more than noReflinkCopyCap under the freeze (runtime.md §16).
-// A running commit calls seal at its point in time: inside the freeze, right
-// after a Local scan, or once it finds nothing changed.
-func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode, seal func() error) (fsScan, string, error) {
+// staging copy of a frozen container. A running commit has nothing to submit
+// (ok false) when nothing changed since the last commit, or for a periodic
+// round that would copy more than noReflinkCopyCap under the freeze
+// (runtime.md §16). A running commit calls seal, if any, at its point in
+// time: inside the freeze, which an unchanged filesystem takes for the seal
+// alone, or right after a Local scan.
+func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode, seal func() error) (scan fsScan, from string, ok bool, err error) {
 	if mode == commitStopped {
 		scan, err := scanFilesystem(target.root, target.kind, target.exclude, table.Files)
 		if err != nil {
-			return fsScan{}, "", fmt.Errorf("%w: scan %s: %w", errCommitFailed, target.root, err)
+			return fsScan{}, "", false, fmt.Errorf("%w: scan %s: %w", errCommitFailed, target.root, err)
 		}
-		return scan, target.root, nil
+		return scan, target.root, true, nil
 	}
 	// Errors are retried: the Sandbox runs on, and its stop commits anyway.
 	start := time.Now()
-	scan, err := statFilesystem(target.root, target.kind, target.exclude, table.Files)
-	if err != nil {
-		return fsScan{}, "", fmt.Errorf("scan %s: %w", target.root, err)
+	if scan, err = statFilesystem(target.root, target.kind, target.exclude, table.Files); err != nil {
+		return fsScan{}, "", false, fmt.Errorf("scan %s: %w", target.root, err)
 	}
-	if len(scan.stale) == 0 {
-		if encoded, err := generation.Encode(scan.manifest); err == nil && manifestDigest(encoded) == table.Manifest {
-			return fsScan{}, "", seal()
+	unchanged := func(scan fsScan) bool {
+		if len(scan.stale) > 0 {
+			return false
 		}
+		encoded, err := generation.Encode(scan.manifest)
+		return err == nil && manifestDigest(encoded) == table.Manifest
 	}
-	from := target.root
-	if target.cgroup != "" {
-		scan, from, err = r.freezeAndStage(id, target, table.Files, scan, mode, seal)
-	} else if err = scan.hashStale(os.DirFS(from)); err == nil { // Local: each file as it is when read
-		err = seal()
-	}
-	if err != nil || from == "" {
-		return fsScan{}, "", err
+	if target.cgroup == "" { // Local: no freeze, each file as it is when read
+		if seal != nil {
+			if err := seal(); err != nil {
+				return fsScan{}, "", false, err
+			}
+		}
+		if unchanged(scan) {
+			return fsScan{}, "", false, nil
+		}
+		if err := scan.hashStale(os.DirFS(target.root)); err != nil {
+			return fsScan{}, "", false, err
+		}
+		from = target.root
+	} else {
+		if unchanged(scan) && seal == nil {
+			return fsScan{}, "", false, nil
+		}
+		if scan, ok, err = r.freezeAndStage(id, target, table.Files, scan, mode, seal); err != nil || !ok || unchanged(scan) {
+			return fsScan{}, "", false, err
+		}
+		from = stagingPath(r.dataRoot, id)
 	}
 	for path, record := range scan.files {
 		if record.Ctime > start.Add(-racyWindow).UnixNano() {
@@ -373,21 +391,22 @@ func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTa
 			scan.files[path] = record
 		}
 	}
-	return scan, from, nil
+	return scan, from, true, nil
 }
 
 // freezeAndStage takes a running container's filesystem at one point in time
-// (runtime.md §16). pre is the scan before the freeze: its changed files are
-// written back first when they will be cloned, or decide a periodic round's
-// skip when copied. The freeze only rescans and copies the changed files to
-// staging; they are hashed after the thaw. No directory means skipped.
-func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode, seal func() error) (fsScan, string, error) {
+// into staging (runtime.md §16). pre is the scan before the freeze: its
+// changed files are written back first when they will be cloned, or decide a
+// periodic round's skip (ok false) when copied. The freeze only seals the
+// Volumes, rescans and copies the changed files to staging; they are hashed
+// after the thaw.
+func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode, seal func() error) (fsScan, bool, error) {
 	staging := stagingPath(r.dataRoot, id)
 	if err := os.RemoveAll(staging); err != nil {
-		return fsScan{}, "", err
+		return fsScan{}, false, err
 	}
 	if err := os.MkdirAll(staging, 0o700); err != nil {
-		return fsScan{}, "", err
+		return fsScan{}, false, err
 	}
 	var paths []string
 	var size int64
@@ -399,20 +418,22 @@ func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[str
 	reflink := len(paths) > 0 && canReflink(paths[0], staging)
 	if reflink {
 		if err := fdatasyncFiles(paths); err != nil {
-			return fsScan{}, "", err
+			return fsScan{}, false, err
 		}
 	} else if mode == commitPeriodic && size > noReflinkCopyCap {
 		slog.Info("skip a periodic commit: too much to copy under the freeze without reflink", "sandbox_id", id, "bytes", size)
-		return fsScan{}, "", nil
+		return fsScan{}, false, nil
 	}
 	thaw, err := freezeCgroup(target.cgroup)
 	if err != nil {
-		return fsScan{}, "", err
+		return fsScan{}, false, err
 	}
-	// shortcut: a seal hashes the Volume's dirty files before it returns, so a
-	// large dirty Volume lengthens the freeze; a daemon seal that answered
-	// once its tree snapshot is taken would not.
-	err = seal()
+	if seal != nil {
+		// shortcut: a seal hashes the Volume's dirty files before it returns, so a
+		// large dirty Volume lengthens the freeze; a daemon seal that answered
+		// once its tree snapshot is taken would not.
+		err = seal()
+	}
 	var scan fsScan
 	if err == nil {
 		scan, err = statFilesystem(target.root, target.kind, target.exclude, prev)
@@ -425,12 +446,12 @@ func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[str
 		err = stageFiles(target.root, staging, rels, reflink)
 	}
 	if err := errors.Join(err, thaw()); err != nil {
-		return fsScan{}, "", err
+		return fsScan{}, false, err
 	}
 	if err := scan.hashStale(os.DirFS(staging)); err != nil {
-		return fsScan{}, "", err
+		return fsScan{}, false, err
 	}
-	return scan, staging, nil
+	return scan, true, nil
 }
 
 // submitOutcome classifies a SubmitGeneration error: a refused holder, a

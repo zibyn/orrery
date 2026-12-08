@@ -322,6 +322,37 @@ func TestCommitSandboxSealsTheVolumesInTheFreeze(t *testing.T) {
 	}
 }
 
+// A CommitSandbox that finds the filesystem unchanged still seals the Volumes
+// inside a freeze: the Volumes and the filesystem stay one point in time.
+func TestCommitSandboxSealsAnUnchangedSandboxInTheFreeze(t *testing.T) {
+	closeRacyWindow(t)
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, f, vols, cgroup, id := commitSandboxRuntime(t, upper)
+	if err := rt.commitSandbox(context.Background(), id, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	vols.sealed = dirtyVolume(t, rt.dataRoot, readVolumeRecord(rt.dataRoot, id)[0].ID, "more")
+	var frozenAtSeal []bool
+	vols.onSeal = func() {
+		state, _ := os.ReadFile(filepath.Join(cgroup, "cgroup.freeze"))
+		frozenAtSeal = append(frozenAtSeal, strings.TrimSpace(string(state)) == "1")
+	}
+	head, _ := readStatTable(statTablePath(rt.dataRoot, id))
+	if err := rt.commitSandbox(context.Background(), id, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(frozenAtSeal) == 0 || !frozenAtSeal[0] {
+		t.Fatalf("seals frozen = %v, want the first inside the freeze", frozenAtSeal)
+	}
+	if _, ok := f.objects[digestOf("more")]; !ok {
+		t.Fatal("the Volume was not committed")
+	}
+	if table, _ := readStatTable(statTablePath(rt.dataRoot, id)); table.Generation != head.Generation {
+		t.Fatal("the unchanged filesystem was committed again")
+	}
+}
+
 // A redelivered request, or one older than a request already committed, is
 // answered without another commit; a newer one commits again.
 func TestCommitSandboxCommitsEachRequestOnce(t *testing.T) {
