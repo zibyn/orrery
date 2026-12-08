@@ -144,6 +144,8 @@ func (t volumeTree) fileEntry(e generation.Entry) volumeFileEntry {
 	case manifest.TypeSymlink:
 		target := e.Target
 		out.LinkTarget = &target
+	case generation.TypeFIFO:
+		out.Type = "other" // as the Sandbox file API lists it
 	}
 	return out
 }
@@ -332,6 +334,8 @@ func (s *Server) handleVolumeArchive(w http.ResponseWriter, r *http.Request, p *
 			hdr.Typeflag, hdr.Name = tar.TypeDir, fe.Path+"/"
 		case manifest.TypeSymlink:
 			hdr.Typeflag, hdr.Linkname = tar.TypeSymlink, *fe.LinkTarget
+		case "other":
+			continue // FIFOs are not archived, as in the Sandbox file API
 		default:
 			hdr.Typeflag, hdr.Size = tar.TypeReg, fe.Size
 		}
@@ -506,6 +510,8 @@ func (s *Server) volumePublishManifest(ctx context.Context, row store.ListPendin
 	for p, e := range tree.entries {
 		var relative string
 		switch {
+		case e.Type == generation.TypeFIFO:
+			continue // a Resource has no FIFOs (ADR-0012)
 		case base == ".":
 			relative = p
 		case p == base:

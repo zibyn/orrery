@@ -11,6 +11,7 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
 
+	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 )
 
@@ -22,8 +23,8 @@ import (
 // open file, copy_file_range, SEEK_DATA and SEEK_HOLE, mode, owner, mtime
 // and xattrs. Permission checks are the kernel's (default_permissions).
 // flock and fcntl locks are the kernel's, local to the Node. Device nodes,
-// RENAME_WHITEOUT, COLLAPSE_RANGE and INSERT_RANGE are refused; FIFOs and
-// sockets work but are not committed.
+// RENAME_WHITEOUT, COLLAPSE_RANGE and INSERT_RANGE are refused; FIFOs are
+// committed, sockets work but are not.
 
 const (
 	renameNoReplace = 1 // RENAME_NOREPLACE
@@ -49,7 +50,7 @@ func typeBits(t string) uint32 {
 		return syscall.S_IFDIR
 	case manifest.TypeSymlink:
 		return syscall.S_IFLNK
-	case typeFIFO:
+	case generation.TypeFIFO:
 		return syscall.S_IFIFO
 	case typeSocket:
 		return syscall.S_IFSOCK
@@ -356,7 +357,7 @@ func (f *volumeFS) Mknod(_ <-chan struct{}, in *fuse.MknodIn, name string, out *
 	case syscall.S_IFREG:
 		t = manifest.TypeFile
 	case syscall.S_IFIFO:
-		t = typeFIFO
+		t = generation.TypeFIFO
 	case syscall.S_IFSOCK:
 		t = typeSocket
 	default:

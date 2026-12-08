@@ -290,7 +290,7 @@ func (a *volumeAPI) commitVolume(volumeID string, m generation.Manifest) uuid.UU
 }
 
 // fixtureTree is a Volume with a directory of a file, an executable, a
-// symlink and a hard link, an empty directory and a top-level file.
+// symlink, a hard link and a FIFO, an empty directory and a top-level file.
 func (a *volumeAPI) fixtureTree() generation.Manifest {
 	file := func(p, content string, mode uint32) generation.Entry {
 		digest := a.store.putContent(a.user, []byte(content))
@@ -305,6 +305,7 @@ func (a *volumeAPI) fixtureTree() generation.Manifest {
 		file("data/run.sh", "#!/bin/sh\n", 0o755),
 		{Entry: manifest.Entry{Path: "data/link", Type: manifest.TypeSymlink, Target: "a.txt"}, Mode: 0o777},
 		{Entry: manifest.Entry{Path: "data/hard", Type: generation.TypeHardlink, Target: "data/a.txt"}},
+		{Entry: manifest.Entry{Path: "data/pipe", Type: generation.TypeFIFO}, Mode: 0o644},
 		dir("empty"),
 		file("top", "x", 0o600),
 	}}
@@ -336,7 +337,7 @@ func TestVolumeFilesFromHeadGeneration(t *testing.T) {
 		t.Fatalf("root = %s", got)
 	}
 	data := want[volumeFileList](t, a.do(http.MethodGet, files+"?path=data", nil), http.StatusOK)
-	if got := strings.Join(names(data.Items), " "); got != "file:data/a.txt file:data/hard symlink:data/link file:data/run.sh" {
+	if got := strings.Join(names(data.Items), " "); got != "file:data/a.txt file:data/hard symlink:data/link other:data/pipe file:data/run.sh" {
 		t.Fatalf("data = %s", got)
 	}
 	stat := want[volumeFileEntry](t, a.do(http.MethodGet, files+"/stat?path=data/hard", nil), http.StatusOK)

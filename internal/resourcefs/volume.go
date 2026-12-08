@@ -38,12 +38,9 @@ import (
 // handles carry nothing, so a successor process takes the mount over from a
 // serialized copy (ADR-0030's handover).
 
-// Inode types beyond the Generation's: FIFOs and sockets work inside a
+// typeSocket is an inode type beyond the Generation's: sockets work inside a
 // session but are not committed, as the upperdir scanner skips them.
-const (
-	typeFIFO   = "fifo"
-	typeSocket = "socket"
-)
+const typeSocket = "socket"
 
 // volumeTTL is the kernel's entry and attribute cache lifetime. Every change
 // comes through the kernel, so it could be longer; it costs little (spike).
@@ -541,11 +538,8 @@ func (f *volumeFS) seal() (Sealed, error) {
 			return Sealed{}, err
 		}
 	}
-	// shortcut: FIFOs and sockets are not committed until the Generation has
-	// a fifo entry type (spec #309); the checkpoint above keeps them.
-	m.Entries = slices.DeleteFunc(m.Entries, func(e generation.Entry) bool {
-		return e.Type == typeFIFO || e.Type == typeSocket
-	})
+	// Sockets are not committed (runtime.md §17); the checkpoint above keeps them.
+	m.Entries = slices.DeleteFunc(m.Entries, func(e generation.Entry) bool { return e.Type == typeSocket })
 	normalized, err := generation.Normalize(m)
 	if err != nil {
 		return Sealed{}, err

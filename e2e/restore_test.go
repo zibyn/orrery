@@ -15,8 +15,8 @@ import (
 // repository under /workspace on Node A and stops, and that stop commits the
 // root filesystem as well (#275's assertStopCommits); with A paused, start puts
 // it on Node B, restored from its head Generation, with the package, the
-// files and a clean `git status`. Back on B it stops again and its next
-// commit is based on what B restored.
+// files, a FIFO with its mode (#313) and a clean `git status`. Back on B it
+// stops again and its next commit is based on what B restored.
 func TestStoppedSandboxStartsOnAnotherNode(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)
@@ -40,6 +40,7 @@ mkdir -p /workspace/repo && cd /workspace/repo
 git init -q -b main && git config user.email e2e@orrery && git config user.name e2e
 printf 'hello\n' > README && mkdir -p bin && printf '#!/bin/sh\necho tool\n' > bin/tool && chmod 755 bin/tool
 git add . && git commit -q -m first
+mkfifo -m 640 /workspace/fifo
 rm -f /etc/motd`)
 	assertStopCommits(t, admin, id)
 	stop := func() {
@@ -65,6 +66,7 @@ rm -f /etc/motd`)
 git --version >/dev/null
 cd /workspace/repo
 test "$(cat README)" = hello && test -x bin/tool && test ! -e /etc/motd
+test -p /workspace/fifo && test "$(stat -c %a /workspace/fifo)" = 640
 git status --porcelain
 git log --oneline | wc -l`)
 	if code != 0 {

@@ -45,6 +45,8 @@ func TestDiffRoundTrip(t *testing.T) {
 		dir("etc"), opaque,
 		file("etc/app/conf", 3, digestA),
 		{Entry: manifest.Entry{Path: "etc/app/current", Type: manifest.TypeSymlink, Target: "conf"}, Mode: 0o777},
+		{Entry: manifest.Entry{Path: "etc/app/pipe", Type: TypeFIFO}, Mode: 0o640, UID: 1000, Mtime: 5,
+			Xattrs: map[string][]byte{"trusted.tag": []byte("x")}},
 	}}
 
 	data, err := Encode(m)
@@ -82,6 +84,9 @@ func TestDiffRoundTrip(t *testing.T) {
 	}
 	if e := byPath["usr/lib/old.so"]; e.Type != TypeWhiteout {
 		t.Fatalf("whiteout = %+v", e)
+	}
+	if e := byPath["etc/app/pipe"]; e.Type != TypeFIFO || e.Mode != 0o640 || e.UID != 1000 || e.Mtime != 5 || string(e.Xattrs["trusted.tag"]) != "x" {
+		t.Fatalf("fifo = %+v", e)
 	}
 	if !byPath["etc/app"].Opaque {
 		t.Fatal("opaque flag lost")
@@ -127,6 +132,8 @@ func TestRejectsInvalidManifests(t *testing.T) {
 		"missing parent":        {Kind: KindDiff, Entries: []Entry{file("a/b", 1, digestA)}},
 		"duplicate path":        {Kind: KindTree, Entries: []Entry{dir("a"), dir("a")}},
 		"whiteout with content": {Kind: KindDiff, Entries: []Entry{func() Entry { e := whiteout; e.SHA256 = digestB; return e }()}},
+		"fifo with content":     {Kind: KindTree, Entries: []Entry{{Entry: manifest.Entry{Path: "p", Type: TypeFIFO, SHA256: digestB}}}},
+		"fifo with a target":    {Kind: KindTree, Entries: []Entry{{Entry: manifest.Entry{Path: "p", Type: TypeFIFO, Target: "x"}}}},
 	}
 	for name, m := range cases {
 		if _, err := Encode(m); !errors.Is(err, manifest.ErrInvalid) {

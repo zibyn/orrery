@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
@@ -201,7 +202,7 @@ func closeRacyWindow(t *testing.T) {
 
 // A periodic commit with nothing changed since the last commit neither
 // freezes nor submits; a change the stat table cannot see (an empty
-// directory) still commits (runtime.md §16).
+// directory, a FIFO) still commits (runtime.md §16).
 func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
 	closeRacyWindow(t)
 	upper := t.TempDir()
@@ -226,6 +227,15 @@ func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
 	}
 	if _, ok := f.headManifest(t)["workspace/empty"]; !ok || len(f.submitted) != 2 {
 		t.Fatalf("a new empty directory was not committed (%d submits)", len(f.submitted))
+	}
+	if err := unix.Mkfifo(filepath.Join(upper, "workspace/pipe"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.headManifest(t)["workspace/pipe"]; e.Type != generation.TypeFIFO || len(f.submitted) != 3 {
+		t.Fatalf("a new FIFO was committed as %+v (%d submits)", e, len(f.submitted))
 	}
 }
 

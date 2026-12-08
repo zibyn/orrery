@@ -17,7 +17,8 @@ import (
 
 // TestVolumePOSIXConformance is #312's conformance scenario (runtime.md §17):
 // pjdfstest, fsx with and without mmap, and probes for the calls neither
-// reaches, run on a mounted Volume. The failures must be exactly the
+// reaches, run on a mounted Volume, and FIFOs on it and in /workspace kept
+// across a stop and start (#313). The failures must be exactly the
 // Isolation Runtime's deviation list, e2e/posix/<runc|runsc>.txt: a failure
 // off the list is a regression, and a listed item that passes means the list
 // is stale.
@@ -38,7 +39,7 @@ func TestVolumePOSIXConformance(t *testing.T) {
 	raiseSandboxQuota(t, admin, 10)
 	name := fmt.Sprintf("e2e-posix-%d", suffix)
 	newCLIRunner(t, admin).run(t, "", "resource", "push", suites, name)
-	volumeID := createVolume(t, admin, name)
+	createVolume(t, admin, name)
 	sb := createReadySandboxWith(t, admin, map[string]any{
 		"name": name, "cpu": 2, "memory": 512 << 20, "idle_stop": 0,
 		"volumes":   []map[string]string{{"volume": name, "path": "/data"}},
@@ -58,14 +59,32 @@ func TestVolumePOSIXConformance(t *testing.T) {
 		}
 	}
 
-	// The probe made a FIFO; the stop commits the Volume.
+	// The probe made a FIFO on the Volume and #313 one in /workspace; the stop
+	// commits both, and after a start each is still a FIFO with its mode.
+	fifos := func(script string) map[string]string {
+		got := map[string]string{}
+		for line := range strings.Lines(execOutput(t, admin, sb, script+"stat -c '%n %F %a' /workspace/fifo /data/probe/fifo 2>/dev/null; true")) {
+			path, mode, _ := strings.Cut(strings.TrimSpace(line), " ")
+			got[path] = mode
+		}
+		return got
+	}
+	before := fifos("mkfifo -m 640 /workspace/fifo && ")
 	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sb+"/stop", admin, nil); status != http.StatusAccepted {
 		t.Fatalf("stop: %d %s", status, data)
 	}
 	if stopped := waitForSandboxState(t, admin, sb, "stopped", 3*time.Minute); stopped.Cause != nil {
 		t.Fatalf("stop ended with cause %q", *stopped.Cause)
 	}
-	if status, _ := call(t, http.MethodGet, "/api/v1/volumes/"+volumeID+"/files/stat?path=probe/fifo", admin, nil); status != http.StatusOK {
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sb+"/start", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("start: %d %s", status, data)
+	}
+	waitForSandboxReady(t, admin, sb)
+	after := fifos("")
+	if want := "fifo 640"; before["/workspace/fifo"] != want || after["/workspace/fifo"] != want {
+		t.Errorf("/workspace/fifo was %q, after a stop and start %q, want %q both times", before["/workspace/fifo"], after["/workspace/fifo"], want)
+	}
+	if v := before["/data/probe/fifo"]; !strings.HasPrefix(v, "fifo ") || after["/data/probe/fifo"] != v {
 		failed["probe fifo_commit"] = true
 	}
 

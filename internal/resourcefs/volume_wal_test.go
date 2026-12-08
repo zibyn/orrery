@@ -75,6 +75,7 @@ func changedTree(big []byte) []string {
 		"keep2 file 644  " + digest([]byte("k")),
 		"ln file 644  " + digest([]byte("replaces the symlink")),
 		"new file 644  " + digest([]byte("fre")),
+		"pipe fifo 600 ",
 		"renamed.txt hardlink 0 docs/hard",
 	}
 }

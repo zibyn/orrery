@@ -49,8 +49,8 @@ var overlayXattrPrefixes = []string{"trusted.overlay.", "user.overlay."}
 // scanFilesystem stat-scans root (a container upperdir for KindDiff, a Local
 // working directory for KindTree) into a Generation manifest. Paths in
 // exclude, and everything under them, are runtime mounts and not the
-// Sandbox's. Sockets, FIFOs and devices other than whiteouts have no entry
-// type and are left out. *.lock files inside a Git directory are skipped.
+// Sandbox's. Sockets and devices other than whiteouts have no entry type and
+// are left out. *.lock files inside a Git directory are skipped.
 func scanFilesystem(root, kind string, exclude []string, prev map[string]statRecord) (fsScan, error) {
 	scan, err := statFilesystem(root, kind, exclude, prev)
 	if err != nil {
@@ -137,8 +137,10 @@ func statFilesystem(root, kind string, exclude []string, prev map[string]statRec
 			}
 			entry.Type = manifest.TypeFile
 			scan.addFile(&entry, st, prev[rel])
+		case unix.S_IFIFO:
+			entry.Type = generation.TypeFIFO
 		default:
-			return nil // shortcut: sockets, FIFOs and devices are not committed, add types if Sandboxes need them
+			return nil // shortcut: sockets and devices are not committed, add types if Sandboxes need them
 		}
 		xattrs, opaque, err := readXattrs(full)
 		if err != nil {

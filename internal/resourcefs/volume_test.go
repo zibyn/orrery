@@ -608,11 +608,31 @@ func TestVolumeRefusals(t *testing.T) {
 	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFCHR | 0o600}, "dev", &out); st != fuse.EPERM {
 		t.Fatalf("mknod of a device = %v", st)
 	}
-	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFIFO | 0o600}, "pipe", &out); st != fuse.OK {
-		t.Fatalf("mkfifo = %v", st)
+	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFSOCK | 0o600}, "sock", &out); st != fuse.OK {
+		t.Fatalf("mknod of a socket = %v", st)
 	}
-	if _, lines := v.seal(); contains(lines, "pipe fifo 600 ") {
-		t.Fatal("a FIFO was committed")
+	if _, lines := v.seal(); contains(lines, "sock socket 600 ") {
+		t.Fatal("a socket was committed")
+	}
+}
+
+// A FIFO is committed with its mode and owner, and the Generation mounted
+// again has it as a FIFO (runtime.md §17).
+func TestVolumeFIFOSurvivesARemount(t *testing.T) {
+	v, _ := newTestVolume(t)
+	var out fuse.EntryOut
+	v.check("mkfifo", v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFIFO | 0o2640}, "pipe", &out))
+	s, lines := v.seal()
+	if !contains(lines, "pipe fifo 2640 ") {
+		t.Fatalf("sealed tree %q has no FIFO", lines)
+	}
+	next, err := newVolumeFS("0198c7a2-0000-7000-8000-000000000001", filepath.Join(t.TempDir(), "v"), "next-gen", *s.Manifest, v.f.store, testLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := vol{t: t, f: next}
+	if a := w.stat("pipe"); a.Mode != syscall.S_IFIFO|0o2640 || a.Uid != 1000 || a.Gid != 1000 {
+		t.Fatalf("remounted pipe = mode %o owner %d:%d, want a FIFO 2640 owned 1000:1000", a.Mode, a.Uid, a.Gid)
 	}
 }
 
