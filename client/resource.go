@@ -148,10 +148,17 @@ func (c *Client) PullResource(ctx context.Context, ref, dest string) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
+	// Every write goes through dest as a root, so a symlink already in it
+	// (from an earlier pull, say) cannot lead a write outside it.
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	// Directories first so empty ones survive and file parents exist.
 	for _, entry := range m.Entries {
 		if entry.Type == manifest.TypeDir {
-			if err := os.MkdirAll(filepath.Join(dest, filepath.FromSlash(entry.Path)), 0o755); err != nil {
+			if err := root.MkdirAll(filepath.FromSlash(entry.Path), 0o755); err != nil {
 				return err
 			}
 		}
@@ -160,15 +167,15 @@ func (c *Client) PullResource(ctx context.Context, ref, dest string) error {
 		if entry.Type != manifest.TypeFile {
 			continue
 		}
-		target := filepath.Join(dest, filepath.FromSlash(entry.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		target := filepath.FromSlash(entry.Path)
+		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
 		mode := os.FileMode(0o644)
 		if entry.Executable {
 			mode = 0o755
 		}
-		if err := downloadFile(target, entry, get, mode); err != nil {
+		if err := downloadFile(root, target, entry, get, mode); err != nil {
 			return err
 		}
 	}
@@ -176,11 +183,11 @@ func (c *Client) PullResource(ctx context.Context, ref, dest string) error {
 		if entry.Type != manifest.TypeSymlink {
 			continue
 		}
-		target := filepath.Join(dest, filepath.FromSlash(entry.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		target := filepath.FromSlash(entry.Path)
+		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.Symlink(entry.Target, target); err != nil {
+		if err := root.Symlink(entry.Target, target); err != nil {
 			return err
 		}
 	}
@@ -293,8 +300,8 @@ func (c *Client) putObject(ctx context.Context, url string, source manifest.Sour
 
 // downloadFile writes one file entry, fetching its blocks in order when it
 // has them; each object is verified against its digest.
-func downloadFile(path string, entry manifest.Entry, get func(io.Writer, string) error, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+func downloadFile(root *os.Root, path string, entry manifest.Entry, get func(io.Writer, string) error, mode os.FileMode) error {
+	f, err := root.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -311,5 +318,5 @@ func downloadFile(path string, entry manifest.Entry, get func(io.Writer, string)
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Chmod(path, mode)
+	return root.Chmod(path, mode)
 }

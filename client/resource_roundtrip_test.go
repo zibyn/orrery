@@ -190,3 +190,52 @@ func testPushPullRoundTrip(t *testing.T, urlLife int) {
 		t.Fatal("kib.bin lost its executable bit")
 	}
 }
+
+// A pull into a directory that already holds symlinks, say from an earlier
+// version, writes nothing outside it.
+func TestPullStaysInsideDestination(t *testing.T) {
+	fake := &fakeResourceServer{objects: map[string][]byte{}}
+	var server *httptest.Server
+	server = httptest.NewServer(fake.handler(t, func() string { return server.URL }))
+	defer server.Close()
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "cfg"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(src, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "d", "f"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := New(server.URL, "token")
+	ctx := context.Background()
+	if _, err := c.PushResource(ctx, src, "data"); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim")
+	if err := os.WriteFile(victim, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := os.Symlink(victim, filepath.Join(dst, "cfg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dst, "d")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.PullResource(ctx, "data", dst) // refusing is fine; writing outside is not
+
+	if got, _ := os.ReadFile(victim); string(got) != "mine" {
+		t.Fatalf("victim = %q, want it untouched", got)
+	}
+	if info, _ := os.Stat(victim); info.Mode().Perm() != 0o600 {
+		t.Fatalf("victim mode = %v, want 0600", info.Mode().Perm())
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "f")); err == nil {
+		t.Fatal("d/f was written through the d symlink")
+	}
+}
