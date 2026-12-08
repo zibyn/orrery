@@ -1,0 +1,256 @@
+up runc-ext4 procs=3265797 
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.8 copy_ms=88.2 thaw_ms=0.0 total_ms=92.2
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=1.1 scan_ms=3.9 copy_ms=24.5 thaw_ms=0.0 total_ms=29.5
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.0 scan_ms=3.8 copy_ms=100.8 thaw_ms=0.1 total_ms=104.8
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.7 copy_ms=27.9 thaw_ms=0.1 total_ms=31.7
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=4.7 copy_ms=131.7 thaw_ms=0.1 total_ms=136.6
+runc ext4 n=1000 mib=100 gen_s=0.116995 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.7 copy_ms=25.4 thaw_ms=0.0 total_ms=29.2
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.2 copy_ms=456.6 thaw_ms=0.1 total_ms=462.0
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=4.0 copy_ms=68.8 thaw_ms=0.0 total_ms=72.9
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.8 copy_ms=552.6 thaw_ms=0.1 total_ms=556.6
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.2 copy_ms=67.8 thaw_ms=0.0 total_ms=73.1
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.9 copy_ms=452.8 thaw_ms=0.0 total_ms=456.7
+runc ext4 n=1000 mib=500 gen_s=0.346766 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.8 copy_ms=64.0 thaw_ms=0.0 total_ms=67.9
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.1 copy_ms=1693.2 thaw_ms=0.1 total_ms=1698.5
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.2 copy_ms=235.4 thaw_ms=0.1 total_ms=240.7
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.7 copy_ms=1733.3 thaw_ms=0.1 total_ms=1737.1
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.1 copy_ms=206.9 thaw_ms=0.1 total_ms=212.1
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.1 copy_ms=1715.0 thaw_ms=0.0 total_ms=1720.2
+runc ext4 n=1000 mib=2048 gen_s=1.20142 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.1 copy_ms=279.6 thaw_ms=0.0 total_ms=284.8
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=48.6 copy_ms=651.0 thaw_ms=0.1 total_ms=699.7
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=53.2 copy_ms=147.7 thaw_ms=0.1 total_ms=201.1
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=57.0 copy_ms=658.9 thaw_ms=0.1 total_ms=716.1
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=51.1 copy_ms=124.3 thaw_ms=0.1 total_ms=175.5
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=47.5 copy_ms=553.6 thaw_ms=0.1 total_ms=601.3
+runc ext4 n=10000 mib=100 gen_s=0.362349 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=56.4 copy_ms=117.3 thaw_ms=0.1 total_ms=173.9
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=53.3 copy_ms=1271.6 thaw_ms=0.1 total_ms=1325.1
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=51.6 copy_ms=219.6 thaw_ms=0.1 total_ms=271.4
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=54.6 copy_ms=1252.0 thaw_ms=0.1 total_ms=1306.8
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=51.6 copy_ms=179.0 thaw_ms=0.8 total_ms=231.5
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=53.7 copy_ms=1169.3 thaw_ms=0.1 total_ms=1223.2
+runc ext4 n=10000 mib=500 gen_s=0.715714 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=56.1 copy_ms=200.9 thaw_ms=0.1 total_ms=257.2
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=45.0 copy_ms=3029.1 thaw_ms=0.1 total_ms=3074.3
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=44.3 copy_ms=398.7 thaw_ms=0.1 total_ms=443.2
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=57.2 copy_ms=3465.2 thaw_ms=0.1 total_ms=3522.6
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=46.3 copy_ms=337.4 thaw_ms=0.1 total_ms=383.9
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=44.0 copy_ms=3282.1 thaw_ms=0.1 total_ms=3326.2
+runc ext4 n=10000 mib=2048 gen_s=1.78154 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.1 scan_ms=47.7 copy_ms=380.2 thaw_ms=0.1 total_ms=428.2
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=184.5 copy_ms=1946.9 thaw_ms=0.1 total_ms=2131.6
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=180.7 copy_ms=621.3 thaw_ms=0.1 total_ms=802.2
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=150.8 copy_ms=1867.7 thaw_ms=0.1 total_ms=2018.6
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=193.9 copy_ms=469.5 thaw_ms=0.1 total_ms=663.6
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=233.3 copy_ms=1859.9 thaw_ms=0.1 total_ms=2093.3
+runc ext4 n=30000 mib=100 gen_s=0.836477 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=178.9 copy_ms=578.8 thaw_ms=0.1 total_ms=757.8
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=221.2 copy_ms=2304.0 thaw_ms=0.1 total_ms=2525.3
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=170.6 copy_ms=723.7 thaw_ms=0.1 total_ms=894.5
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=202.0 copy_ms=2382.4 thaw_ms=0.1 total_ms=2584.5
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=175.2 copy_ms=681.3 thaw_ms=0.1 total_ms=856.7
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=185.4 copy_ms=2657.4 thaw_ms=0.1 total_ms=2842.9
+runc ext4 n=30000 mib=500 gen_s=1.18986 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=208.5 copy_ms=592.2 thaw_ms=0.1 total_ms=800.8
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=181.2 copy_ms=4768.2 thaw_ms=0.1 total_ms=4949.6
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=154.5 copy_ms=935.5 thaw_ms=0.1 total_ms=1090.2
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=190.6 copy_ms=4788.0 thaw_ms=0.1 total_ms=4978.7
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=184.4 copy_ms=789.3 thaw_ms=0.1 total_ms=973.9
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=197.5 copy_ms=4452.5 thaw_ms=0.1 total_ms=4650.2
+runc ext4 n=30000 mib=2048 gen_s=2.09652 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=0.1 scan_ms=212.8 copy_ms=661.1 thaw_ms=0.1 total_ms=874.0
+up runsc-ext4 procs=3272705 3272710 3272753 3272757 3272758 
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.4 copy_ms=104.0 thaw_ms=0.1 total_ms=109.7
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.0 copy_ms=27.7 thaw_ms=0.1 total_ms=32.9
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.0 copy_ms=107.7 thaw_ms=0.1 total_ms=112.9
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=1.2 scan_ms=3.8 copy_ms=28.0 thaw_ms=0.1 total_ms=33.2
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=5.1 copy_ms=116.7 thaw_ms=0.2 total_ms=122.1
+runsc ext4 n=1000 mib=100 gen_s=0.646584 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=0 copies=1000 freeze_ms=1.2 scan_ms=4.0 copy_ms=27.7 thaw_ms=0.1 total_ms=33.1
+runsc ext4 n=1000 mib=100 exec_true ms=11
+runsc ext4 n=1000 mib=100 exec_sync ms=1583
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.5 copy_ms=533.1 thaw_ms=0.2 total_ms=538.9
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=3.9 copy_ms=69.1 thaw_ms=0.1 total_ms=73.3
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=1.3 scan_ms=5.1 copy_ms=521.2 thaw_ms=0.2 total_ms=527.7
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.1 copy_ms=67.7 thaw_ms=0.1 total_ms=73.1
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=4.0 copy_ms=592.5 thaw_ms=0.1 total_ms=596.7
+runsc ext4 n=1000 mib=500 gen_s=1.30099 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=0 copies=1000 freeze_ms=0.1 scan_ms=3.8 copy_ms=67.2 thaw_ms=0.1 total_ms=71.2
+runsc ext4 n=1000 mib=500 exec_true ms=13
+runsc ext4 n=1000 mib=500 exec_sync ms=3148
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=1.3 scan_ms=5.3 copy_ms=1466.0 thaw_ms=0.1 total_ms=1472.7
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.1 copy_ms=221.4 thaw_ms=0.1 total_ms=226.8
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=1.3 scan_ms=3.8 copy_ms=1383.8 thaw_ms=0.1 total_ms=1388.9
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.2 copy_ms=212.2 thaw_ms=0.1 total_ms=217.8
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=0 copies=1000 freeze_ms=0.2 scan_ms=5.1 copy_ms=1596.2 thaw_ms=0.1 total_ms=1601.6
+runsc ext4 n=1000 mib=2048 gen_s=4.05166 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=0 copies=1000 freeze_ms=1.4 scan_ms=5.4 copy_ms=201.9 thaw_ms=0.1 total_ms=208.8
+runsc ext4 n=1000 mib=2048 exec_true ms=13
+runsc ext4 n=1000 mib=2048 exec_sync ms=8096
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=50.4 copy_ms=466.3 thaw_ms=0.3 total_ms=518.3
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=54.5 copy_ms=114.4 thaw_ms=0.2 total_ms=169.2
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=50.8 copy_ms=591.3 thaw_ms=0.3 total_ms=643.7
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=56.1 copy_ms=113.5 thaw_ms=0.2 total_ms=170.0
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=54.9 copy_ms=637.1 thaw_ms=0.2 total_ms=692.4
+runsc ext4 n=10000 mib=100 gen_s=3.70209 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=51.6 copy_ms=111.7 thaw_ms=0.2 total_ms=164.8
+runsc ext4 n=10000 mib=100 exec_true ms=11
+runsc ext4 n=10000 mib=100 exec_sync ms=548
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=53.5 copy_ms=1135.0 thaw_ms=0.2 total_ms=1190.0
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=47.1 copy_ms=169.9 thaw_ms=0.1 total_ms=218.5
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=46.1 copy_ms=765.9 thaw_ms=0.2 total_ms=812.5
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=48.1 copy_ms=153.7 thaw_ms=0.2 total_ms=202.1
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=59.1 copy_ms=1075.9 thaw_ms=0.2 total_ms=1135.4
+runsc ext4 n=10000 mib=500 gen_s=4.25002 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=71.1 copy_ms=191.5 thaw_ms=0.2 total_ms=263.0
+runsc ext4 n=10000 mib=500 exec_true ms=14
+runsc ext4 n=10000 mib=500 exec_sync ms=570
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=64.7 copy_ms=4041.8 thaw_ms=0.2 total_ms=4106.9
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.3 scan_ms=51.5 copy_ms=386.3 thaw_ms=0.2 total_ms=438.2
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=52.6 copy_ms=3513.0 thaw_ms=0.3 total_ms=3566.0
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=56.2 copy_ms=369.7 thaw_ms=0.2 total_ms=426.3
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=0 copies=10000 freeze_ms=1.3 scan_ms=56.0 copy_ms=3247.3 thaw_ms=0.3 total_ms=3304.9
+runsc ext4 n=10000 mib=2048 gen_s=7.77722 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=0 copies=10000 freeze_ms=0.2 scan_ms=53.3 copy_ms=414.3 thaw_ms=0.2 total_ms=468.0
+runsc ext4 n=10000 mib=2048 exec_true ms=27
+runsc ext4 n=10000 mib=2048 exec_sync ms=1560
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=202.0 copy_ms=1777.7 thaw_ms=0.3 total_ms=1980.1
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=1.3 scan_ms=174.5 copy_ms=550.0 thaw_ms=0.3 total_ms=726.1
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=209.1 copy_ms=1839.5 thaw_ms=0.3 total_ms=2049.1
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=168.9 copy_ms=534.5 thaw_ms=0.2 total_ms=703.9
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=171.8 copy_ms=1879.1 thaw_ms=0.3 total_ms=2051.4
+runsc ext4 n=30000 mib=100 gen_s=11.8414 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=197.1 copy_ms=489.9 thaw_ms=0.3 total_ms=687.5
+runsc ext4 n=30000 mib=100 exec_true ms=14
+runsc ext4 n=30000 mib=100 exec_sync ms=354
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=1.3 scan_ms=192.8 copy_ms=2537.9 thaw_ms=0.3 total_ms=2732.3
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=189.5 copy_ms=588.5 thaw_ms=0.3 total_ms=778.5
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=136.3 copy_ms=2527.7 thaw_ms=0.3 total_ms=2664.5
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=191.4 copy_ms=932.4 thaw_ms=0.2 total_ms=1124.2
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=159.8 copy_ms=2610.9 thaw_ms=0.2 total_ms=2771.2
+runsc ext4 n=30000 mib=500 gen_s=10.4872 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=142.0 copy_ms=565.4 thaw_ms=0.2 total_ms=707.8
+runsc ext4 n=30000 mib=500 exec_true ms=15
+runsc ext4 n=30000 mib=500 exec_sync ms=464
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=190.0 copy_ms=4656.0 thaw_ms=0.3 total_ms=4846.5
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=1.3 scan_ms=189.0 copy_ms=885.9 thaw_ms=0.2 total_ms=1076.5
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=160.6 copy_ms=4467.4 thaw_ms=0.2 total_ms=4628.4
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=209.7 copy_ms=873.6 thaw_ms=0.2 total_ms=1083.7
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=223.0 copy_ms=4323.9 thaw_ms=0.2 total_ms=4547.3
+runsc ext4 n=30000 mib=2048 gen_s=16.266 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=0 copies=30000 freeze_ms=0.2 scan_ms=178.7 copy_ms=863.0 thaw_ms=0.2 total_ms=1042.1
+runsc ext4 n=30000 mib=2048 exec_true ms=15
+runsc ext4 n=30000 mib=2048 exec_sync ms=4142
+up runc-xfs procs=3283264 
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.6 copy_ms=754.7 thaw_ms=0.0 total_ms=759.4
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.4 copy_ms=13.8 thaw_ms=0.0 total_ms=18.3
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.2 copy_ms=45.0 thaw_ms=0.0 total_ms=49.3
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.4 copy_ms=11.2 thaw_ms=0.0 total_ms=15.7
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.3 copy_ms=29.0 thaw_ms=0.0 total_ms=32.4
+runc xfs n=1000 mib=100 gen_s=0.103789 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=0.0 scan_ms=2.9 copy_ms=10.3 thaw_ms=0.0 total_ms=13.3
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.6 copy_ms=3068.2 thaw_ms=0.0 total_ms=3072.9
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.5 copy_ms=12.6 thaw_ms=0.0 total_ms=17.1
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.2 copy_ms=37.6 thaw_ms=0.0 total_ms=41.9
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.5 copy_ms=11.8 thaw_ms=0.0 total_ms=16.4
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.3 copy_ms=43.2 thaw_ms=0.1 total_ms=46.6
+runc xfs n=1000 mib=500 gen_s=0.236021 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.2 copy_ms=11.3 thaw_ms=0.0 total_ms=14.6
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.7 copy_ms=7272.8 thaw_ms=0.1 total_ms=7277.7
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.9 copy_ms=11.4 thaw_ms=0.0 total_ms=16.5
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=0.0 scan_ms=3.5 copy_ms=31.4 thaw_ms=0.0 total_ms=35.0
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.6 copy_ms=11.1 thaw_ms=0.0 total_ms=15.8
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=0.0 scan_ms=3.3 copy_ms=23.6 thaw_ms=0.0 total_ms=27.0
+runc xfs n=1000 mib=2048 gen_s=0.718608 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.3 copy_ms=9.2 thaw_ms=0.0 total_ms=12.5
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=39.8 copy_ms=1667.9 thaw_ms=0.0 total_ms=1707.9
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=40.1 copy_ms=91.7 thaw_ms=0.0 total_ms=132.0
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=40.3 copy_ms=504.1 thaw_ms=0.1 total_ms=544.6
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=38.9 copy_ms=107.5 thaw_ms=0.0 total_ms=146.5
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=37.5 copy_ms=520.7 thaw_ms=0.1 total_ms=558.4
+runc xfs n=10000 mib=100 gen_s=0.336411 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=47.4 copy_ms=127.6 thaw_ms=0.1 total_ms=175.1
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=40.7 copy_ms=3993.9 thaw_ms=0.0 total_ms=4034.8
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=37.9 copy_ms=97.7 thaw_ms=0.0 total_ms=135.8
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=40.4 copy_ms=593.5 thaw_ms=0.1 total_ms=634.0
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=42.2 copy_ms=106.0 thaw_ms=0.0 total_ms=148.3
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=47.7 copy_ms=467.0 thaw_ms=0.1 total_ms=514.9
+runc xfs n=10000 mib=500 gen_s=0.477914 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=40.5 copy_ms=122.3 thaw_ms=0.1 total_ms=162.9
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=44.8 copy_ms=14560.3 thaw_ms=0.0 total_ms=14605.2
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=34.9 copy_ms=112.7 thaw_ms=0.1 total_ms=147.7
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=44.4 copy_ms=583.5 thaw_ms=0.1 total_ms=628.1
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=45.3 copy_ms=117.3 thaw_ms=0.0 total_ms=162.7
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=53.4 copy_ms=594.6 thaw_ms=0.1 total_ms=648.1
+runc xfs n=10000 mib=2048 gen_s=1.19449 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=0.1 scan_ms=41.8 copy_ms=137.3 thaw_ms=0.1 total_ms=179.3
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=164.3 copy_ms=4098.4 thaw_ms=0.0 total_ms=4262.8
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=154.5 copy_ms=674.5 thaw_ms=0.1 total_ms=829.2
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=162.8 copy_ms=1872.2 thaw_ms=0.1 total_ms=2035.2
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=175.7 copy_ms=715.9 thaw_ms=0.1 total_ms=891.8
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=176.1 copy_ms=1891.9 thaw_ms=0.1 total_ms=2068.1
+runc xfs n=30000 mib=100 gen_s=0.889375 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=194.6 copy_ms=612.5 thaw_ms=0.1 total_ms=807.3
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=179.2 copy_ms=5837.6 thaw_ms=0.0 total_ms=6016.9
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=183.7 copy_ms=594.3 thaw_ms=0.1 total_ms=778.2
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=1.2 scan_ms=171.3 copy_ms=1860.8 thaw_ms=0.1 total_ms=2033.4
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=1.2 scan_ms=177.3 copy_ms=645.2 thaw_ms=0.1 total_ms=823.8
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=157.8 copy_ms=1724.6 thaw_ms=0.1 total_ms=1882.6
+runc xfs n=30000 mib=500 gen_s=1.37742 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=166.0 copy_ms=669.3 thaw_ms=0.1 total_ms=835.5
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=180.7 copy_ms=17389.9 thaw_ms=0.0 total_ms=17570.7
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=153.6 copy_ms=667.2 thaw_ms=0.1 total_ms=821.0
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=163.6 copy_ms=1680.2 thaw_ms=0.1 total_ms=1844.0
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=171.9 copy_ms=542.4 thaw_ms=0.1 total_ms=714.4
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=143.1 copy_ms=1864.2 thaw_ms=0.5 total_ms=2007.9
+runc xfs n=30000 mib=2048 gen_s=1.77076 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=0.1 scan_ms=214.3 copy_ms=798.0 thaw_ms=0.1 total_ms=1012.5
+up runsc-xfs procs=3290850 3290855 3290898 3290900 3290901 
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.2 scan_ms=4.8 copy_ms=783.1 thaw_ms=0.1 total_ms=788.2
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=1 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=1.3 scan_ms=4.5 copy_ms=12.6 thaw_ms=0.1 total_ms=18.5
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.3 copy_ms=28.2 thaw_ms=0.1 total_ms=32.7
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=2 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.0 copy_ms=10.9 thaw_ms=0.1 total_ms=15.2
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.1 copy_ms=29.9 thaw_ms=0.1 total_ms=33.2
+runsc xfs n=1000 mib=100 gen_s=0.652223 rep=3 RESULT files=1000 dirs=131 MiB=99 jobs=8 reflinks=1000 copies=0 freeze_ms=1.2 scan_ms=2.9 copy_ms=11.3 thaw_ms=0.1 total_ms=15.5
+runsc xfs n=1000 mib=100 exec_true ms=10
+runsc xfs n=1000 mib=100 exec_sync ms=30
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=1.3 scan_ms=4.9 copy_ms=3158.0 thaw_ms=0.2 total_ms=3164.3
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=1 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.6 copy_ms=11.4 thaw_ms=0.1 total_ms=16.2
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.1 copy_ms=29.8 thaw_ms=0.1 total_ms=33.1
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=2 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.0 copy_ms=8.3 thaw_ms=0.1 total_ms=11.5
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=1 reflinks=1000 copies=0 freeze_ms=1.2 scan_ms=2.9 copy_ms=22.8 thaw_ms=0.1 total_ms=27.1
+runsc xfs n=1000 mib=500 gen_s=1.02465 rep=3 RESULT files=1000 dirs=131 MiB=499 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=2.9 copy_ms=8.4 thaw_ms=0.1 total_ms=11.6
+runsc xfs n=1000 mib=500 exec_true ms=8
+runsc xfs n=1000 mib=500 exec_sync ms=23
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=1.3 scan_ms=4.9 copy_ms=7430.0 thaw_ms=0.2 total_ms=7436.5
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=1 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=0.2 scan_ms=4.7 copy_ms=11.7 thaw_ms=0.1 total_ms=16.7
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.4 copy_ms=32.9 thaw_ms=0.1 total_ms=37.6
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=2 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=4.4 copy_ms=10.3 thaw_ms=0.1 total_ms=14.9
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=1 reflinks=1000 copies=0 freeze_ms=0.1 scan_ms=3.1 copy_ms=27.2 thaw_ms=0.1 total_ms=30.6
+runsc xfs n=1000 mib=2048 gen_s=2.52588 rep=3 RESULT files=1000 dirs=131 MiB=2047 jobs=8 reflinks=1000 copies=0 freeze_ms=1.2 scan_ms=3.1 copy_ms=10.1 thaw_ms=0.1 total_ms=14.5
+runsc xfs n=1000 mib=2048 exec_true ms=11
+runsc xfs n=1000 mib=2048 exec_sync ms=18
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=1.3 scan_ms=63.0 copy_ms=1613.9 thaw_ms=0.1 total_ms=1678.4
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=1 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=48.7 copy_ms=140.6 thaw_ms=0.2 total_ms=189.6
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=1.2 scan_ms=40.8 copy_ms=390.8 thaw_ms=0.2 total_ms=433.0
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=2 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=44.1 copy_ms=131.5 thaw_ms=0.2 total_ms=176.0
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=40.8 copy_ms=500.5 thaw_ms=0.2 total_ms=541.6
+runsc xfs n=10000 mib=100 gen_s=4.02601 rep=3 RESULT files=10000 dirs=1267 MiB=99 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=42.8 copy_ms=119.3 thaw_ms=0.2 total_ms=162.5
+runsc xfs n=10000 mib=100 exec_true ms=10
+runsc xfs n=10000 mib=100 exec_sync ms=36
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=49.4 copy_ms=4157.3 thaw_ms=0.2 total_ms=4207.1
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=1 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=38.4 copy_ms=113.2 thaw_ms=0.2 total_ms=151.9
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=46.1 copy_ms=592.1 thaw_ms=0.2 total_ms=638.6
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=2 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=48.6 copy_ms=128.7 thaw_ms=0.2 total_ms=177.7
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=40.9 copy_ms=462.2 thaw_ms=0.1 total_ms=503.5
+runsc xfs n=10000 mib=500 gen_s=4.23085 rep=3 RESULT files=10000 dirs=1267 MiB=499 jobs=8 reflinks=10000 copies=0 freeze_ms=1.3 scan_ms=47.0 copy_ms=114.8 thaw_ms=0.2 total_ms=163.3
+runsc xfs n=10000 mib=500 exec_true ms=12
+runsc xfs n=10000 mib=500 exec_sync ms=25
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=51.8 copy_ms=14562.4 thaw_ms=0.2 total_ms=14614.5
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=1 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=43.0 copy_ms=120.9 thaw_ms=0.2 total_ms=164.2
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=43.4 copy_ms=520.1 thaw_ms=0.2 total_ms=564.0
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=2 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=1.3 scan_ms=47.2 copy_ms=111.1 thaw_ms=0.2 total_ms=159.8
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=1 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=45.5 copy_ms=444.7 thaw_ms=0.1 total_ms=490.5
+runsc xfs n=10000 mib=2048 gen_s=6.63373 rep=3 RESULT files=10000 dirs=1267 MiB=2047 jobs=8 reflinks=10000 copies=0 freeze_ms=0.2 scan_ms=48.3 copy_ms=130.8 thaw_ms=0.2 total_ms=179.5
+runsc xfs n=10000 mib=2048 exec_true ms=14
+runsc xfs n=10000 mib=2048 exec_sync ms=31
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=1.3 scan_ms=148.5 copy_ms=4685.4 thaw_ms=0.1 total_ms=4835.3
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=1 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=1.3 scan_ms=193.1 copy_ms=584.7 thaw_ms=0.2 total_ms=779.3
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=187.1 copy_ms=1808.1 thaw_ms=0.3 total_ms=1995.6
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=2 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=0.3 scan_ms=169.7 copy_ms=623.2 thaw_ms=0.2 total_ms=793.4
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=186.5 copy_ms=1836.6 thaw_ms=0.2 total_ms=2023.5
+runsc xfs n=30000 mib=100 gen_s=12.067 rep=3 RESULT files=30000 dirs=3792 MiB=99 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=187.1 copy_ms=566.2 thaw_ms=0.2 total_ms=753.7
+runsc xfs n=30000 mib=100 exec_true ms=16
+runsc xfs n=30000 mib=100 exec_sync ms=28
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=1.3 scan_ms=137.8 copy_ms=5036.2 thaw_ms=0.2 total_ms=5175.5
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=1 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=170.6 copy_ms=450.1 thaw_ms=0.2 total_ms=621.0
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=194.0 copy_ms=1833.6 thaw_ms=0.3 total_ms=2028.1
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=2 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=182.9 copy_ms=479.6 thaw_ms=0.2 total_ms=662.8
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=179.0 copy_ms=1633.8 thaw_ms=0.2 total_ms=1813.2
+runsc xfs n=30000 mib=500 gen_s=11.7319 rep=3 RESULT files=30000 dirs=3792 MiB=499 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=172.3 copy_ms=641.9 thaw_ms=0.2 total_ms=814.7
+runsc xfs n=30000 mib=500 exec_true ms=15
+runsc xfs n=30000 mib=500 exec_sync ms=27
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=181.5 copy_ms=9830.9 thaw_ms=0.2 total_ms=10012.7
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=1 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=174.4 copy_ms=646.2 thaw_ms=0.2 total_ms=821.0
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=215.9 copy_ms=1697.5 thaw_ms=0.3 total_ms=1913.8
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=2 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=1.3 scan_ms=163.0 copy_ms=692.2 thaw_ms=0.4 total_ms=856.9
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=1 reflinks=30000 copies=0 freeze_ms=1.3 scan_ms=162.4 copy_ms=1726.5 thaw_ms=0.3 total_ms=1890.4
+runsc xfs n=30000 mib=2048 gen_s=14.7921 rep=3 RESULT files=30000 dirs=3792 MiB=2047 jobs=8 reflinks=30000 copies=0 freeze_ms=0.2 scan_ms=128.5 copy_ms=629.7 thaw_ms=0.2 total_ms=758.7
+runsc xfs n=30000 mib=2048 exec_true ms=17
+runsc xfs n=30000 mib=2048 exec_sync ms=31

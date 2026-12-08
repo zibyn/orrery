@@ -89,7 +89,7 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 		r.releaseResources(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
-	r.startVolumeCommits(id, cmd.generation)
+	r.startRunningCommits(id, cmd.generation)
 	return "", nil
 }
 
@@ -105,7 +105,11 @@ func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generati
 	if err := r.driver.stopSandbox(ctx, sandboxID); err != nil {
 		return err
 	}
-	r.stopVolumeCommits(sandboxID)
+	// A running commit in hand finishes first (runtime.md §16).
+	r.stopRunningCommits(sandboxID)
+	lock := r.commitLock(sandboxID)
+	lock.Lock()
+	defer lock.Unlock()
 	r.releaseResources(ctx, sandboxID)
 	// Volumes first: their holds end with this stop (runtime.md §17).
 	if len(readVolumeRecord(r.dataRoot, sandboxID)) > 0 {
@@ -162,6 +166,7 @@ func (r *Runtime) dropSandboxDisk(ctx context.Context, id uuid.UUID) error {
 	if err := r.dropSandboxDiskLocked(ctx, id); err != nil {
 		return err
 	}
+	r.commitLocks.Delete(id)
 	return os.RemoveAll(sandboxPath(r.dataRoot, id))
 }
 
@@ -201,7 +206,7 @@ func (r *Runtime) healthy(ctx context.Context) bool {
 func (r *Runtime) adopt(ctx context.Context, report func(string, int64)) {
 	r.driver.adopt(ctx, report)
 	r.rebuildResourceRefs(ctx)
-	r.resumeVolumeCommits()
+	r.resumeRunningCommits(ctx)
 }
 
 func (r *Runtime) scan(ctx context.Context, report func(string, int64)) {

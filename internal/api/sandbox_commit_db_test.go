@@ -37,6 +37,21 @@ func TestCommitStalledShowsUntilGone(t *testing.T) {
 	}
 }
 
+// A running commit being retried shows commit_stalled on a Sandbox that stays
+// ready, until the Agent reports it no longer retrying (runtime.md §16).
+func TestRunningCommitStalledKeepsTheSandboxReady(t *testing.T) {
+	f := newGenerationFixture(t)
+	f.s.reconcile = &reconciler{wake: make(chan struct{}, 1)}
+	f.exec(`UPDATE sandboxes SET state = 'ready', desired_state = 'running' WHERE id = $1`, f.sandbox)
+
+	if got := f.observe("running", "", true); got.State != "ready" || !slices.Equal(got.Conditions, []string{"commit_stalled"}) {
+		t.Fatalf("retrying = %s %v", got.State, got.Conditions)
+	}
+	if got := f.observe("running", "", false); got.State != "ready" || len(got.Conditions) != 0 {
+		t.Fatalf("committed = %s %v", got.State, got.Conditions)
+	}
+}
+
 // An unreadable upperdir fails the Sandbox commit_failed.
 func TestCommitFailedFailsTheSandbox(t *testing.T) {
 	f := newGenerationFixture(t)

@@ -6496,6 +6496,29 @@ func (q *Queries) SetNodeCapabilities(ctx context.Context, arg SetNodeCapabiliti
 	return err
 }
 
+const setReadySandboxConditions = `-- name: SetReadySandboxConditions :execrows
+UPDATE sandboxes
+SET conditions = $3, updated_at = now()
+WHERE id = $1 AND generation = $2 AND state = 'ready'
+  AND conditions IS DISTINCT FROM $3
+`
+
+type SetReadySandboxConditionsParams struct {
+	ID         uuid.UUID
+	Generation int64
+	Conditions json.RawMessage
+}
+
+// SetReadySandboxConditions is the condition set of a ready Sandbox whose
+// running commit is retried: commit_stalled, or NULL again (runtime.md §16).
+func (q *Queries) SetReadySandboxConditions(ctx context.Context, arg SetReadySandboxConditionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setReadySandboxConditions, arg.ID, arg.Generation, arg.Conditions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setResourceCurrent = `-- name: SetResourceCurrent :one
 UPDATE resources
 SET current_version_id = $2

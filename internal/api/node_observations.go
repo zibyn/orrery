@@ -45,6 +45,17 @@ func (n *nodeService) recordSandboxObserved(ctx context.Context, nodeID uuid.UUI
 		if err != nil {
 			n.s.log.Warn("record SandboxObserved address", "sandbox_id", id, "error", err)
 		}
+		// A running commit being retried: commit_stalled on the ready
+		// Sandbox until a report without it (runtime.md §16).
+		var stalled json.RawMessage // NULL: none
+		if obs.CommitRetrying {
+			stalled, _ = json.Marshal(sandboxConditions{CommitStalled: true})
+		}
+		if _, err := n.s.q.SetReadySandboxConditions(ctx, store.SetReadySandboxConditionsParams{
+			ID: id, Generation: obs.Generation, Conditions: stalled,
+		}); err != nil {
+			n.s.log.Warn("record SandboxObserved commit_retrying", "sandbox_id", id, "error", err)
+		}
 		if rows > 0 {
 			n.s.reconcile.notify()
 		}

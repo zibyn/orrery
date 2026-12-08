@@ -32,7 +32,8 @@ type fakeGenerationNode struct {
 	mu          sync.Mutex
 	unavailable int
 	refuse      error
-	sendEOF     bool // Send fails as on a stream the server already ended
+	sendEOF     bool   // Send fails as on a stream the server already ended
+	onSubmit    func() // runs as each SubmitGeneration arrives
 	head        string
 	bases       []string
 	submitted   [][]string // sha256 of the submitted file entries, per submit
@@ -110,6 +111,9 @@ func (s *fakeGenerationStream) Send(c *nodev1.GenerationChunk) error {
 
 func (s *fakeGenerationStream) CloseAndRecv() (*nodev1.GenerationAck, error) {
 	f := s.f
+	if f.onSubmit != nil {
+		f.onSubmit()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unavailable > 0 {
