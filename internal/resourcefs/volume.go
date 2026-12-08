@@ -275,6 +275,9 @@ func loadVolumeFS(dir string, s *store, log *slog.Logger) (*volumeFS, error) {
 func (f *volumeFS) pause() error {
 	f.sealMu.Lock()
 	defer f.sealMu.Unlock()
+	// The successor never learns of freed inodes: their files go now, or stay
+	// until the Volume's directory does.
+	f.flushLog() //nolint:errcheck // the handover needs no flush
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	data, err := json.Marshal(f.st)
@@ -516,9 +519,6 @@ func (f *volumeFS) seal() (Sealed, error) {
 	f.treeMu.Unlock()
 	var g errgroup.Group
 	g.SetLimit(min(runtime.NumCPU(), maxSealWorkers))
-	for _, c := range clean {
-		g.Go(func() error { f.dropClean(c.ino, c.n); return nil })
-	}
 	for _, z := range frozen {
 		g.Go(func() error {
 			if err := f.hash(z); err != nil {
@@ -530,13 +530,22 @@ func (f *volumeFS) seal() (Sealed, error) {
 	if err := g.Wait(); err != nil {
 		return Sealed{}, err
 	}
-	if !out.Dirty {
-		return out, nil
-	}
-	if base.Entries != nil {
+	// A clean copy goes once a durable checkpoint names its digests: this
+	// seal's, or the committed tree's when nothing changed since.
+	checkpoint := out.Dirty && next != nil
+	if checkpoint {
 		if err := f.checkpoint(nextN, base); err != nil {
 			return Sealed{}, err
 		}
+	}
+	if checkpoint || !out.Dirty {
+		for _, c := range clean {
+			g.Go(func() error { f.dropClean(c.ino, c.n); return nil })
+		}
+		g.Wait() //nolint:errcheck // drops report nothing
+	}
+	if !out.Dirty {
+		return out, nil
 	}
 	// Sockets are not committed (runtime.md §17); the checkpoint above keeps them.
 	m.Entries = slices.DeleteFunc(m.Entries, func(e generation.Entry) bool { return e.Type == typeSocket })

@@ -1,6 +1,7 @@
 package resourcefs
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -286,4 +287,75 @@ func TestVolumeReplayKeepsSyncedFUSEOps(t *testing.T) {
 		"ln symlink 777 docs/a.txt",
 		"named file 600  " + digest([]byte("named")),
 	})
+}
+
+// segSize is the current segment's length.
+func segSize(v vol) int64 {
+	v.t.Helper()
+	info, err := os.Stat(v.f.wal.segPath(v.f.wal.curN))
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return info.Size()
+}
+
+// unlinkAndForget frees path as an unlink of a file nothing holds open.
+func unlinkAndForget(v vol, path string) uint64 {
+	v.t.Helper()
+	ino := v.ino(path)
+	v.unlink(path)
+	v.f.Forget(ino, math.MaxUint64)
+	return ino
+}
+
+// A freed file's write-cache file goes only once its freeing is durable: a
+// crash that loses an unsynced unlink still finds the file's synced content,
+// and the next flush removes it.
+func TestVolumeFreedFileStaysUntilItsUnlinkIsSynced(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "synced")
+	v.fsync("f")
+	ino := unlinkAndForget(v, "f")
+	if _, err := os.Stat(v.f.dataPath(ino)); err != nil {
+		t.Fatalf("the write-cache file went before the unlink was synced: %v", err)
+	}
+	v.fsyncdir("")
+	if _, err := os.Stat(v.f.dataPath(ino)); !os.IsNotExist(err) {
+		t.Fatal("the write-cache file outlived the synced unlink")
+	}
+
+	w, _ := newTestVolume(t)
+	w.create("f", "synced")
+	w.fsync("f")
+	synced := segSize(w)
+	unlinkAndForget(w, "f")
+	// A power cut loses the records appended since the last flush.
+	if err := os.Truncate(w.f.wal.segPath(w.f.wal.curN), synced); err != nil {
+		t.Fatal(err)
+	}
+	if got := crash(w).read("f", 0, 100); got != "synced" {
+		t.Fatalf("f reads %q after a crash lost its unlink", got)
+	}
+}
+
+// A seal drops a clean copy only once its own checkpoint is durable: while
+// no checkpoint names the copy's digests, the copy is the file's content.
+func TestVolumeCleanCopyStaysUntilACheckpointNamesIt(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "content")
+	v.fsync("f")
+	// Each seal's checkpoint fails: a directory holds its name.
+	hashing = func(uint64) { os.Mkdir(v.f.wal.basePath(v.f.wal.curN), 0o700) } //nolint:errcheck // once per seal
+	t.Cleanup(func() { hashing = func(uint64) {} })
+	if _, err := v.f.seal(); err == nil {
+		t.Fatal("the seal succeeded without its checkpoint")
+	}
+	v.create("g", "dirty") // the next seal hashes g, and finds f a clean copy
+	v.fsync("g")
+	if _, err := v.f.seal(); err == nil {
+		t.Fatal("the seal succeeded without its checkpoint")
+	}
+	if got := crash(v).read("f", 0, 100); got != "content" {
+		t.Fatalf("f reads %q after a crash", got)
+	}
 }

@@ -411,6 +411,7 @@ func TestVolumeTruncateAndUnlinkedOpenFile(t *testing.T) {
 	if _, ok := v.f.st.Nodes[ino]; ok {
 		t.Fatal("the inode outlived its last name and reference")
 	}
+	v.fsyncdir("") // the unlink is durable: its data can go
 	if _, err := os.Stat(v.f.dataPath(ino)); !os.IsNotExist(err) {
 		t.Fatal("its local data stayed")
 	}

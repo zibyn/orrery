@@ -2,6 +2,7 @@ package resourcefs
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"sort"
@@ -136,7 +137,7 @@ func (f *volumeFS) Forget(ino, nlookup uint64) {
 }
 
 // maybeFree drops an inode no name and no kernel reference keeps; its
-// write-cache file goes in unlockTree.
+// write-cache file goes once a flush makes the freeing durable (unlockTree).
 func (f *volumeFS) maybeFree(ino uint64, n *vnode) {
 	if ino != rootID && n.Nlink == 0 && n.Lookups == 0 {
 		delete(f.st.Nodes, ino)
@@ -147,21 +148,33 @@ func (f *volumeFS) maybeFree(ino uint64, n *vnode) {
 	}
 }
 
-// unlockTree releases the tree lock, then removes the write-cache files of
-// the inodes freed under it, each once its content IO is done and a seal
-// that froze it has hashed it.
+// unlockTree hands the inodes freed under the tree lock, their records
+// logged, to the next flush, which removes their write-cache files: until
+// then a crash may replay them named, with that file as their content.
 func (f *volumeFS) unlockTree() {
-	freed := f.freed
-	f.freed = nil
+	if len(f.freed) > 0 {
+		f.wal.mu.Lock()
+		if f.wal.freed == nil {
+			f.wal.freed = map[uint64]*vnode{}
+		}
+		maps.Copy(f.wal.freed, f.freed)
+		f.wal.mu.Unlock()
+		f.freed = nil
+	}
 	f.treeMu.Unlock()
+}
+
+// dropFreed removes the write-cache files of freed inodes, each once its
+// content IO is done and a seal that froze it has hashed it.
+func (f *volumeFS) dropFreed(freed map[uint64]*vnode) {
 	for ino, n := range freed {
 		f.treeMu.Lock()
 		frozen := n.frozen
 		f.treeMu.Unlock()
 		if frozen != nil {
-			// shortcut: the Forget, unlink or rename freeing n answers only
-			// once n is hashed, seconds for a large file; drop the file in
-			// the background if that stall shows up.
+			// shortcut: the flush dropping n answers only once n is hashed,
+			// seconds for a large file; drop the file in the background if
+			// that stall shows up.
 			f.hash(frozen) //nolint:errcheck // its seal reports it
 		}
 		n.mu.Lock()

@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,9 @@ type volumeLog struct {
 	dirty bool  // a segment was created since wal/ was synced
 	data  bool  // a write-cache file was created since data/ was synced
 	err   error // an append failed: no flush succeeds again
+	// freed are inodes freed by logged records; their write-cache files go
+	// once a flush has made those records durable.
+	freed map[uint64]*vnode
 }
 
 func walDir(dir string) string { return filepath.Join(dir, "wal") }
@@ -214,7 +218,8 @@ func (f *volumeFS) logSize(ino uint64) {
 	f.appendLog(walRecord{Nodes: []walNode{n}})
 }
 
-// flushLog makes every record appended so far durable; no lock is held.
+// flushLog makes every record appended so far durable, then removes the
+// write-cache files of the inodes they freed; no lock is held.
 func (f *volumeFS) flushLog() error {
 	w := f.wal
 	w.mu.Lock()
@@ -222,8 +227,8 @@ func (f *volumeFS) flushLog() error {
 	for _, file := range w.open {
 		files = append(files, file)
 	}
-	dirty, data, err := w.dirty, w.data, w.err
-	w.dirty, w.data = false, false
+	dirty, data, freed, err := w.dirty, w.data, w.freed, w.err
+	w.dirty, w.data, w.freed = false, false, nil
 	w.mu.Unlock()
 	for _, file := range files {
 		// A segment closed meanwhile was deleted behind a durable checkpoint.
@@ -240,9 +245,15 @@ func (f *volumeFS) flushLog() error {
 	if err != nil {
 		w.mu.Lock()
 		w.dirty, w.data = w.dirty || dirty, w.data || data
+		if w.freed == nil {
+			w.freed = map[uint64]*vnode{}
+		}
+		maps.Copy(w.freed, freed)
 		w.mu.Unlock()
+		return err
 	}
-	return err
+	f.dropFreed(freed)
+	return nil
 }
 
 // dataChanged notes a write-cache file created or replaced: the next flush

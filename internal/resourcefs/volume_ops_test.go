@@ -161,6 +161,7 @@ func TestVolumeTmpfile(t *testing.T) {
 	if _, ok := v.f.st.Nodes[unnamed]; ok {
 		t.Fatal("the unnamed tmpfile outlived its last reference")
 	}
+	v.fsyncdir("")
 	if _, err := os.Stat(v.f.dataPath(unnamed)); !os.IsNotExist(err) {
 		t.Fatal("the unnamed tmpfile's write-cache file stayed")
 	}
