@@ -12,6 +12,7 @@
 | `baseline-*.txt` | 2026-11-18 的原始输出（commit `4eecdeb`） |
 | `after-*.txt` | spec #295 合并后的原始输出；`after-diag.txt` 是调研文档 §4 的诊断运行 |
 | `after-302-s3.txt` | #302 之后卷 10s、卷 60s 的原始输出（commit `6e1b377`），调研文档 §4.5 |
+| `after-311-8-4.txt` | spec #309 元数据日志前后的原始输出，在 xzai-a800-8-4 上跑，调研文档 §5。每段的 `##### file <组>-<轮>` 标明组和轮次：`local` 是本地盘；`before`、`after`、`syncfs` 分别是 `52ee28b`、`a400036`、`54b86a9` 的卷 60s；带 `0` 后缀的是同一版本不提交（`ORRERY_BENCH_COMMIT=0`） |
 
 ## 准备
 

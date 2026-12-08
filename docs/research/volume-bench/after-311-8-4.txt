@@ -1,0 +1,416 @@
+##### file local-1
+##### local 18:29:52
+RESULT clone clone_s=0.07 probe_p50_ms=0.05 probe_p99_ms=0.2 probe_max_ms=0 wall_s=0.1
+RESULT install_node files=22622 extract_s=0.75 probe_p50_ms=0.03 probe_p99_ms=0.5 probe_max_ms=0 wall_s=0.8
+RESULT venv venv_with_pip_s=2.51 probe_p50_ms=0.05 probe_p99_ms=0.9 probe_max_ms=16 wall_s=2.5
+RESULT search rg_all_cold_s=0.91 rg_all_warm_s=0.03 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.43 probe_p50_ms=0.12 probe_p99_ms=0.4 probe_max_ms=119 wall_s=39.7
+RESULT go_build build_cold_s=15.38 build_incr_s=1.78 test_s=1.0 probe_p50_ms=0.11 probe_p99_ms=0.5 probe_max_ms=15 wall_s=18.2
+RESULT web_build tsc_s=5.36 vite_build_s=10.62 probe_p50_ms=0.03 probe_p99_ms=0.5 probe_max_ms=3 wall_s=16.0
+RESULT agent_edit edit_p50_ms=4 edit_p99_ms=39 edit_total_s=1.3 commit_s=0.31 probe_p50_ms=0.12 probe_p99_ms=0.3 probe_max_ms=1 wall_s=1.6
+RESULT git_ops status_warm_s=0.01 checkout_old_s=0.06 checkout_back_s=0.11 log_p_s=0.3 gc_s=0.47 probe_p50_ms=0.05 probe_p99_ms=0.7 probe_max_ms=1 wall_s=1.0
+RESULT smallfiles create_per_s=49689 stat_per_s=338629 read_per_s=87497 rm_s=0.19 probe_p50_ms=0.06 probe_p99_ms=1.1 probe_max_ms=1 wall_s=0.9
+RESULT sqlite_tx delete_tx_per_s=1714 wal_tx_per_s=3639 probe_p50_ms=0.10 probe_p99_ms=5.9 probe_max_ms=6 wall_s=0.9
+RESULT seqio write_MiB_s=380 read_MiB_s=501 probe_p50_ms=0.12 probe_p99_ms=49.3 probe_max_ms=216 wall_s=20.1
+RESULT parallel_io jobs=8 write_MiB_s=423 read_MiB_s=824 probe_p50_ms=0.12 probe_p99_ms=44.3 probe_max_ms=157 wall_s=15.5
+RESULT append round_s=4.1/3.5/3.2/4.6/3.1/2.7 probe_p50_ms=0.12 probe_p99_ms=85.1 probe_max_ms=329 wall_s=45.9
+RESULT cleanup rm_repo_s=0.74 probe_p50_ms=0.05 probe_p99_ms=1.1 probe_max_ms=1 wall_s=0.7
+##### done 18:32:36
+##### file local-2
+##### local 18:48:58
+RESULT clone clone_s=0.08 probe_p50_ms=0.05 probe_p99_ms=0.2 probe_max_ms=0 wall_s=0.1
+RESULT install_node files=22622 extract_s=1.32 probe_p50_ms=0.05 probe_p99_ms=0.1 probe_max_ms=1 wall_s=1.3
+RESULT venv venv_with_pip_s=2.73 probe_p50_ms=0.12 probe_p99_ms=6.9 probe_max_ms=115 wall_s=2.7
+RESULT search rg_all_cold_s=0.83 rg_all_warm_s=0.03 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.44 probe_p50_ms=0.06 probe_p99_ms=43.0 probe_max_ms=267 wall_s=4.5
+RESULT go_build build_cold_s=14.57 build_incr_s=1.85 test_s=1.01 probe_p50_ms=0.07 probe_p99_ms=0.3 probe_max_ms=28 wall_s=17.4
+RESULT web_build tsc_s=5.39 vite_build_s=11.21 probe_p50_ms=0.03 probe_p99_ms=8.1 probe_max_ms=108 wall_s=16.6
+RESULT agent_edit edit_p50_ms=5 edit_p99_ms=36 edit_total_s=1.3 commit_s=0.31 probe_p50_ms=0.05 probe_p99_ms=0.6 probe_max_ms=1 wall_s=1.6
+RESULT git_ops status_warm_s=0.01 checkout_old_s=0.06 checkout_back_s=0.11 log_p_s=0.3 gc_s=0.5 probe_p50_ms=0.05 probe_p99_ms=6.2 probe_max_ms=6 wall_s=1.0
+RESULT smallfiles create_per_s=40522 stat_per_s=334631 read_per_s=87873 rm_s=0.19 probe_p50_ms=0.07 probe_p99_ms=1.8 probe_max_ms=2 wall_s=1.0
+RESULT sqlite_tx delete_tx_per_s=1846 wal_tx_per_s=3732 probe_p50_ms=0.05 probe_p99_ms=18.2 probe_max_ms=18 wall_s=0.9
+RESULT seqio write_MiB_s=171 read_MiB_s=499 probe_p50_ms=0.12 probe_p99_ms=124.9 probe_max_ms=505 wall_s=33.5
+RESULT parallel_io jobs=8 write_MiB_s=197 read_MiB_s=822 probe_p50_ms=0.10 probe_p99_ms=205.1 probe_max_ms=389 wall_s=26.6
+RESULT append round_s=6.3/9.1/6.1/5.1/6.0/5.8 probe_p50_ms=0.12 probe_p99_ms=114.2 probe_max_ms=403 wall_s=63.2
+RESULT cleanup rm_repo_s=0.75 probe_p50_ms=0.05 probe_p99_ms=1.8 probe_max_ms=2 wall_s=0.8
+##### done 18:51:50
+##### file local-3
+##### local 19:10:36
+RESULT clone clone_s=0.09 probe_p50_ms=0.05 probe_p99_ms=0.5 probe_max_ms=0 wall_s=0.1
+RESULT install_node files=22622 extract_s=1.39 probe_p50_ms=0.05 probe_p99_ms=0.3 probe_max_ms=1 wall_s=1.4
+RESULT venv venv_with_pip_s=2.71 probe_p50_ms=0.05 probe_p99_ms=1.0 probe_max_ms=60 wall_s=2.7
+RESULT search rg_all_cold_s=0.89 rg_all_warm_s=0.04 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.43 probe_p50_ms=0.12 probe_p99_ms=33.4 probe_max_ms=335 wall_s=5.7
+RESULT go_build build_cold_s=14.98 build_incr_s=1.87 test_s=1.08 probe_p50_ms=0.10 probe_p99_ms=0.4 probe_max_ms=22 wall_s=17.9
+RESULT web_build tsc_s=5.56 vite_build_s=11.24 probe_p50_ms=0.12 probe_p99_ms=17.1 probe_max_ms=248 wall_s=16.8
+RESULT agent_edit edit_p50_ms=4 edit_p99_ms=41 edit_total_s=1.3 commit_s=0.32 probe_p50_ms=0.12 probe_p99_ms=27.9 probe_max_ms=31 wall_s=1.6
+RESULT git_ops status_warm_s=0.01 checkout_old_s=0.07 checkout_back_s=0.11 log_p_s=0.3 gc_s=0.48 probe_p50_ms=0.05 probe_p99_ms=3.3 probe_max_ms=3 wall_s=1.0
+RESULT smallfiles create_per_s=41343 stat_per_s=333145 read_per_s=87171 rm_s=0.19 probe_p50_ms=0.07 probe_p99_ms=1.1 probe_max_ms=1 wall_s=1.0
+RESULT sqlite_tx delete_tx_per_s=1664 wal_tx_per_s=3621 probe_p50_ms=0.06 probe_p99_ms=13.5 probe_max_ms=13 wall_s=0.9
+RESULT seqio write_MiB_s=162 read_MiB_s=469 probe_p50_ms=0.12 probe_p99_ms=143.1 probe_max_ms=471 wall_s=36.0
+RESULT parallel_io jobs=8 write_MiB_s=197 read_MiB_s=803 probe_p50_ms=0.14 probe_p99_ms=137.3 probe_max_ms=401 wall_s=27.1
+RESULT append round_s=4.1/5.0/16.7/3.2/4.6/3.5 probe_p50_ms=0.12 probe_p99_ms=180.6 probe_max_ms=1106 wall_s=61.9
+RESULT cleanup rm_repo_s=0.82 probe_p50_ms=0.05 probe_p99_ms=0.6 probe_max_ms=1 wall_s=0.8
+##### done 19:13:32
+##### file before-1
+##### volume-60s 18:32:36
+RESULT clone clone_s=0.7 probe_p50_ms=0.23 probe_p99_ms=1.2 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=17.47 probe_p50_ms=0.29 probe_p99_ms=0.5 probe_max_ms=8 wall_s=17.5
+RESULT venv venv_with_pip_s=3.07 probe_p50_ms=0.26 probe_p99_ms=0.3 probe_max_ms=1 wall_s=3.1
+RESULT search rg_all_cold_s=0.97 rg_all_warm_s=0.57 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.43 probe_p50_ms=0.32 probe_p99_ms=1.6 probe_max_ms=5 wall_s=4.0
+RESULT go_build build_cold_s=15.74 build_incr_s=2.32 test_s=1.14 probe_p50_ms=0.33 probe_p99_ms=0.8 probe_max_ms=2 wall_s=19.2
+RESULT web_build tsc_s=6.03 vite_build_s=11.38 probe_p50_ms=0.27 probe_p99_ms=0.6 probe_max_ms=80 wall_s=17.4
+RESULT agent_edit edit_p50_ms=18 edit_p99_ms=93 edit_total_s=4.5 commit_s=1.01 probe_p50_ms=0.34 probe_p99_ms=6.1 probe_max_ms=11 wall_s=5.6
+RESULT git_ops status_warm_s=0.02 checkout_old_s=0.43 checkout_back_s=1.6 log_p_s=0.52 gc_s=0.85 probe_p50_ms=0.38 probe_p99_ms=9.1 probe_max_ms=12 wall_s=3.5
+RESULT smallfiles create_per_s=1020 stat_per_s=23012 read_per_s=6329 rm_s=1.13 probe_p50_ms=1.45 probe_p99_ms=14.9 probe_max_ms=104 wall_s=24.8
+COMMIT seal=2.259s objects=28576 MiB=1002 total=42.588s
+RESULT sqlite_tx delete_tx_per_s=128 wal_tx_per_s=1622 probe_p50_ms=0.53 probe_p99_ms=18.2 probe_max_ms=29 wall_s=8.8
+RESULT seqio write_MiB_s=186 read_MiB_s=469 probe_p50_ms=0.37 probe_p99_ms=12.8 probe_max_ms=83 wall_s=33.0
+RESULT parallel_io jobs=8 write_MiB_s=376 read_MiB_s=819 probe_p50_ms=0.40 probe_p99_ms=0.6 probe_max_ms=103 wall_s=17.3
+COMMIT seal=3.739s objects=1391 MiB=23 total=5.923s
+RESULT append round_s=5.2/8.0/9.3/6.8/6.9/7.0 probe_p50_ms=0.38 probe_p99_ms=1.5 probe_max_ms=219 wall_s=67.3
+RESULT cleanup rm_repo_s=3.02 probe_p50_ms=0.24 probe_p99_ms=0.7 probe_max_ms=10 wall_s=3.0
+--- PASS: TestVolumeLocalBench (225.84s)
+PASS
+##### done 18:36:23
+##### file before-2
+##### volume-60s 18:57:31
+RESULT clone clone_s=0.56 probe_p50_ms=0.27 probe_p99_ms=1.1 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=18.97 probe_p50_ms=0.38 probe_p99_ms=0.5 probe_max_ms=75 wall_s=19.0
+RESULT venv venv_with_pip_s=3.14 probe_p50_ms=0.27 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.1
+RESULT search rg_all_cold_s=1.02 rg_all_warm_s=0.54 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.53 probe_p50_ms=0.33 probe_p99_ms=2.6 probe_max_ms=28 wall_s=5.6
+RESULT go_build build_cold_s=15.27 build_incr_s=2.4 test_s=1.19 probe_p50_ms=0.30 probe_p99_ms=1.1 probe_max_ms=19 wall_s=18.9
+RESULT web_build tsc_s=5.91 vite_build_s=12.68 probe_p50_ms=0.31 probe_p99_ms=5.5 probe_max_ms=100 wall_s=18.6
+RESULT agent_edit edit_p50_ms=20 edit_p99_ms=101 edit_total_s=5.1 commit_s=1.35 probe_p50_ms=0.41 probe_p99_ms=9.9 probe_max_ms=31 wall_s=6.5
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.37 checkout_back_s=1.64 log_p_s=0.53 gc_s=0.95 probe_p50_ms=0.51 probe_p99_ms=9.3 probe_max_ms=11 wall_s=3.6
+RESULT smallfiles create_per_s=1101 stat_per_s=36344 read_per_s=1542 rm_s=1.34 probe_p50_ms=1.48 probe_p99_ms=46.8 probe_max_ms=288 wall_s=33.0
+COMMIT seal=3.519s objects=28572 MiB=1002 total=53.74s
+RESULT sqlite_tx delete_tx_per_s=152 wal_tx_per_s=1843 probe_p50_ms=0.38 probe_p99_ms=9.2 probe_max_ms=10 wall_s=7.1
+RESULT seqio write_MiB_s=125 read_MiB_s=487 probe_p50_ms=0.37 probe_p99_ms=0.7 probe_max_ms=80 wall_s=44.6
+RESULT parallel_io jobs=8 write_MiB_s=231 read_MiB_s=499 probe_p50_ms=0.37 probe_p99_ms=0.5 probe_max_ms=177 wall_s=27.6
+COMMIT seal=41.685s objects=1403 MiB=51 total=44.218s
+RESULT append round_s=9.8/10.9/7.7/8.6/18.1/6.8 probe_p50_ms=0.39 probe_p99_ms=2.5 probe_max_ms=688 wall_s=86.0
+RESULT cleanup rm_repo_s=2.52 probe_p50_ms=0.23 probe_p99_ms=0.5 probe_max_ms=2 wall_s=2.5
+--- PASS: TestVolumeLocalBench (277.35s)
+PASS
+##### done 19:02:08
+##### file before-3
+##### volume-60s 19:13:32
+RESULT clone clone_s=0.58 probe_p50_ms=0.24 probe_p99_ms=1.2 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=15.68 probe_p50_ms=0.32 probe_p99_ms=0.5 probe_max_ms=15 wall_s=15.7
+RESULT venv venv_with_pip_s=3.16 probe_p50_ms=0.33 probe_p99_ms=0.6 probe_max_ms=14 wall_s=3.2
+RESULT search rg_all_cold_s=0.96 rg_all_warm_s=0.49 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.45 probe_p50_ms=0.28 probe_p99_ms=1.7 probe_max_ms=13 wall_s=4.9
+RESULT go_build build_cold_s=15.71 build_incr_s=2.31 test_s=1.15 probe_p50_ms=0.32 probe_p99_ms=0.9 probe_max_ms=4 wall_s=19.2
+RESULT web_build tsc_s=6.13 vite_build_s=11.68 probe_p50_ms=0.35 probe_p99_ms=0.9 probe_max_ms=86 wall_s=17.8
+RESULT agent_edit edit_p50_ms=18 edit_p99_ms=91 edit_total_s=4.7 commit_s=1.3 probe_p50_ms=0.77 probe_p99_ms=9.3 probe_max_ms=16 wall_s=6.0
+RESULT git_ops status_warm_s=0.02 checkout_old_s=0.61 checkout_back_s=1.69 log_p_s=0.51 gc_s=0.94 probe_p50_ms=0.54 probe_p99_ms=7.4 probe_max_ms=10 wall_s=3.8
+RESULT smallfiles create_per_s=1136 stat_per_s=18427 read_per_s=4482 rm_s=1.51 probe_p50_ms=0.59 probe_p99_ms=34.8 probe_max_ms=235 wall_s=24.7
+RESULT sqlite_tx delete_tx_per_s=94 wal_tx_per_s=372 probe_p50_ms=0.86 probe_p99_ms=13.8 probe_max_ms=36 wall_s=13.4
+COMMIT seal=2.386s objects=28577 MiB=1002 total=49.88s
+RESULT seqio write_MiB_s=121 read_MiB_s=491 probe_p50_ms=0.37 probe_p99_ms=0.5 probe_max_ms=146 wall_s=45.6
+RESULT parallel_io jobs=8 write_MiB_s=193 read_MiB_s=634 probe_p50_ms=0.40 probe_p99_ms=0.7 probe_max_ms=486 wall_s=29.3
+COMMIT seal=54.328s objects=1396 MiB=51 total=56.937s
+RESULT append round_s=9.8/11.0/11.1/9.5/9.3/9.3 probe_p50_ms=0.37 probe_p99_ms=1.8 probe_max_ms=361 wall_s=84.0
+RESULT cleanup rm_repo_s=3.1 probe_p50_ms=0.26 probe_p99_ms=1.3 probe_max_ms=25 wall_s=3.1
+--- PASS: TestVolumeLocalBench (272.38s)
+PASS
+##### done 19:18:05
+##### file after-1
+##### volume-60s 18:36:23
+RESULT clone clone_s=0.65 probe_p50_ms=0.27 probe_p99_ms=0.9 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=20.59 probe_p50_ms=0.41 probe_p99_ms=0.8 probe_max_ms=14 wall_s=20.6
+RESULT venv venv_with_pip_s=3.22 probe_p50_ms=0.34 probe_p99_ms=1.2 probe_max_ms=17 wall_s=3.2
+RESULT search rg_all_cold_s=0.96 rg_all_warm_s=0.48 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.42 probe_p50_ms=0.39 probe_p99_ms=1.6 probe_max_ms=6 wall_s=5.0
+RESULT go_build build_cold_s=15.82 build_incr_s=2.44 test_s=1.15 probe_p50_ms=0.39 probe_p99_ms=1.1 probe_max_ms=20 wall_s=19.4
+RESULT web_build tsc_s=6.18 vite_build_s=13.26 probe_p50_ms=0.43 probe_p99_ms=12.1 probe_max_ms=101 wall_s=19.4
+RESULT agent_edit edit_p50_ms=22 edit_p99_ms=95 edit_total_s=5.5 commit_s=3.11 probe_p50_ms=1.75 probe_p99_ms=12.5 probe_max_ms=74 wall_s=8.6
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.95 checkout_back_s=2.37 log_p_s=0.52 gc_s=2.02 probe_p50_ms=1.29 probe_p99_ms=10.7 probe_max_ms=14 wall_s=5.9
+RESULT smallfiles create_per_s=971 stat_per_s=35174 read_per_s=4132 rm_s=5.68 probe_p50_ms=1.40 probe_p99_ms=22.3 probe_max_ms=162 wall_s=31.7
+COMMIT seal=24.183s objects=28572 MiB=1002 total=1m5.499s
+RESULT sqlite_tx delete_tx_per_s=89 wal_tx_per_s=546 probe_p50_ms=0.72 probe_p99_ms=17.9 probe_max_ms=37 wall_s=14.6
+RESULT seqio write_MiB_s=148 read_MiB_s=488 probe_p50_ms=0.41 probe_p99_ms=0.7 probe_max_ms=99 wall_s=38.4
+RESULT parallel_io jobs=8 write_MiB_s=204 read_MiB_s=331 probe_p50_ms=0.43 probe_p99_ms=64.1 probe_max_ms=462 wall_s=33.8
+COMMIT seal=34.273s objects=1402 MiB=51 total=36.785s
+RESULT append round_s=17.0/9.0/6.8/5.8/5.5/4.2 probe_p50_ms=0.43 probe_p99_ms=46.1 probe_max_ms=169 wall_s=72.4
+RESULT cleanup rm_repo_s=4.44 probe_p50_ms=0.45 probe_p99_ms=0.8 probe_max_ms=5 wall_s=4.4
+--- PASS: TestVolumeLocalBench (278.77s)
+PASS
+##### done 18:41:03
+##### file after-2
+##### volume-60s 18:51:50
+RESULT clone clone_s=0.68 probe_p50_ms=0.27 probe_p99_ms=1.3 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=20.51 probe_p50_ms=0.41 probe_p99_ms=1.1 probe_max_ms=19 wall_s=20.5
+RESULT venv venv_with_pip_s=3.28 probe_p50_ms=0.38 probe_p99_ms=1.1 probe_max_ms=18 wall_s=3.3
+RESULT search rg_all_cold_s=0.96 rg_all_warm_s=0.5 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.4 probe_p50_ms=0.33 probe_p99_ms=2.4 probe_max_ms=12 wall_s=5.4
+RESULT go_build build_cold_s=15.91 build_incr_s=2.29 test_s=1.25 probe_p50_ms=0.38 probe_p99_ms=1.3 probe_max_ms=17 wall_s=19.4
+RESULT web_build tsc_s=6.01 vite_build_s=13.55 probe_p50_ms=0.45 probe_p99_ms=10.6 probe_max_ms=181 wall_s=19.6
+RESULT agent_edit edit_p50_ms=22 edit_p99_ms=100 edit_total_s=5.6 commit_s=2.35 probe_p50_ms=1.60 probe_p99_ms=21.1 probe_max_ms=55 wall_s=8.0
+RESULT git_ops status_warm_s=0.02 checkout_old_s=0.85 checkout_back_s=2.89 log_p_s=0.54 gc_s=2.14 probe_p50_ms=1.53 probe_p99_ms=15.6 probe_max_ms=115 wall_s=6.5
+RESULT smallfiles create_per_s=909 stat_per_s=22032 read_per_s=4090 rm_s=5.41 probe_p50_ms=1.87 probe_p99_ms=27.1 probe_max_ms=259 wall_s=33.2
+COMMIT seal=24.998s objects=28573 MiB=1002 total=1m8.854s
+RESULT sqlite_tx delete_tx_per_s=80 wal_tx_per_s=1064 probe_p50_ms=0.82 probe_p99_ms=33.5 probe_max_ms=62 wall_s=15.2
+RESULT seqio write_MiB_s=120 read_MiB_s=483 probe_p50_ms=0.43 probe_p99_ms=0.6 probe_max_ms=124 wall_s=45.1
+RESULT parallel_io jobs=8 write_MiB_s=187 read_MiB_s=395 probe_p50_ms=0.43 probe_p99_ms=75.0 probe_max_ms=673 wall_s=33.7
+COMMIT seal=43.891s objects=1403 MiB=51 total=46.592s
+RESULT append round_s=20.5/12.6/8.8/8.1/7.3/6.7 probe_p50_ms=0.43 probe_p99_ms=58.4 probe_max_ms=379 wall_s=88.2
+RESULT cleanup rm_repo_s=4.14 probe_p50_ms=0.40 probe_p99_ms=5.5 probe_max_ms=6 wall_s=4.1
+COMMIT seal=42.591s objects=2 MiB=4 total=43.82s
+--- PASS: TestVolumeLocalBench (339.78s)
+PASS
+##### done 18:57:30
+##### file after-3
+##### volume-60s 19:18:05
+RESULT clone clone_s=0.68 probe_p50_ms=0.37 probe_p99_ms=1.1 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=19.48 probe_p50_ms=0.36 probe_p99_ms=1.0 probe_max_ms=62 wall_s=19.5
+RESULT venv venv_with_pip_s=3.19 probe_p50_ms=0.29 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.2
+RESULT search rg_all_cold_s=0.99 rg_all_warm_s=0.52 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.42 probe_p50_ms=0.31 probe_p99_ms=2.0 probe_max_ms=32 wall_s=6.6
+RESULT go_build build_cold_s=16.48 build_incr_s=2.31 test_s=1.26 probe_p50_ms=0.41 probe_p99_ms=1.2 probe_max_ms=60 wall_s=20.0
+RESULT web_build tsc_s=6.0 vite_build_s=14.37 probe_p50_ms=0.44 probe_p99_ms=14.9 probe_max_ms=50 wall_s=20.4
+RESULT agent_edit edit_p50_ms=21 edit_p99_ms=100 edit_total_s=5.3 commit_s=2.69 probe_p50_ms=1.86 probe_p99_ms=20.4 probe_max_ms=39 wall_s=8.0
+RESULT git_ops status_warm_s=0.03 checkout_old_s=1.13 checkout_back_s=2.22 log_p_s=0.54 gc_s=2.08 probe_p50_ms=1.42 probe_p99_ms=16.4 probe_max_ms=29 wall_s=6.1
+RESULT smallfiles create_per_s=833 stat_per_s=23961 read_per_s=4000 rm_s=5.99 probe_p50_ms=1.77 probe_p99_ms=27.4 probe_max_ms=150 wall_s=35.8
+COMMIT seal=26.207s objects=28573 MiB=1002 total=1m10.923s
+RESULT sqlite_tx delete_tx_per_s=105 wal_tx_per_s=1307 probe_p50_ms=0.53 probe_p99_ms=27.9 probe_max_ms=368 wall_s=13.6
+RESULT seqio write_MiB_s=111 read_MiB_s=471 probe_p50_ms=0.45 probe_p99_ms=0.6 probe_max_ms=99 wall_s=49.8
+RESULT parallel_io jobs=8 write_MiB_s=177 read_MiB_s=302 probe_p50_ms=0.47 probe_p99_ms=78.8 probe_max_ms=906 wall_s=38.5
+COMMIT seal=50.525s objects=1403 MiB=51 total=52.887s
+RESULT append round_s=17.5/9.0/8.5/11.3/8.9/8.4 probe_p50_ms=0.41 probe_p99_ms=44.0 probe_max_ms=365 wall_s=87.8
+RESULT cleanup rm_repo_s=3.35 probe_p50_ms=0.39 probe_p99_ms=5.2 probe_max_ms=6 wall_s=3.4
+COMMIT seal=49.377s objects=2 MiB=4 total=50.676s
+--- PASS: TestVolumeLocalBench (354.98s)
+PASS
+##### done 19:24:01
+##### file syncfs-1
+##### volume-60s 19:32:25
+RESULT clone clone_s=0.71 probe_p50_ms=0.37 probe_p99_ms=3.2 probe_max_ms=3 wall_s=0.7
+RESULT install_node files=22622 extract_s=18.17 probe_p50_ms=0.40 probe_p99_ms=0.7 probe_max_ms=9 wall_s=18.2
+RESULT venv venv_with_pip_s=3.31 probe_p50_ms=0.31 probe_p99_ms=0.5 probe_max_ms=5 wall_s=3.3
+RESULT search rg_all_cold_s=0.95 rg_all_warm_s=0.53 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.46 probe_p50_ms=0.44 probe_p99_ms=2.1 probe_max_ms=8 wall_s=6.3
+RESULT go_build build_cold_s=15.84 build_incr_s=2.35 test_s=1.47 probe_p50_ms=0.39 probe_p99_ms=1.0 probe_max_ms=13 wall_s=19.7
+RESULT web_build tsc_s=6.62 vite_build_s=12.75 probe_p50_ms=0.44 probe_p99_ms=1.3 probe_max_ms=88 wall_s=19.4
+RESULT agent_edit edit_p50_ms=22 edit_p99_ms=101 edit_total_s=5.5 commit_s=2.13 probe_p50_ms=0.48 probe_p99_ms=12.6 probe_max_ms=33 wall_s=7.7
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.87 checkout_back_s=2.39 log_p_s=0.54 gc_s=1.48 probe_p50_ms=0.85 probe_p99_ms=12.2 probe_max_ms=30 wall_s=5.4
+COMMIT seal=8.946s objects=28573 MiB=1002 total=47.69s
+RESULT smallfiles create_per_s=904 stat_per_s=32632 read_per_s=4119 rm_s=2.79 probe_p50_ms=0.87 probe_p99_ms=21.8 probe_max_ms=258 wall_s=30.4
+RESULT sqlite_tx delete_tx_per_s=322 wal_tx_per_s=1411 probe_p50_ms=0.37 probe_p99_ms=4.1 probe_max_ms=34 wall_s=4.5
+RESULT seqio write_MiB_s=109 read_MiB_s=494 probe_p50_ms=0.43 probe_p99_ms=2.4 probe_max_ms=373 wall_s=49.5
+RESULT parallel_io jobs=8 write_MiB_s=166 read_MiB_s=166 probe_p50_ms=0.43 probe_p99_ms=0.7 probe_max_ms=579 wall_s=51.1
+COMMIT seal=55.761s objects=1403 MiB=51 total=58.276s
+COMMIT seal=29.235s objects=2 MiB=4 total=29.518s
+RESULT append round_s=6.8/15.7/8.8/10.4/8.0/34.8 probe_p50_ms=0.40 probe_p99_ms=1.2 probe_max_ms=321 wall_s=108.7
+RESULT cleanup rm_repo_s=4.25 probe_p50_ms=0.37 probe_p99_ms=0.7 probe_max_ms=4 wall_s=4.2
+--- PASS: TestVolumeLocalBench (329.83s)
+PASS
+##### done 19:37:56
+##### file syncfs-2
+##### volume-60s 19:42:17
+RESULT clone clone_s=0.68 probe_p50_ms=0.33 probe_p99_ms=2.6 probe_max_ms=3 wall_s=0.7
+RESULT install_node files=22622 extract_s=18.88 probe_p50_ms=0.39 probe_p99_ms=0.7 probe_max_ms=5 wall_s=18.9
+RESULT venv venv_with_pip_s=3.24 probe_p50_ms=0.35 probe_p99_ms=0.6 probe_max_ms=6 wall_s=3.2
+RESULT search rg_all_cold_s=0.94 rg_all_warm_s=0.5 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.39 probe_p50_ms=0.33 probe_p99_ms=1.6 probe_max_ms=10 wall_s=5.5
+RESULT go_build build_cold_s=16.31 build_incr_s=2.46 test_s=1.08 probe_p50_ms=0.39 probe_p99_ms=1.1 probe_max_ms=10 wall_s=19.9
+RESULT web_build tsc_s=5.97 vite_build_s=12.54 probe_p50_ms=0.44 probe_p99_ms=1.4 probe_max_ms=119 wall_s=18.5
+RESULT agent_edit edit_p50_ms=21 edit_p99_ms=93 edit_total_s=5.4 commit_s=2.45 probe_p50_ms=0.52 probe_p99_ms=15.7 probe_max_ms=20 wall_s=7.9
+RESULT git_ops status_warm_s=0.02 checkout_old_s=0.92 checkout_back_s=2.28 log_p_s=0.56 gc_s=1.5 probe_p50_ms=1.60 probe_p99_ms=21.4 probe_max_ms=39 wall_s=5.3
+COMMIT seal=9.661s objects=28572 MiB=1002 total=51.373s
+RESULT smallfiles create_per_s=893 stat_per_s=33386 read_per_s=3547 rm_s=3.35 probe_p50_ms=1.58 probe_p99_ms=25.8 probe_max_ms=63 wall_s=32.0
+RESULT sqlite_tx delete_tx_per_s=280 wal_tx_per_s=1141 probe_p50_ms=0.45 probe_p99_ms=10.9 probe_max_ms=127 wall_s=5.0
+RESULT seqio write_MiB_s=108 read_MiB_s=476 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=152 wall_s=50.0
+RESULT parallel_io jobs=8 write_MiB_s=149 read_MiB_s=344 probe_p50_ms=0.43 probe_p99_ms=1.2 probe_max_ms=431 wall_s=41.3
+COMMIT seal=55.45s objects=1403 MiB=51 total=58.173s
+RESULT append round_s=17.9/9.8/9.5/9.8/8.7/8.9 probe_p50_ms=0.42 probe_p99_ms=2.2 probe_max_ms=381 wall_s=88.5
+RESULT cleanup rm_repo_s=4.21 probe_p50_ms=0.34 probe_p99_ms=0.5 probe_max_ms=10 wall_s=4.2
+COMMIT seal=38.278s objects=2 MiB=4 total=39.502s
+--- PASS: TestVolumeLocalBench (329.62s)
+PASS
+##### done 19:47:47
+##### file syncfs-3
+##### volume-60s 19:52:13
+RESULT clone clone_s=0.77 probe_p50_ms=0.27 probe_p99_ms=2.8 probe_max_ms=3 wall_s=0.8
+RESULT install_node files=22622 extract_s=19.91 probe_p50_ms=0.40 probe_p99_ms=0.7 probe_max_ms=84 wall_s=19.9
+RESULT venv venv_with_pip_s=3.23 probe_p50_ms=0.39 probe_p99_ms=0.6 probe_max_ms=1 wall_s=3.2
+RESULT search rg_all_cold_s=0.97 rg_all_warm_s=0.55 rg_src_warm_s=0.02 files=25682 walk_cold_s=0.46 probe_p50_ms=0.41 probe_p99_ms=4.2 probe_max_ms=75 wall_s=7.1
+RESULT go_build build_cold_s=15.78 build_incr_s=2.16 test_s=1.12 probe_p50_ms=0.38 probe_p99_ms=1.0 probe_max_ms=40 wall_s=19.1
+RESULT web_build tsc_s=6.29 vite_build_s=13.95 probe_p50_ms=0.43 probe_p99_ms=3.8 probe_max_ms=88 wall_s=20.2
+RESULT agent_edit edit_p50_ms=18 edit_p99_ms=89 edit_total_s=4.8 commit_s=2.32 probe_p50_ms=0.57 probe_p99_ms=10.1 probe_max_ms=18 wall_s=7.2
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.8 checkout_back_s=2.18 log_p_s=0.54 gc_s=1.33 probe_p50_ms=0.64 probe_p99_ms=13.9 probe_max_ms=67 wall_s=4.9
+COMMIT seal=9.786s objects=28573 MiB=1002 total=49.608s
+RESULT smallfiles create_per_s=864 stat_per_s=21566 read_per_s=5485 rm_s=2.74 probe_p50_ms=0.76 probe_p99_ms=21.6 probe_max_ms=390 wall_s=30.4
+RESULT sqlite_tx delete_tx_per_s=306 wal_tx_per_s=1343 probe_p50_ms=0.37 probe_p99_ms=1.0 probe_max_ms=31 wall_s=4.5
+RESULT seqio write_MiB_s=117 read_MiB_s=489 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=134 wall_s=47.0
+RESULT parallel_io jobs=8 write_MiB_s=293 read_MiB_s=413 probe_p50_ms=0.44 probe_p99_ms=0.7 probe_max_ms=290 wall_s=25.5
+COMMIT seal=31.625s objects=1403 MiB=51 total=33.93s
+RESULT append round_s=10.4/8.0/8.0/8.2/8.6/8.9 probe_p50_ms=0.43 probe_p99_ms=1.3 probe_max_ms=148 wall_s=76.2
+RESULT cleanup rm_repo_s=5.04 probe_p50_ms=0.37 probe_p99_ms=0.7 probe_max_ms=8 wall_s=5.0
+COMMIT seal=33.105s objects=2 MiB=4 total=34.329s
+--- PASS: TestVolumeLocalBench (298.45s)
+PASS
+##### done 19:57:12
+##### file before0-1
+##### volume-0 18:41:03
+RESULT clone clone_s=0.67 probe_p50_ms=0.22 probe_p99_ms=0.9 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=17.87 probe_p50_ms=0.33 probe_p99_ms=0.4 probe_max_ms=4 wall_s=17.9
+RESULT venv venv_with_pip_s=3.24 probe_p50_ms=0.25 probe_p99_ms=0.4 probe_max_ms=7 wall_s=3.2
+RESULT search rg_all_cold_s=0.97 rg_all_warm_s=0.5 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.41 probe_p50_ms=0.25 probe_p99_ms=2.7 probe_max_ms=6 wall_s=4.6
+RESULT go_build build_cold_s=15.9 build_incr_s=2.2 test_s=1.13 probe_p50_ms=0.30 probe_p99_ms=1.1 probe_max_ms=6 wall_s=19.2
+RESULT web_build tsc_s=6.2 vite_build_s=12.65 probe_p50_ms=0.36 probe_p99_ms=1.0 probe_max_ms=21 wall_s=18.8
+RESULT agent_edit edit_p50_ms=19 edit_p99_ms=97 edit_total_s=4.9 commit_s=0.83 probe_p50_ms=0.33 probe_p99_ms=0.7 probe_max_ms=10 wall_s=5.7
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.21 checkout_back_s=0.74 log_p_s=0.53 gc_s=0.91 probe_p50_ms=0.24 probe_p99_ms=0.3 probe_max_ms=1 wall_s=2.4
+RESULT smallfiles create_per_s=2646 stat_per_s=18761 read_per_s=5810 rm_s=1.94 probe_p50_ms=0.36 probe_p99_ms=0.6 probe_max_ms=17 wall_s=14.0
+RESULT sqlite_tx delete_tx_per_s=399 wal_tx_per_s=1915 probe_p50_ms=0.27 probe_p99_ms=0.9 probe_max_ms=2 wall_s=3.1
+RESULT seqio write_MiB_s=144 read_MiB_s=490 probe_p50_ms=0.37 probe_p99_ms=0.6 probe_max_ms=87 wall_s=38.3
+RESULT parallel_io jobs=8 write_MiB_s=182 read_MiB_s=822 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=232 wall_s=28.8
+RESULT append round_s=7.9/6.7/6.4/4.5/6.1/7.0 probe_p50_ms=0.36 probe_p99_ms=0.5 probe_max_ms=144 wall_s=62.7
+RESULT cleanup rm_repo_s=2.35 probe_p50_ms=0.22 probe_p99_ms=0.5 probe_max_ms=2 wall_s=2.3
+--- PASS: TestVolumeLocalBench (222.17s)
+PASS
+##### done 18:44:46
+##### file before0-2
+##### volume-0 19:06:14
+RESULT clone clone_s=0.62 probe_p50_ms=0.23 probe_p99_ms=1.0 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=18.7 probe_p50_ms=0.32 probe_p99_ms=0.5 probe_max_ms=35 wall_s=18.7
+RESULT venv venv_with_pip_s=3.23 probe_p50_ms=0.30 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.2
+RESULT search rg_all_cold_s=1.07 rg_all_warm_s=0.5 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.42 probe_p50_ms=0.31 probe_p99_ms=5.9 probe_max_ms=38 wall_s=6.3
+RESULT go_build build_cold_s=16.32 build_incr_s=2.35 test_s=1.25 probe_p50_ms=0.33 probe_p99_ms=1.0 probe_max_ms=322 wall_s=19.9
+RESULT web_build tsc_s=5.98 vite_build_s=14.1 probe_p50_ms=0.36 probe_p99_ms=0.6 probe_max_ms=37 wall_s=20.1
+RESULT agent_edit edit_p50_ms=20 edit_p99_ms=100 edit_total_s=5.2 commit_s=0.86 probe_p50_ms=0.36 probe_p99_ms=0.6 probe_max_ms=39 wall_s=6.1
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.22 checkout_back_s=0.79 log_p_s=0.55 gc_s=0.94 probe_p50_ms=0.34 probe_p99_ms=0.5 probe_max_ms=4 wall_s=2.6
+RESULT smallfiles create_per_s=2615 stat_per_s=20497 read_per_s=5280 rm_s=1.96 probe_p50_ms=0.38 probe_p99_ms=0.6 probe_max_ms=39 wall_s=14.4
+RESULT sqlite_tx delete_tx_per_s=266 wal_tx_per_s=1581 probe_p50_ms=0.35 probe_p99_ms=0.8 probe_max_ms=33 wall_s=4.4
+RESULT seqio write_MiB_s=123 read_MiB_s=491 probe_p50_ms=0.39 probe_p99_ms=0.5 probe_max_ms=37 wall_s=44.3
+RESULT parallel_io jobs=8 write_MiB_s=161 read_MiB_s=837 probe_p50_ms=0.41 probe_p99_ms=0.6 probe_max_ms=478 wall_s=32.0
+RESULT append round_s=9.0/9.3/11.0/18.3/6.4/7.1 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=280 wall_s=85.4
+RESULT cleanup rm_repo_s=2.81 probe_p50_ms=0.22 probe_p99_ms=1.2 probe_max_ms=2 wall_s=2.8
+--- PASS: TestVolumeLocalBench (261.13s)
+PASS
+##### done 19:10:36
+##### file before0-3
+##### volume-0 19:24:01
+RESULT clone clone_s=0.57 probe_p50_ms=0.24 probe_p99_ms=18.6 probe_max_ms=19 wall_s=0.6
+RESULT install_node files=22622 extract_s=17.35 probe_p50_ms=0.34 probe_p99_ms=0.5 probe_max_ms=40 wall_s=17.3
+RESULT venv venv_with_pip_s=3.02 probe_p50_ms=0.25 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.0
+RESULT search rg_all_cold_s=0.97 rg_all_warm_s=0.46 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.38 probe_p50_ms=0.29 probe_p99_ms=2.8 probe_max_ms=42 wall_s=7.0
+RESULT go_build build_cold_s=16.12 build_incr_s=2.34 test_s=1.13 probe_p50_ms=0.34 probe_p99_ms=1.3 probe_max_ms=49 wall_s=19.6
+RESULT web_build tsc_s=6.22 vite_build_s=13.43 probe_p50_ms=0.37 probe_p99_ms=0.8 probe_max_ms=43 wall_s=19.6
+RESULT agent_edit edit_p50_ms=18 edit_p99_ms=96 edit_total_s=4.7 commit_s=1.04 probe_p50_ms=0.32 probe_p99_ms=0.5 probe_max_ms=43 wall_s=5.7
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.2 checkout_back_s=0.75 log_p_s=0.53 gc_s=0.88 probe_p50_ms=0.34 probe_p99_ms=0.5 probe_max_ms=1 wall_s=2.4
+RESULT smallfiles create_per_s=2638 stat_per_s=20195 read_per_s=5713 rm_s=2.05 probe_p50_ms=0.36 probe_p99_ms=0.7 probe_max_ms=46 wall_s=14.1
+RESULT sqlite_tx delete_tx_per_s=338 wal_tx_per_s=1815 probe_p50_ms=0.33 probe_p99_ms=17.1 probe_max_ms=38 wall_s=3.5
+RESULT seqio write_MiB_s=126 read_MiB_s=479 probe_p50_ms=0.36 probe_p99_ms=0.5 probe_max_ms=144 wall_s=43.5
+RESULT parallel_io jobs=8 write_MiB_s=172 read_MiB_s=843 probe_p50_ms=0.36 probe_p99_ms=0.5 probe_max_ms=340 wall_s=30.3
+RESULT append round_s=7.1/8.0/7.5/5.9/5.6/6.2 probe_p50_ms=0.39 probe_p99_ms=0.5 probe_max_ms=264 wall_s=64.5
+RESULT cleanup rm_repo_s=2.87 probe_p50_ms=0.19 probe_p99_ms=0.4 probe_max_ms=1 wall_s=2.9
+--- PASS: TestVolumeLocalBench (234.48s)
+PASS
+##### done 19:27:56
+##### file after0-1
+##### volume-0 18:44:46
+RESULT clone clone_s=0.65 probe_p50_ms=0.22 probe_p99_ms=1.6 probe_max_ms=2 wall_s=0.6
+RESULT install_node files=22622 extract_s=19.5 probe_p50_ms=0.39 probe_p99_ms=0.6 probe_max_ms=28 wall_s=19.5
+RESULT venv venv_with_pip_s=3.26 probe_p50_ms=0.29 probe_p99_ms=0.5 probe_max_ms=3 wall_s=3.3
+RESULT search rg_all_cold_s=1.04 rg_all_warm_s=0.54 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.49 probe_p50_ms=0.39 probe_p99_ms=3.1 probe_max_ms=24 wall_s=5.8
+RESULT go_build build_cold_s=15.88 build_incr_s=2.39 test_s=1.18 probe_p50_ms=0.40 probe_p99_ms=1.3 probe_max_ms=9 wall_s=19.5
+RESULT web_build tsc_s=5.91 vite_build_s=13.34 probe_p50_ms=0.40 probe_p99_ms=2.1 probe_max_ms=142 wall_s=19.2
+RESULT agent_edit edit_p50_ms=20 edit_p99_ms=103 edit_total_s=5.2 commit_s=0.89 probe_p50_ms=0.31 probe_p99_ms=0.5 probe_max_ms=18 wall_s=6.1
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.24 checkout_back_s=0.78 log_p_s=0.52 gc_s=1.04 probe_p50_ms=0.29 probe_p99_ms=0.7 probe_max_ms=2 wall_s=2.7
+RESULT smallfiles create_per_s=2434 stat_per_s=16511 read_per_s=5283 rm_s=3.04 probe_p50_ms=0.43 probe_p99_ms=0.8 probe_max_ms=22 wall_s=16.3
+RESULT sqlite_tx delete_tx_per_s=302 wal_tx_per_s=1302 probe_p50_ms=0.36 probe_p99_ms=0.6 probe_max_ms=25 wall_s=4.6
+RESULT seqio write_MiB_s=117 read_MiB_s=493 probe_p50_ms=0.47 probe_p99_ms=0.6 probe_max_ms=85 wall_s=44.9
+RESULT parallel_io jobs=8 write_MiB_s=177 read_MiB_s=838 probe_p50_ms=0.44 probe_p99_ms=0.7 probe_max_ms=305 wall_s=29.3
+RESULT append round_s=8.6/7.9/8.0/8.5/8.2/7.6 probe_p50_ms=0.42 probe_p99_ms=0.8 probe_max_ms=267 wall_s=72.9
+RESULT cleanup rm_repo_s=4.62 probe_p50_ms=0.48 probe_p99_ms=1.2 probe_max_ms=22 wall_s=4.6
+--- PASS: TestVolumeLocalBench (249.62s)
+PASS
+##### done 18:48:58
+##### file after0-2
+##### volume-0 19:02:09
+RESULT clone clone_s=0.72 probe_p50_ms=0.36 probe_p99_ms=0.8 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=19.89 probe_p50_ms=0.38 probe_p99_ms=0.7 probe_max_ms=3 wall_s=19.9
+RESULT venv venv_with_pip_s=3.23 probe_p50_ms=0.38 probe_p99_ms=0.5 probe_max_ms=4 wall_s=3.2
+RESULT search rg_all_cold_s=1.0 rg_all_warm_s=0.56 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.43 probe_p50_ms=0.39 probe_p99_ms=2.1 probe_max_ms=7 wall_s=5.8
+RESULT go_build build_cold_s=16.95 build_incr_s=2.35 test_s=1.23 probe_p50_ms=0.38 probe_p99_ms=1.0 probe_max_ms=6 wall_s=20.5
+RESULT web_build tsc_s=6.04 vite_build_s=11.69 probe_p50_ms=0.40 probe_p99_ms=1.0 probe_max_ms=6 wall_s=17.7
+RESULT agent_edit edit_p50_ms=21 edit_p99_ms=103 edit_total_s=5.5 commit_s=1.44 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=4 wall_s=6.9
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.34 checkout_back_s=0.95 log_p_s=0.55 gc_s=1.1 probe_p50_ms=0.38 probe_p99_ms=1.2 probe_max_ms=3 wall_s=3.0
+RESULT smallfiles create_per_s=2848 stat_per_s=19786 read_per_s=5066 rm_s=2.99 probe_p50_ms=0.40 probe_p99_ms=0.6 probe_max_ms=2 wall_s=15.0
+RESULT sqlite_tx delete_tx_per_s=307 wal_tx_per_s=1361 probe_p50_ms=0.35 probe_p99_ms=0.8 probe_max_ms=12 wall_s=4.4
+RESULT seqio write_MiB_s=133 read_MiB_s=497 probe_p50_ms=0.49 probe_p99_ms=0.7 probe_max_ms=42 wall_s=41.4
+RESULT parallel_io jobs=8 write_MiB_s=214 read_MiB_s=832 probe_p50_ms=0.45 probe_p99_ms=0.7 probe_max_ms=335 wall_s=25.6
+RESULT append round_s=9.2/9.8/7.5/7.8/7.4/8.9 probe_p50_ms=0.46 probe_p99_ms=0.7 probe_max_ms=157 wall_s=74.7
+RESULT cleanup rm_repo_s=4.16 probe_p50_ms=0.41 probe_p99_ms=1.4 probe_max_ms=29 wall_s=4.2
+--- PASS: TestVolumeLocalBench (243.52s)
+PASS
+##### done 19:06:14
+##### file after0-3
+##### volume-0 19:27:56
+RESULT clone clone_s=0.64 probe_p50_ms=0.28 probe_p99_ms=0.9 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=19.96 probe_p50_ms=0.42 probe_p99_ms=0.7 probe_max_ms=15 wall_s=20.0
+RESULT venv venv_with_pip_s=3.22 probe_p50_ms=0.32 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.2
+RESULT search rg_all_cold_s=0.95 rg_all_warm_s=0.52 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.54 probe_p50_ms=0.43 probe_p99_ms=2.2 probe_max_ms=53 wall_s=5.5
+RESULT go_build build_cold_s=16.0 build_incr_s=2.32 test_s=1.15 probe_p50_ms=0.39 probe_p99_ms=1.0 probe_max_ms=4 wall_s=19.5
+RESULT web_build tsc_s=6.15 vite_build_s=12.45 probe_p50_ms=0.43 probe_p99_ms=0.9 probe_max_ms=9 wall_s=18.6
+RESULT agent_edit edit_p50_ms=19 edit_p99_ms=95 edit_total_s=4.8 commit_s=0.95 probe_p50_ms=0.37 probe_p99_ms=0.8 probe_max_ms=14 wall_s=5.8
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.29 checkout_back_s=0.83 log_p_s=0.54 gc_s=1.05 probe_p50_ms=0.39 probe_p99_ms=0.7 probe_max_ms=1 wall_s=2.8
+RESULT smallfiles create_per_s=2705 stat_per_s=18828 read_per_s=5570 rm_s=2.54 probe_p50_ms=0.32 probe_p99_ms=0.6 probe_max_ms=13 wall_s=14.6
+RESULT sqlite_tx delete_tx_per_s=269 wal_tx_per_s=1211 probe_p50_ms=0.34 probe_p99_ms=3.6 probe_max_ms=178 wall_s=5.0
+RESULT seqio write_MiB_s=126 read_MiB_s=484 probe_p50_ms=0.43 probe_p99_ms=0.6 probe_max_ms=38 wall_s=43.5
+RESULT parallel_io jobs=8 write_MiB_s=175 read_MiB_s=839 probe_p50_ms=0.44 probe_p99_ms=0.6 probe_max_ms=253 wall_s=29.9
+RESULT append round_s=8.1/9.4/7.0/8.9/8.6/8.3 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=183 wall_s=74.4
+RESULT cleanup rm_repo_s=3.55 probe_p50_ms=0.34 probe_p99_ms=0.7 probe_max_ms=3 wall_s=3.6
+--- PASS: TestVolumeLocalBench (247.41s)
+PASS
+##### done 19:32:06
+##### file syncfs0-1
+##### volume-0 19:37:56
+RESULT clone clone_s=0.66 probe_p50_ms=0.38 probe_p99_ms=1.3 probe_max_ms=1 wall_s=0.7
+RESULT install_node files=22622 extract_s=20.48 probe_p50_ms=0.42 probe_p99_ms=0.7 probe_max_ms=15 wall_s=20.5
+RESULT venv venv_with_pip_s=3.6 probe_p50_ms=0.31 probe_p99_ms=1.2 probe_max_ms=203 wall_s=3.6
+RESULT search rg_all_cold_s=0.98 rg_all_warm_s=0.43 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.51 probe_p50_ms=0.30 probe_p99_ms=0.9 probe_max_ms=14 wall_s=10.4
+RESULT go_build build_cold_s=16.27 build_incr_s=2.33 test_s=1.12 probe_p50_ms=0.38 probe_p99_ms=1.9 probe_max_ms=8 wall_s=19.7
+RESULT web_build tsc_s=6.11 vite_build_s=12.08 probe_p50_ms=0.45 probe_p99_ms=1.1 probe_max_ms=13 wall_s=18.2
+RESULT agent_edit edit_p50_ms=20 edit_p99_ms=101 edit_total_s=5.3 commit_s=1.18 probe_p50_ms=0.32 probe_p99_ms=0.5 probe_max_ms=16 wall_s=6.5
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.34 checkout_back_s=0.85 log_p_s=0.55 gc_s=1.06 probe_p50_ms=0.34 probe_p99_ms=0.6 probe_max_ms=3 wall_s=2.9
+RESULT smallfiles create_per_s=2512 stat_per_s=15784 read_per_s=5162 rm_s=2.77 probe_p50_ms=0.43 probe_p99_ms=0.7 probe_max_ms=24 wall_s=15.9
+RESULT sqlite_tx delete_tx_per_s=279 wal_tx_per_s=1188 probe_p50_ms=0.33 probe_p99_ms=0.8 probe_max_ms=21 wall_s=5.0
+RESULT seqio write_MiB_s=118 read_MiB_s=501 probe_p50_ms=0.45 probe_p99_ms=0.7 probe_max_ms=83 wall_s=45.6
+RESULT parallel_io jobs=8 write_MiB_s=175 read_MiB_s=819 probe_p50_ms=0.47 probe_p99_ms=1.0 probe_max_ms=243 wall_s=30.0
+RESULT append round_s=7.3/8.2/9.6/7.7/9.9/8.5 probe_p50_ms=0.44 probe_p99_ms=0.6 probe_max_ms=322 wall_s=75.3
+RESULT cleanup rm_repo_s=4.66 probe_p50_ms=0.46 probe_p99_ms=1.0 probe_max_ms=37 wall_s=4.7
+--- PASS: TestVolumeLocalBench (259.19s)
+PASS
+##### done 19:42:17
+##### file syncfs0-2
+##### volume-0 19:47:48
+RESULT clone clone_s=0.64 probe_p50_ms=0.28 probe_p99_ms=1.0 probe_max_ms=1 wall_s=0.6
+RESULT install_node files=22622 extract_s=21.13 probe_p50_ms=0.43 probe_p99_ms=0.7 probe_max_ms=49 wall_s=21.1
+RESULT venv venv_with_pip_s=3.32 probe_p50_ms=0.34 probe_p99_ms=0.7 probe_max_ms=5 wall_s=3.3
+RESULT search rg_all_cold_s=0.97 rg_all_warm_s=0.53 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.45 probe_p50_ms=0.43 probe_p99_ms=4.8 probe_max_ms=41 wall_s=7.0
+RESULT go_build build_cold_s=16.07 build_incr_s=2.44 test_s=1.11 probe_p50_ms=0.37 probe_p99_ms=1.4 probe_max_ms=10 wall_s=19.6
+RESULT web_build tsc_s=6.66 vite_build_s=13.24 probe_p50_ms=0.43 probe_p99_ms=0.9 probe_max_ms=15 wall_s=19.9
+RESULT agent_edit edit_p50_ms=21 edit_p99_ms=107 edit_total_s=5.4 commit_s=1.27 probe_p50_ms=0.41 probe_p99_ms=0.6 probe_max_ms=11 wall_s=6.7
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.28 checkout_back_s=0.99 log_p_s=0.56 gc_s=1.1 probe_p50_ms=0.41 probe_p99_ms=1.3 probe_max_ms=15 wall_s=3.0
+RESULT smallfiles create_per_s=2651 stat_per_s=16880 read_per_s=4981 rm_s=2.65 probe_p50_ms=0.40 probe_p99_ms=0.7 probe_max_ms=30 wall_s=15.4
+RESULT sqlite_tx delete_tx_per_s=278 wal_tx_per_s=1361 probe_p50_ms=0.39 probe_p99_ms=1.4 probe_max_ms=38 wall_s=5.1
+RESULT seqio write_MiB_s=104 read_MiB_s=486 probe_p50_ms=0.44 probe_p99_ms=0.6 probe_max_ms=1730 wall_s=50.5
+RESULT parallel_io jobs=8 write_MiB_s=157 read_MiB_s=838 probe_p50_ms=0.43 probe_p99_ms=1.7 probe_max_ms=457 wall_s=32.5
+RESULT append round_s=7.8/8.6/8.0/8.2/7.9/8.9 probe_p50_ms=0.46 probe_p99_ms=0.7 probe_max_ms=140 wall_s=73.4
+RESULT cleanup rm_repo_s=4.94 probe_p50_ms=0.46 probe_p99_ms=0.8 probe_max_ms=38 wall_s=4.9
+--- PASS: TestVolumeLocalBench (263.60s)
+PASS
+##### done 19:52:13
+##### file syncfs0-3
+##### volume-0 19:57:12
+RESULT clone clone_s=0.77 probe_p50_ms=0.37 probe_p99_ms=1.3 probe_max_ms=1 wall_s=0.8
+RESULT install_node files=22622 extract_s=19.35 probe_p50_ms=0.39 probe_p99_ms=0.7 probe_max_ms=43 wall_s=19.4
+RESULT venv venv_with_pip_s=3.25 probe_p50_ms=0.30 probe_p99_ms=0.4 probe_max_ms=1 wall_s=3.3
+RESULT search rg_all_cold_s=0.94 rg_all_warm_s=0.46 rg_src_warm_s=0.01 files=25682 walk_cold_s=0.44 probe_p50_ms=0.33 probe_p99_ms=1.2 probe_max_ms=17 wall_s=6.6
+RESULT go_build build_cold_s=16.51 build_incr_s=2.36 test_s=2.18 probe_p50_ms=0.39 probe_p99_ms=1.7 probe_max_ms=95 wall_s=21.1
+RESULT web_build tsc_s=6.72 vite_build_s=11.23 probe_p50_ms=0.41 probe_p99_ms=1.2 probe_max_ms=36 wall_s=17.9
+RESULT agent_edit edit_p50_ms=21 edit_p99_ms=103 edit_total_s=5.3 commit_s=0.96 probe_p50_ms=0.34 probe_p99_ms=0.6 probe_max_ms=2 wall_s=6.3
+RESULT git_ops status_warm_s=0.03 checkout_old_s=0.3 checkout_back_s=0.87 log_p_s=0.53 gc_s=1.06 probe_p50_ms=0.31 probe_p99_ms=0.7 probe_max_ms=4 wall_s=2.8
+RESULT smallfiles create_per_s=2492 stat_per_s=17971 read_per_s=5333 rm_s=2.95 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=9 wall_s=15.8
+RESULT sqlite_tx delete_tx_per_s=329 wal_tx_per_s=1324 probe_p50_ms=0.37 probe_p99_ms=0.6 probe_max_ms=17 wall_s=4.3
+RESULT seqio write_MiB_s=170 read_MiB_s=490 probe_p50_ms=0.44 probe_p99_ms=0.6 probe_max_ms=240 wall_s=35.2
+RESULT parallel_io jobs=8 write_MiB_s=181 read_MiB_s=830 probe_p50_ms=0.38 probe_p99_ms=0.7 probe_max_ms=795 wall_s=29.1
+RESULT append round_s=8.4/7.7/6.8/7.4/7.4/7.7 probe_p50_ms=0.42 probe_p99_ms=0.6 probe_max_ms=147 wall_s=69.6
+RESULT cleanup rm_repo_s=4.45 probe_p50_ms=0.39 probe_p99_ms=0.6 probe_max_ms=3 wall_s=4.4
+--- PASS: TestVolumeLocalBench (236.89s)
+PASS
+##### done 20:01:11
