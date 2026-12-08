@@ -96,6 +96,11 @@ func (n *nodeService) Tunnel(stream nodev1.Node_TunnelServer) error {
 // handleExecPTY is the Gateway end of `GET /execs/{id}/pty` (api.md §4). It
 // reverse-proxies the WebSocket verbatim to the Agent over a tunnel.
 func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *principal) {
+	// A PTY attachment is a GET, but it writes into the Sandbox.
+	if p.token.Scope == "read_only" {
+		writeProblem(w, "permission_denied", "a read_only token cannot attach to a PTY")
+		return
+	}
 	e, ok := s.getOwnedExec(w, r, p)
 	if !ok {
 		return
@@ -132,6 +137,11 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 // `GET /sandboxes/{id}/ports/{port}/tunnel` (api.md §6). It carries raw TCP so
 // the CLI can forward any protocol.
 func (s *Server) handlePortTunnel(w http.ResponseWriter, r *http.Request, p *principal) {
+	// A port tunnel is a GET, but it writes into the Sandbox.
+	if p.token.Scope == "read_only" {
+		writeProblem(w, "permission_denied", "a read_only token cannot open a port tunnel")
+		return
+	}
 	id, ok := pathUUID(r, "id")
 	if !ok {
 		writeProblem(w, "invalid_request", "id must be a UUID")

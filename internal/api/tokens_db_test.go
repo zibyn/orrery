@@ -42,3 +42,29 @@ func TestCreateAdminTokenNeedsAdminAuthority(t *testing.T) {
 		t.Fatalf("admin token through an admin-scoped token = %d, want 201", code)
 	}
 }
+
+// A read_only token cannot attach to a PTY or open a port tunnel: both are
+// GET WebSocket upgrades, yet each writes into the Sandbox.
+func TestReadOnlyTokenCannotAttachOrTunnel(t *testing.T) {
+	s, _ := purgeTestServer(t)
+	h := s.Handler()
+	name := "ro-" + uuid.NewString()
+	for _, scope := range []string{"read_only", "user"} {
+		created, err := s.UserToken(context.Background(), UserTokenOptions{Name: name, TokenName: scope, Scope: scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := http.StatusNotFound // the gate is the scope, not ownership
+		if scope == "read_only" {
+			want = http.StatusForbidden
+		}
+		for _, path := range []string{
+			"/api/v1/execs/" + uuid.NewString() + "/pty",
+			"/api/v1/sandboxes/" + uuid.NewString() + "/ports/8080/tunnel",
+		} {
+			if code := asBearer(h, created.Token, path); code != want {
+				t.Errorf("%s token GET %s = %d, want %d", scope, path, code, want)
+			}
+		}
+	}
+}
