@@ -5,7 +5,7 @@
 # numbers them); an fsx key is a mode and an op fsx disabled; a probe key is a
 # call probe.c checks. A failure off this list fails the test, and so does a
 # listed item that passes. What removes an item:
-#   #313, #314              the ticket that implements the call
+#   #313                    the ticket that implements the call
 #   §17 device nodes        runtime.md §17: mknod of a block or char device is
 #                           EPERM; pjdfstest's later steps on that node fail too
 #   §17 atime               runtime.md §17: atime is mtime
@@ -65,19 +65,8 @@ pjdfstest utimensat/05.t:5,7,10  # §17 atime
 pjdfstest utimensat/08.t:5  # §17 atime
 pjdfstest utimensat/09.t:2-7  # §17 atime
 
-fsx mmap keep_size  # #314
-fsx mmap punch_hole  # #314
-fsx mmap zero_range  # #314
 fsx mmap collapse_range  # §17 COLLAPSE_RANGE, INSERT_RANGE
 fsx mmap insert_range  # §17 COLLAPSE_RANGE, INSERT_RANGE
-fsx nommap keep_size  # #314
-fsx nommap punch_hole  # #314
-fsx nommap zero_range  # #314
 fsx nommap collapse_range  # §17 COLLAPSE_RANGE, INSERT_RANGE
 fsx nommap insert_range  # §17 COLLAPSE_RANGE, INSERT_RANGE
-probe rename_exchange  # #314
-probe o_tmpfile  # #314
-probe seek_hole  # #314
-probe seek_data  # #314
-probe st_blocks  # #314
 probe fifo_commit  # #313
