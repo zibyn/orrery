@@ -65,8 +65,8 @@ rm -f /etc/motd`)
 	out, errOut, code := execInSandbox(t, admin, id, "sh", "-c", `set -e
 git --version >/dev/null
 cd /workspace/repo
-test "$(cat README)" = hello && test -x bin/tool && test ! -e /etc/motd
-test -p /workspace/fifo && test "$(stat -c %a /workspace/fifo)" = 640
+test "$(cat README)" = hello; test -x bin/tool; test ! -e /etc/motd
+test "$(stat -c '%F %a' /workspace/fifo)" = "fifo 640"
 git status --porcelain
 git log --oneline | wc -l`)
 	if code != 0 {
