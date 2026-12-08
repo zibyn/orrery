@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
 
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
@@ -34,7 +35,8 @@ import (
 // Replay takes the newest checkpoint and applies the records after it in
 // order, stopping at the first torn one: the tree as of the last flush or
 // later. A write-cache file data/<ino> is always the file's content: a copy
-// up and a seal's clean copy are synced before they are, so a crash loses
+// up is synced before it is, and a seal's clean copies and objects before
+// the checkpoint naming them (one syncfs), so a crash loses
 // unsynced writes, never content a commit or an fsync had.
 
 // walName sets one directory entry: Ino 0 removes it.
@@ -281,6 +283,16 @@ var syncDir = func(dir string) error {
 	}
 	defer d.Close() //nolint:errcheck // read-only
 	return d.Sync()
+}
+
+// syncFS is syncfs(2) of the filesystem holding dir; a test counts them.
+var syncFS = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close() //nolint:errcheck // read-only
+	return unix.Syncfs(int(d.Fd()))
 }
 
 // checkpoint writes segment n's checkpoint durably, then deletes the

@@ -399,3 +399,32 @@ func TestVolumeCleanCopyStaysUntilACheckpointNamesIt(t *testing.T) {
 		t.Fatalf("f reads %q after a crash", got)
 	}
 }
+
+// A seal makes its objects and clean copies durable with one syncfs, before
+// the checkpoint naming them is written; a seal with no change syncs nothing.
+func TestVolumeSealSyncsTheFilesystemOnceBeforeItsCheckpoint(t *testing.T) {
+	v, _ := newTestVolume(t)
+	for _, name := range []string{"a", "b", "c"} {
+		v.create(name, name)
+	}
+	var syncs []bool // per syncfs: the seal's checkpoint was there already
+	fsSync := syncFS
+	syncFS = func(dir string) error {
+		_, err := os.Stat(v.f.wal.basePath(v.f.wal.curN))
+		syncs = append(syncs, err == nil)
+		return fsSync(dir)
+	}
+	t.Cleanup(func() { syncFS = fsSync })
+	s, _ := v.seal()
+	if !reflect.DeepEqual(syncs, []bool{false}) {
+		t.Fatalf("a seal of 3 files synced %v (true: after its checkpoint), want one before", syncs)
+	}
+	if err := v.f.committed("gen-2", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+	syncs = nil
+	v.seal()
+	if len(syncs) != 0 {
+		t.Fatalf("a seal with no change synced %d times", len(syncs))
+	}
+}

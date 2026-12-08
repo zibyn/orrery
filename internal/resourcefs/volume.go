@@ -534,6 +534,13 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	if err := g.Wait(); err != nil {
 		return Sealed{}, err
 	}
+	// The objects and clean copies a checkpoint names are durable before it:
+	// one flush of the filesystem, not one fsync each (a device flush apiece).
+	if out.Dirty {
+		if err := syncFS(f.dir); err != nil {
+			return Sealed{}, err
+		}
+	}
 	// A clean copy goes once a durable checkpoint names its digests: this
 	// seal's, or the committed tree's when nothing changed since.
 	checkpoint := out.Dirty && next != nil
@@ -707,10 +714,6 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry) error {
 		objects[digest] = length
 		blocks = append(blocks, digest)
 	}
-	// The clean copy stays n's content after a crash (volume_wal.go).
-	if err := file.Sync(); err != nil {
-		return err
-	}
 	f.treeMu.Lock()
 	if f.st.Pending == nil {
 		f.st.Pending = map[string]int64{}
@@ -733,11 +736,8 @@ func (f *volumeFS) writeObject(r io.Reader) (string, error) {
 	}
 	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename
 	sum := sha256.New()
-	_, err = io.Copy(io.MultiWriter(tmp, sum), r)
-	if err == nil {
-		err = tmp.Sync() // a checkpoint names it (volume_wal.go)
-	}
-	if err != nil {
+	// Not synced here: the seal syncs the filesystem before its checkpoint.
+	if _, err = io.Copy(io.MultiWriter(tmp, sum), r); err != nil {
 		tmp.Close() //nolint:errcheck // report the copy error
 		return "", err
 	}
