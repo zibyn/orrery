@@ -49,12 +49,12 @@ func TestVolumePOSIXConformance(t *testing.T) {
 	e := createExec(t, admin, sb, map[string]any{"argv": []string{"sh", "/resources/posix/run.sh", "/data"}})
 	assertExitedWith(t, waitExecFinished(t, admin, e.ID, 20*time.Minute), "exited")
 	out := execStdout(t, admin, e.ID)
-	var failed []string
+	failed := map[string]bool{}
 	for line := range strings.Lines(out) {
 		key, _, _ := strings.Cut(strings.TrimSpace(line), " - ")
 		if strings.HasPrefix(key, "pjdfstest ") ||
 			strings.HasPrefix(key, "fsx ") || strings.HasPrefix(key, "probe ") {
-			failed = append(failed, key)
+			failed[key] = true
 		}
 	}
 
@@ -65,23 +65,23 @@ func TestVolumePOSIXConformance(t *testing.T) {
 	if stopped := waitForSandboxState(t, admin, sb, "stopped", 3*time.Minute); stopped.Cause != nil {
 		t.Fatalf("stop ended with cause %q", *stopped.Cause)
 	}
-	if status, _ := call(t, http.MethodGet, "/api/v1/volumes/"+volumeID+"/files/stat?path=probe/fifo", admin, nil); status != http.StatusOK &&
-		!slices.Contains(failed, "probe fifo_commit") {
-		failed = append(failed, "probe fifo_commit")
+	if status, _ := call(t, http.MethodGet, "/api/v1/volumes/"+volumeID+"/files/stat?path=probe/fifo", admin, nil); status != http.StatusOK {
+		failed["probe fifo_commit"] = true
 	}
 
 	var unexpected, stale []string
-	for _, key := range failed {
-		if _, ok := listed[key]; !ok {
+	for key := range failed {
+		if !listed[key] {
 			unexpected = append(unexpected, key)
 		}
 	}
 	for key := range listed {
-		if !slices.Contains(failed, key) {
+		if !failed[key] {
 			stale = append(stale, key)
 		}
 	}
 	if len(unexpected) > 0 || len(stale) > 0 {
+		slices.Sort(unexpected)
 		slices.Sort(stale)
 		t.Errorf("failed off posix/%s.txt (%d):\n%s\nlisted but passed, delete them (%d):\n%s\nrun.sh output:\n%s",
 			isolation, len(unexpected), strings.Join(unexpected, "\n"), len(stale), strings.Join(stale, "\n"), out)
