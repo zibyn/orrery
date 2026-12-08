@@ -30,7 +30,9 @@
 | Idle Stop | 900 秒 | 部署给默认值，请求可覆盖 | `idle_stop`，`0` 表示关闭；与 Daytona 一致 |
 | Resource manifest 读取重试 | 5 次，间隔 1、2、4、8、16 秒 | 常量 | 用尽后 Sandbox 以 `failed/resource_fetch_failed` 结束 |
 | Generation 提交重试 | 间隔从 1 秒起翻倍，封顶 5 分钟，直到成功 | 常量 | 第 3 次失败起挂上 `commit_stalled`；Sandbox 停在 `stopping`（ADR-0031） |
-| 卷的提交间隔 | 60 秒 | 常量 | 有未提交的写入才提交；Sandbox 停止时另提交一次 |
+| 卷的提交间隔 | 60 秒 | 常量 | 有未提交的写入才提交；Sandbox 停止时和 `POST …/commit` 时另提交一次 |
+| Sandbox 文件系统运行中提交间隔 | 5 分钟 | 常量 | 待 spike 确认；stat 表没有变化就跳过（`runtime.md` §16） |
+| 无 reflink 时冻结下复制上限 | 256 MiB | 常量 | 待 spike 确认；超过时定期提交跳过这一轮，应请求的提交不受限（`runtime.md` §16） |
 | 卷提交并行处理的文件数 | CPU 数，最多 8 | 常量 | 切块和算 SHA-256 吃 CPU；封顶 8，提交不占满 Node 上 Sandbox 的 CPU（`runtime.md` §17） |
 | 每个 Sandbox 挂载的卷 | 最多 16 个 | 常量 | 创建时超出返回 `400` |
 | MeshPeers / SandboxLinks 重新应用 | 间隔从 1 秒起翻倍，封顶 30 秒，直到成功 | 常量 | Agent 应用一份失败时重试最新一份；新的一份到达或控制流断开即停 |
@@ -213,6 +215,6 @@ egress:
 
 **不出现在 `config.yaml` 的键**。`api_addr`、`node_addr`、`node_tls_cert`、`node_tls_key` 由代码默认值给出，只可用环境变量（`ORRERY_API_ADDR`、`ORRERY_NODE_ADDR`、`ORRERY_NODE_TLS_CERT`、`ORRERY_NODE_TLS_KEY`）覆盖。
 
-**环境变量模式**。`ORRERY_CONFIG_FILE` 未设置时保留现有变量名，包括 `ORRERY_ENCRYPTION_KEYS_FILE`、`ORRERY_OIDC_CLIENT_SECRET_FILE`、`ORRERY_PLATFORM_SNAPSHOTS`、`ORRERY_DEFAULT_SNAPSHOT`、`ORRERY_DEFAULT_GPU_SNAPSHOT`，用于测试和 CI。`ORRERY_TEST_PURGE_INTERVAL` 和 Agent 读取的 `ORRERY_TEST_VOLUME_COMMIT_INTERVAL` 是测试钩子，不属于部署配置。
+**环境变量模式**。`ORRERY_CONFIG_FILE` 未设置时保留现有变量名，包括 `ORRERY_ENCRYPTION_KEYS_FILE`、`ORRERY_OIDC_CLIENT_SECRET_FILE`、`ORRERY_PLATFORM_SNAPSHOTS`、`ORRERY_DEFAULT_SNAPSHOT`、`ORRERY_DEFAULT_GPU_SNAPSHOT`，用于测试和 CI。`ORRERY_TEST_PURGE_INTERVAL` 和 Agent 读取的 `ORRERY_TEST_VOLUME_COMMIT_INTERVAL`、`ORRERY_TEST_SANDBOX_COMMIT_INTERVAL` 是测试钩子，不属于部署配置。
 
 **对象存储布局**。只用一个 bucket：CAS 对象在 `cas/<owner_id>/sha256/<hex>`，manifest 在 `manifests/<owner_id>/<address>`，registry 的 s3 driver 用 `rootdirectory: /registry`。registry 里用户 Snapshot 在 `snapshots/<snapshot_id>`，平台 Snapshot 在 `platform/<name>`，一律按 digest 引用，不打 tag。e2e 和参考部署用 RustFS 1.0.2；安装脚本用一个一次性容器建 bucket。

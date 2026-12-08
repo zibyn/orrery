@@ -12,7 +12,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 - **存在性**：非 owner 访问别人的资源一律 `404 not_found`，不透露是否存在。`admin` 可读写所有资源。
 - **创建**返回 `201` 和初始状态的资源；**动作**（`POST /{资源}/{id}/{动词}`）返回 `202` 和当前资源；删除用 `DELETE`，返回 `202`，资源进入 `deleting`。
 - **幂等**：创建接口接受 `Idempotency-Key` 请求头，按 (User, 接口, key) 唯一（接口含路径参数，所以沙箱下的创建按 (Sandbox, key) 唯一），重复请求返回已有资源，不比较请求体；key 保留 24 小时。例外是 `POST /enrollment-packets`：响应里的 secret 只存哈希，重试拿不回旧值，只能新发一个，所以不读该头。
-- **等待**：`GET /sandboxes/{id}?wait_for=<state>` 最多挂起 60 秒，到期返回当前状态，不报错。
+- **等待**：`GET /sandboxes/{id}?wait_for=<state>` 最多挂起 60 秒，到期返回当前状态，不报错。`wait_for=committed` 等的是 `commit_pending` 变为假。
 - **分页**：`?limit=`（默认 50，上限 200）和不透明的 `?cursor=`；响应 `{items, next_cursor}`。
 - **条件更新**：`If-Match` 只用于移动 Resource 的 current 指针（ADR-0012）。
 
@@ -86,6 +86,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 | `GET /sandboxes/{id}` | 支持 `?wait_for=` |
 | `DELETE /sandboxes/{id}` | 先取消正在跑的 Exec，再删除；它的 Generation 和上次运行它的 Node 上的缓存一并删除（`DropSandboxDisk`），持有的卷随之释放 |
 | `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（ADR-0012、`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
+| `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
 | `POST /sandboxes/{id}/start` · `POST /sandboxes/{id}/stop` | `start` 重新进入 `pending` |
 | `POST /sandboxes/{id}/execs` · `GET /sandboxes/{id}/execs` | 见 §4 |
 | `/sandboxes/{id}/files/...` | 见 §5 |
@@ -112,9 +113,9 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 - `path` 是绝对路径，规范化后不能是 `/`，不能落在 `/resources`、`/proc`、`/sys`、`/dev`、`/.orrery` 之下，彼此不能互相包含；可以是 `/workspace`，这时卷盖住根文件系统里的 `/workspace`。不合规返回 `400`。
 - 一个卷同一时间只被一个 Sandbox 持有，总是读写：从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时卷被别人持有返回 `409`。没有只读挂载：要共享，就把卷 publish 成 Resource 再挂载。
-- 卷不增加放置约束。卷的写入每 60 秒和停止时提交一次，Node 丢失时丢掉最近一次提交之后的写入（`runtime.md` §17）。
+- 卷不增加放置约束。卷的写入每 60 秒、停止时和 `POST /sandboxes/{id}/commit` 时提交，Node 丢失时丢掉最近一次提交之后的写入；`fsync` 过的写入能扛住守护进程崩溃和 Node 重启（`runtime.md` §17）。
 
-响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`links`（不写时不返回）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`conditions`（`commit_stalled`：停止时的提交在重试，Sandbox 停在 `stopping`；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
+响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`links`（不写时不返回）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
 
 `runtime`（ADR-0009）：
 
@@ -292,7 +293,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 - `tools/list` 的顺序固定，并标为可缓存。
 - 提供 server `instructions`，用一小段话说明典型流程：`sandbox_create` → `exec_run` → `exec_output` → `sandbox_delete`。
 
-**工具清单**（共 17 个，名字都是 snake_case）
+**工具清单**（共 18 个，名字都是 snake_case）
 
 | 工具 | 对应 REST | annotations |
 |---|---|---|
@@ -301,6 +302,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 | `sandbox_get` | `GET /sandboxes/{id}?wait_for=` | readOnly |
 | `sandbox_start` | `POST …/start` | idempotent，destructive=false |
 | `sandbox_stop` | `POST …/stop` | idempotent |
+| `sandbox_commit` | `POST …/commit`，然后 `wait_for=committed` | idempotent，destructive=false |
 | `sandbox_delete` | `DELETE /sandboxes/{id}` | idempotent，destructive |
 | `exec_run` | `POST /sandboxes/{id}/execs`，然后读输出 | destructive |
 | `exec_output` | `GET /execs/{id}/output`，`GET /execs/{id}` | readOnly |
