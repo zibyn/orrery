@@ -714,7 +714,7 @@ func (s *Server) handleGetSandbox(w http.ResponseWriter, r *http.Request, p *pri
 			writeProblem(w, "invalid_request", "unknown Sandbox state")
 			return
 		}
-		sb = s.waitForSandbox(r.Context(), sb, SandboxState(want))
+		sb = s.waitForSandbox(r.Context(), sb, want)
 	}
 	writeJSON(w, http.StatusOK, s.sandboxToDTO(r.Context(), sb))
 }
@@ -919,13 +919,13 @@ const waitForCommitted = "committed"
 // waitForSandbox polls until the wanted state (or, for committed, no pending
 // commit), a terminal state, or the 60-second cap. Expiry returns the current
 // state, not an error (api.md §1).
-func (s *Server) waitForSandbox(ctx context.Context, sb store.Sandbox, want SandboxState) store.Sandbox {
+func (s *Server) waitForSandbox(ctx context.Context, sb store.Sandbox, want string) store.Sandbox {
 	deadline := time.Now().Add(waitForLimit)
 	reached := func(sb store.Sandbox) bool {
 		if want == waitForCommitted {
 			return sb.CommitDone >= sb.CommitRequested
 		}
-		return SandboxState(sb.State) == want
+		return sb.State == want
 	}
 	for state := SandboxState(sb.State); !reached(sb) && state != SandboxFailed && state != SandboxDeleted && time.Now().Before(deadline); state = SandboxState(sb.State) {
 		select {

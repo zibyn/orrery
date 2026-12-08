@@ -127,6 +127,10 @@ func (t volumeTree) file(e generation.Entry) generation.Entry {
 	return e
 }
 
+// fileTypeOther is a FIFO's type in a file listing, as the Sandbox file API
+// lists anything not a file, directory or symlink.
+const fileTypeOther = "other"
+
 func (t volumeTree) fileEntry(e generation.Entry) volumeFileEntry {
 	content := t.file(e)
 	out := volumeFileEntry{
@@ -145,7 +149,7 @@ func (t volumeTree) fileEntry(e generation.Entry) volumeFileEntry {
 		target := e.Target
 		out.LinkTarget = &target
 	case generation.TypeFIFO:
-		out.Type = "other" // as the Sandbox file API lists it
+		out.Type = fileTypeOther
 	}
 	return out
 }
@@ -334,7 +338,7 @@ func (s *Server) handleVolumeArchive(w http.ResponseWriter, r *http.Request, p *
 			hdr.Typeflag, hdr.Name = tar.TypeDir, fe.Path+"/"
 		case manifest.TypeSymlink:
 			hdr.Typeflag, hdr.Linkname = tar.TypeSymlink, *fe.LinkTarget
-		case "other":
+		case fileTypeOther:
 			continue // FIFOs are not archived, as in the Sandbox file API
 		default:
 			hdr.Typeflag, hdr.Size = tar.TypeReg, fe.Size
