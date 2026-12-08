@@ -193,7 +193,7 @@ func (r *Runtime) startRunningCommits(id uuid.UUID, generation int64) {
 			case <-loopCtx.Done():
 			case <-filesystem.C:
 				if loopCtx.Err() == nil {
-					if err := r.commitRunning(loopCtx, id, generation, true); err != nil && loopCtx.Err() == nil {
+					if err := r.commitRunning(loopCtx, id, generation, commitPeriodic); err != nil && loopCtx.Err() == nil {
 						slog.Warn("periodic Sandbox filesystem commit", "sandbox_id", id, "error", err)
 					}
 				}

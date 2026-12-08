@@ -123,7 +123,7 @@ func TestRunningCommitTakesTheFilesystemAtTheFreeze(t *testing.T) {
 		writeTestFile(t, filepath.Join(upper, "workspace/late"), "late", 0o644)
 	}
 	id := uuid.New()
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	if !thawedAtSubmit {
@@ -138,7 +138,7 @@ func TestRunningCommitTakesTheFilesystemAtTheFreeze(t *testing.T) {
 	}
 
 	f.onSubmit = nil
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	got = f.headManifest(t)
@@ -220,10 +220,10 @@ func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
 	cgroup, freezes := fakeCgroup(t, nil)
 	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
 	id := uuid.New()
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.submitted) != 1 || freezes.Load() != 1 {
@@ -232,7 +232,7 @@ func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(upper, "workspace/empty"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := f.headManifest(t)["workspace/empty"]; !ok || len(f.submitted) != 2 {
@@ -241,7 +241,7 @@ func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
 	if err := unix.Mkfifo(filepath.Join(upper, "workspace/pipe"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	if e := f.headManifest(t)["workspace/pipe"]; e.Type != generation.TypeFIFO || len(f.submitted) != 3 {
@@ -263,13 +263,13 @@ func TestPeriodicCommitSkipsACopyOverTheCap(t *testing.T) {
 	cgroup, freezes := fakeCgroup(t, nil)
 	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
 	id := uuid.New()
-	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitPeriodic); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.submitted) != 0 || freezes.Load() != 0 {
 		t.Fatalf("over the cap: %d submits, %d freezes; want none", len(f.submitted), freezes.Load())
 	}
-	if err := rt.commitRunning(context.Background(), id, 1, false); err != nil {
+	if err := rt.commitRunning(context.Background(), id, 1, commitRequested); err != nil {
 		t.Fatal(err)
 	}
 	if f.headManifest(t)["workspace/big"].SHA256 != digestOf("more than four") {

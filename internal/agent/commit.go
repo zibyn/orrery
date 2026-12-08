@@ -134,16 +134,16 @@ func (r *Runtime) commitWithRetry(ctx context.Context, id uuid.UUID, gen int64, 
 
 // commitRunning commits a ready Sandbox's filesystem as it is at one point in
 // time, with the stop's retries; the Sandbox stays ready, and a retry shows
-// as running with commit_retrying (runtime.md §16). periodic is the
-// interval's commit, which skips a round that would copy too much under the
-// freeze; CommitSandbox passes false. It waits for the Sandbox's other
+// as running with commit_retrying (runtime.md §16). mode is commitPeriodic,
+// which skips a round that would copy too much under the freeze, or
+// commitRequested, CommitSandbox's, which also takes the Volumes. It waits for the Sandbox's other
 // commits, and once ctx ends (a StopSandbox) it still finishes the attempt in
 // hand but retries no more.
-func (r *Runtime) commitRunning(ctx context.Context, id uuid.UUID, gen int64, periodic bool) error {
+func (r *Runtime) commitRunning(ctx context.Context, id uuid.UUID, gen int64, mode commitMode) error {
 	lock := r.commitLock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	return r.commitRunningLocked(ctx, id, gen, periodic)
+	return r.commitRunningLocked(ctx, id, gen, mode)
 }
 
 // commitSandbox is CommitSandbox (node-protocol.md): the filesystem and every
@@ -176,7 +176,7 @@ func (r *Runtime) commitSandbox(ctx context.Context, id uuid.UUID, gen, request 
 	if !ok || running != gen {
 		return fmt.Errorf("the Sandbox is not running at generation %d", gen)
 	}
-	if err := r.commitRunningLocked(ctx, id, gen, false); err != nil {
+	if err := r.commitRunningLocked(ctx, id, gen, commitRequested); err != nil {
 		return err
 	}
 	r.commitRequests.Store(id, request)
@@ -184,14 +184,10 @@ func (r *Runtime) commitSandbox(ctx context.Context, id uuid.UUID, gen, request 
 }
 
 // commitRunningLocked is commitRunning under the Sandbox's commitLock.
-func (r *Runtime) commitRunningLocked(ctx context.Context, id uuid.UUID, gen int64, periodic bool) error {
+func (r *Runtime) commitRunningLocked(ctx context.Context, id uuid.UUID, gen int64, mode commitMode) error {
 	target, ok, err := r.driver.commitTarget(ctx, id)
 	if err != nil || !ok {
 		return err
-	}
-	mode := commitRequested
-	if periodic {
-		mode = commitPeriodic
 	}
 	attempt := context.WithoutCancel(ctx)
 	stalled := false
