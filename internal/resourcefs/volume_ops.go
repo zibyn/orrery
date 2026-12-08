@@ -1,6 +1,7 @@
 package resourcefs
 
 import (
+	"errors"
 	"math"
 	"os"
 	"sort"
@@ -8,18 +9,21 @@ import (
 	"syscall"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
 
 	"github.com/zibyn/orrery/internal/manifest"
 )
 
 // The FUSE operations of a Volume mount. The POSIX scope (runtime.md §17):
 // create, write, truncate, O_APPEND and shared mmap writes (both through the
-// kernel's write path), rename including over an existing name and
-// RENAME_NOREPLACE, hard links, symlinks, unlink of an open file, mode,
-// owner, mtime and xattrs. Permission checks are the kernel's
-// (default_permissions). flock and fcntl locks are the kernel's, local to
-// the Node. RENAME_EXCHANGE and device nodes are refused; FIFOs and sockets
-// work but are not committed.
+// kernel's write path), fallocate (default, KEEP_SIZE, PUNCH_HOLE,
+// ZERO_RANGE), rename including over an existing name, RENAME_NOREPLACE and
+// RENAME_EXCHANGE, hard links, symlinks, O_TMPFILE and linkat, unlink of an
+// open file, copy_file_range, SEEK_DATA and SEEK_HOLE, mode, owner, mtime
+// and xattrs. Permission checks are the kernel's (default_permissions).
+// flock and fcntl locks are the kernel's, local to the Node. Device nodes,
+// RENAME_WHITEOUT, COLLAPSE_RANGE and INSERT_RANGE are refused; FIFOs and
+// sockets work but are not committed.
 
 const (
 	renameNoReplace = 1 // RENAME_NOREPLACE
@@ -98,6 +102,7 @@ func validName(name string) fuse.Status {
 }
 
 func (f *volumeFS) Lookup(_ <-chan struct{}, h *fuse.InHeader, name string, out *fuse.EntryOut) fuse.Status {
+	defer f.localBlocks(&out.Attr) // after the tree lock is released
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	parent, st := f.dirNode(h.NodeId)
@@ -236,15 +241,27 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 	return fuse.OK
 }
 
+// localBlocks sets a's st_blocks to its write-cache file's, if it has one,
+// so du sees holes; f.treeMu is not held, as this stats the file.
+func (f *volumeFS) localBlocks(a *fuse.Attr) {
+	var s syscall.Stat_t
+	if a.Mode&syscall.S_IFMT == syscall.S_IFREG && syscall.Stat(f.dataPath(a.Ino), &s) == nil {
+		a.Blocks = uint64(s.Blocks)
+	}
+}
+
 func (f *volumeFS) GetAttr(_ <-chan struct{}, in *fuse.GetAttrIn, out *fuse.AttrOut) fuse.Status {
 	f.treeMu.Lock()
-	defer f.treeMu.Unlock()
 	n, ok := f.st.Nodes[in.NodeId]
+	if ok {
+		f.fill(in.NodeId, n, &out.Attr)
+	}
+	f.treeMu.Unlock()
 	if !ok {
 		return fuse.ENOENT
 	}
+	f.localBlocks(&out.Attr)
 	out.SetTimeout(volumeTTL)
-	f.fill(in.NodeId, n, &out.Attr)
 	return fuse.OK
 }
 
@@ -254,6 +271,7 @@ func (f *volumeFS) SetAttr(_ <-chan struct{}, in *fuse.SetAttrIn, out *fuse.Attr
 			return st
 		}
 	}
+	defer f.localBlocks(&out.Attr) // after the tree lock is released
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	n, ok := f.st.Nodes[in.NodeId]
@@ -285,17 +303,20 @@ func (f *volumeFS) SetAttr(_ <-chan struct{}, in *fuse.SetAttrIn, out *fuse.Attr
 }
 
 // add creates a new inode named name in parent, owned by the caller, with
-// a setgid parent's group (and, for a directory, its setgid bit).
+// a setgid parent's group (and, for a directory, its setgid bit). With no
+// name it is an O_TMPFILE: nlink 0 until a Link names it.
 func (f *volumeFS) add(h *fuse.InHeader, name string, n *vnode, out *fuse.EntryOut) fuse.Status {
 	parent, st := f.dirNode(h.NodeId)
 	if !st.Ok() {
 		return st
 	}
-	if st := validName(name); !st.Ok() {
-		return st
-	}
-	if _, exists := parent.index()[name]; exists {
-		return errno(syscall.EEXIST)
+	if name != "" {
+		if st := validName(name); !st.Ok() {
+			return st
+		}
+		if _, exists := parent.index()[name]; exists {
+			return errno(syscall.EEXIST)
+		}
 	}
 	t := now()
 	n.UID, n.GID, n.Mtime, n.Ctime, n.Nlink = h.Uid, h.Gid, t, t, 1
@@ -312,6 +333,13 @@ func (f *volumeFS) add(h *fuse.InHeader, name string, n *vnode, out *fuse.EntryO
 	ino := f.st.NextIno
 	f.st.NextIno++
 	f.st.Nodes[ino] = n
+	if name == "" {
+		n.Nlink = 0
+		f.changed(n)
+		f.logChange(nil, ino)
+		f.entry(ino, out)
+		return fuse.OK
+	}
 	parent.addKid(name, ino)
 	parent.Mtime = t
 	f.changed(parent)
@@ -355,7 +383,15 @@ func (f *volumeFS) Create(_ <-chan struct{}, in *fuse.CreateIn, name string, out
 	return f.add(&in.InHeader, name, &vnode{Type: manifest.TypeFile, Mode: in.Mode & 0o7777, Local: true}, &out.EntryOut)
 }
 
+// Tmpfile is open(O_TMPFILE) in a directory: a file with no name.
+func (f *volumeFS) Tmpfile(_ <-chan struct{}, in *fuse.CreateIn, out *fuse.CreateOut) fuse.Status {
+	f.treeMu.Lock()
+	defer f.treeMu.Unlock()
+	return f.add(&in.InHeader, "", &vnode{Type: manifest.TypeFile, Mode: in.Mode & 0o7777, Local: true}, &out.EntryOut)
+}
+
 func (f *volumeFS) Link(_ <-chan struct{}, in *fuse.LinkIn, name string, out *fuse.EntryOut) fuse.Status {
+	defer f.localBlocks(&out.Attr) // after the tree lock is released
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	parent, st := f.dirNode(in.NodeId)
@@ -435,10 +471,11 @@ func (f *volumeFS) Rmdir(_ <-chan struct{}, h *fuse.InHeader, name string) fuse.
 // Rename moves oldName to newName, replacing a file or an empty directory
 // there. The kernel refuses moving a directory into itself.
 func (f *volumeFS) Rename(_ <-chan struct{}, in *fuse.RenameIn, oldName, newName string) fuse.Status {
+	if in.Flags == unix.RENAME_EXCHANGE {
+		return f.exchange(in, oldName, newName)
+	}
 	if in.Flags&^renameNoReplace != 0 {
-		// shortcut: RENAME_EXCHANGE and RENAME_WHITEOUT get EINVAL, implement
-		// them if a Sandbox workload needs them on a Volume.
-		return fuse.EINVAL
+		return fuse.EINVAL // RENAME_WHITEOUT (§17)
 	}
 	f.treeMu.Lock()
 	defer f.unlockTree()
@@ -490,6 +527,50 @@ func (f *volumeFS) Rename(_ <-chan struct{}, in *fuse.RenameIn, oldName, newName
 	f.changed(to)
 	f.changed(n)
 	f.logChange([]walName{{in.NodeId, oldName, 0}, {in.Newdir, newName, src.Ino}}, inos...)
+	return fuse.OK
+}
+
+// exchange is RENAME_EXCHANGE: both names exist and trade inodes. The kernel
+// refuses swapping a directory into itself.
+func (f *volumeFS) exchange(in *fuse.RenameIn, oldName, newName string) fuse.Status {
+	f.treeMu.Lock()
+	defer f.treeMu.Unlock()
+	from, st := f.dirNode(in.NodeId)
+	if !st.Ok() {
+		return st
+	}
+	to, st := f.dirNode(in.Newdir)
+	if !st.Ok() {
+		return st
+	}
+	a, okA := from.index()[oldName]
+	b, okB := to.index()[newName]
+	switch {
+	case !okA || !okB:
+		return fuse.ENOENT
+	case a.Ino == b.Ino:
+		return fuse.OK
+	}
+	na, nb := f.st.Nodes[a.Ino], f.st.Nodes[b.Ino]
+	from.removeKid(oldName)
+	to.removeKid(newName)
+	from.addKid(oldName, b.Ino)
+	to.addKid(newName, a.Ino)
+	if na.isDir() {
+		from.Nlink--
+		to.Nlink++
+	}
+	if nb.isDir() {
+		to.Nlink--
+		from.Nlink++
+	}
+	t := now()
+	from.Mtime, to.Mtime = t, t
+	f.changed(from)
+	f.changed(to)
+	f.changed(na)
+	f.changed(nb)
+	f.logChange([]walName{{in.NodeId, oldName, b.Ino}, {in.Newdir, newName, a.Ino}}, in.NodeId, in.Newdir, a.Ino, b.Ino)
 	return fuse.OK
 }
 
@@ -632,6 +713,47 @@ func (f *volumeFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.R
 	return fuse.ReadResultData(dest[:got]), fuse.OK
 }
 
+// Lseek answers SEEK_DATA and SEEK_HOLE, the only whences the kernel sends:
+// a written file's from its write-cache file, any other file is all data.
+func (f *volumeFS) Lseek(_ <-chan struct{}, in *fuse.LseekIn, out *fuse.LseekOut) fuse.Status {
+	if in.Whence != unix.SEEK_DATA && in.Whence != unix.SEEK_HOLE {
+		return fuse.EINVAL
+	}
+	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
+	if !st.Ok() {
+		return st
+	}
+	defer unlock()
+	f.treeMu.Lock()
+	local, size := n.Local, n.Size
+	f.treeMu.Unlock()
+	off := int64(in.Offset)
+	if off >= size {
+		return errno(syscall.ENXIO)
+	}
+	pos := size // the end is a hole
+	if in.Whence == unix.SEEK_DATA {
+		pos = off
+	}
+	if local {
+		got, err := unix.Seek(int(n.file.Fd()), off, int(in.Whence))
+		switch {
+		case err == unix.ENXIO: // off is past the write-cache file's end: a hole up to size
+			got = off
+			if in.Whence == unix.SEEK_DATA {
+				got = size
+			}
+		case err != nil:
+			return fuse.ToStatus(err)
+		}
+		if pos = min(got, size); pos == size && in.Whence == unix.SEEK_DATA {
+			return errno(syscall.ENXIO)
+		}
+	}
+	out.Offset = uint64(pos)
+	return fuse.OK
+}
+
 // writeAt is pwrite(2); a test holds one partway.
 var writeAt = (*os.File).WriteAt
 
@@ -653,32 +775,71 @@ func (f *volumeFS) Write(_ <-chan struct{}, in *fuse.WriteIn, data []byte) (uint
 	return uint32(written), fuse.OK
 }
 
-func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Status {
-	if in.Mode != 0 {
-		return errno(syscall.EOPNOTSUPP)
+// maxCopyRange bounds one copy_file_range; the caller loops for the rest.
+const maxCopyRange = 1 << 30
+
+// CopyFileRange is a read of the source, then a write of what it read, in
+// 1 MiB pieces; it stops short at the source's end, or at an error once
+// something is copied, as a short write does. The kernel refuses
+// overlapping ranges of one file.
+func (f *volumeFS) CopyFileRange(_ <-chan struct{}, in *fuse.CopyFileRangeIn) (uint32, fuse.Status) {
+	total := min(in.Len, maxCopyRange)
+	buf := make([]byte, min(total, 1<<20))
+	var done uint64
+	st := fuse.OK
+	for done < total {
+		chunk := buf[:min(uint64(len(buf)), total-done)]
+		var res fuse.ReadResult
+		if res, st = f.Read(nil, &fuse.ReadIn{InHeader: fuse.InHeader{NodeId: in.NodeId}, Offset: in.OffIn + done, Size: uint32(len(chunk))}, chunk); !st.Ok() {
+			break
+		}
+		data, _ := res.Bytes(chunk)
+		if len(data) == 0 {
+			break
+		}
+		var written uint32
+		written, st = f.Write(nil, &fuse.WriteIn{InHeader: fuse.InHeader{NodeId: in.NodeIdOut}, Offset: in.OffOut + done}, data)
+		if done += uint64(written); !st.Ok() {
+			break
+		}
 	}
-	n, unlock, st := f.lockContent(in.NodeId, true, noCopy)
+	if done > 0 {
+		st = fuse.OK
+	}
+	return uint32(done), st
+}
+
+// Fallocate copies the file up and does the same to its write-cache file.
+func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Status {
+	const keep, punch, zero = unix.FALLOC_FL_KEEP_SIZE, unix.FALLOC_FL_PUNCH_HOLE, unix.FALLOC_FL_ZERO_RANGE
+	switch in.Mode {
+	case 0, keep, punch | keep, zero, zero | keep:
+	default:
+		return errno(syscall.EOPNOTSUPP) // COLLAPSE_RANGE, INSERT_RANGE (§17)
+	}
+	n, unlock, st := f.lockContent(in.NodeId, true, math.MaxInt64)
 	if !st.Ok() {
 		return st
 	}
 	defer unlock()
-	f.treeMu.Lock()
-	size := n.Size
-	f.treeMu.Unlock()
-	end := int64(in.Offset + in.Length)
-	if end <= size {
-		return fuse.OK
-	}
-	err := f.copyUp(in.NodeId, n, size)
-	if err == nil {
-		err = n.file.Truncate(end)
+	fd, off, length := int(n.file.Fd()), int64(in.Offset), int64(in.Length)
+	err := unix.Fallocate(fd, in.Mode, off, length)
+	if errors.Is(err, unix.EOPNOTSUPP) && in.Mode&zero != 0 {
+		// The write cache's file system lacks ZERO_RANGE (tmpfs): a punched
+		// hole, then allocated, reads the same.
+		if err = unix.Fallocate(fd, punch|keep, off, length); err == nil {
+			err = unix.Fallocate(fd, in.Mode&keep, off, length)
+		}
 	}
 	if err != nil {
-		return fuse.EIO
+		return fuse.ToStatus(err)
 	}
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
-	n.Size = end
+	if in.Mode&keep == 0 {
+		n.Size = max(n.Size, off+length)
+	}
+	n.Mtime = now()
 	f.wrote(n)
 	f.logSize(in.NodeId)
 	return fuse.OK

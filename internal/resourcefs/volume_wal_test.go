@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
+	"golang.org/x/sys/unix"
 )
 
 // crash drops v's daemon without a handover, as SIGKILL or a Node reboot
@@ -224,4 +225,64 @@ func TestVolumeReplayPastATornRecord(t *testing.T) {
 	x := crash(w)
 	_, lines := x.seal()
 	checkTree(t, lines, append(changedTree(pattern(9<<20, 3)), "late file 644  "+digest([]byte("after the tear"))))
+}
+
+// The FUSE operations of spec #309 survive a crash once synced: a
+// fallocate's size, a RENAME_EXCHANGE, an O_TMPFILE linked into the tree
+// (one never linked is gone), and copy_file_range's bytes.
+func TestVolumeReplayKeepsSyncedFUSEOps(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("grown", "ab")
+	v.check("fallocate", v.fallocate("grown", 0, 0, 6))
+	v.fsync("grown")
+	v.create("kept", "abcdef")
+	v.check("fallocate keep size", v.fallocate("kept", unix.FALLOC_FL_ZERO_RANGE|unix.FALLOC_FL_KEEP_SIZE, 4, 100))
+	mtime := v.stat("kept").Mtimensec // logged by the fallocate, synced by the fsyncdir below
+	v.mkdir("dir")
+	v.check("exchange", v.exchange("dir", "docs/a.txt"))
+	named := v.tmpfile("", "named")
+	v.fsync("big") // syncs the tmpfile's record before its name's
+	var out fuse.EntryOut
+	v.check("linkat", v.f.Link(nil, &fuse.LinkIn{InHeader: hdr(rootID), Oldnodeid: named}, "named", &out))
+	v.fsync("named")
+	v.tmpfile("", "never named")
+	v.create("copy", "")
+	v.copyRange("big", 0, "copy", 0, 3)
+	v.fsync("copy")
+	v.fsyncdir("")
+	inos := map[string]uint64{"named": named, "docs/a.txt": v.ino("docs/a.txt"), "dir": v.ino("dir")}
+	nodes := len(v.f.st.Nodes)
+
+	w := crash(v)
+	for path, ino := range inos {
+		if got := w.ino(path); got != ino {
+			t.Errorf("%s is node %d after the replay, was %d", path, got, ino)
+		}
+	}
+	if got := w.read("grown", 0, 100); got != "ab\x00\x00\x00\x00" {
+		t.Errorf("grown reads %q after the replay", got)
+	}
+	if got := w.read("kept", 0, 100); got != "abcd\x00\x00" {
+		t.Errorf("kept reads %q after the replay", got)
+	}
+	if got := w.stat("kept").Mtimensec; got != mtime {
+		t.Errorf("kept's mtime is not the fallocate's after the replay")
+	}
+	if len(w.f.st.Nodes) != nodes-1 {
+		t.Errorf("the replay has %d inodes, want %d: the unnamed tmpfile's is not freed", len(w.f.st.Nodes), nodes-1)
+	}
+	_, lines := w.seal()
+	checkTree(t, lines, []string{
+		"big file 644  " + digestOf(pattern(9<<20, 3)),
+		"copy file 644  " + digest(pattern(9<<20, 3)[:3]),
+		"dir file 644  " + digest([]byte("alpha")),
+		"docs dir 755 ",
+		"docs/a.txt dir 755 ",
+		"grown file 644  " + digest([]byte("ab\x00\x00\x00\x00")),
+		"keep file 644  " + digest([]byte("k")),
+		"keep2 hardlink 0 keep",
+		"kept file 644  " + digest([]byte("abcd\x00\x00")),
+		"ln symlink 777 docs/a.txt",
+		"named file 600  " + digest([]byte("named")),
+	})
 }

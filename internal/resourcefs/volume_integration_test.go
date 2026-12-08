@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 )
@@ -108,6 +110,89 @@ func TestVolumeMountPOSIX(t *testing.T) {
 	}
 	if got["seed"].SHA256 != digest([]byte("seed")) {
 		t.Fatal("the head's file is not in the commit")
+	}
+}
+
+// The kernel reaches the FUSE operations spec #309 adds: fallocate's
+// modes, RENAME_EXCHANGE, O_TMPFILE and linkat, copy_file_range,
+// SEEK_DATA/SEEK_HOLE and st_blocks of a sparse file.
+func TestVolumeMountFUSEOps(t *testing.T) {
+	h := newHarness(t)
+	h.start(false)
+	h.waitServing()
+	h.mountVolume()
+	dir := h.volumeDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := func(name string) string { return filepath.Join(dir, name) }
+
+	must(os.WriteFile(path("punched"), []byte("abcdef"), 0o644))
+	f, err := os.OpenFile(path("punched"), os.O_RDWR, 0)
+	must(err)
+	must(unix.Fallocate(int(f.Fd()), unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE, 1, 2))
+	must(unix.Fallocate(int(f.Fd()), unix.FALLOC_FL_ZERO_RANGE, 6, 2))
+	if err := unix.Fallocate(int(f.Fd()), unix.FALLOC_FL_COLLAPSE_RANGE, 0, 4096); err != unix.EOPNOTSUPP {
+		t.Fatalf("COLLAPSE_RANGE = %v, want EOPNOTSUPP", err)
+	}
+	must(f.Close())
+
+	must(os.WriteFile(path("one"), []byte("1"), 0o644))
+	must(os.Mkdir(path("sub"), 0o755))
+	must(unix.Renameat2(unix.AT_FDCWD, path("one"), unix.AT_FDCWD, path("sub"), unix.RENAME_EXCHANGE))
+
+	tmp, err := os.OpenFile(dir, os.O_RDWR|unix.O_TMPFILE, 0o600)
+	must(err)
+	_, err = tmp.WriteString("tmp")
+	must(err)
+	must(unix.Linkat(int(tmp.Fd()), "", unix.AT_FDCWD, path("linked"), unix.AT_EMPTY_PATH))
+	must(tmp.Close())
+	gone, err := os.OpenFile(dir, os.O_RDWR|unix.O_TMPFILE, 0o600)
+	must(err)
+	must(gone.Close())
+
+	src, err := os.Open(path("seed"))
+	must(err)
+	dst, err := os.Create(path("copied"))
+	must(err)
+	if n, err := unix.CopyFileRange(int(src.Fd()), nil, int(dst.Fd()), nil, 100, 0); err != nil || n != 4 {
+		t.Fatalf("copy_file_range = %d, %v", n, err)
+	}
+	must(src.Close())
+	must(dst.Close())
+
+	sparse, err := os.Create(path("sparse"))
+	must(err)
+	_, err = sparse.WriteAt([]byte("y"), 1<<20)
+	must(err)
+	if off, err := unix.Seek(int(sparse.Fd()), 0, unix.SEEK_DATA); err != nil || off != 1<<20 {
+		t.Fatalf("SEEK_DATA = %d, %v", off, err)
+	}
+	var st syscall.Stat_t
+	must(syscall.Fstat(int(sparse.Fd()), &st))
+	if st.Blocks >= 1<<20/512 {
+		t.Fatalf("a sparse file has %d blocks", st.Blocks)
+	}
+	must(sparse.Close())
+
+	s, err := h.client().SealVolume(context.Background(), testVolume)
+	must(err)
+	got := map[string]generation.Entry{}
+	for _, e := range s.Manifest.Entries {
+		got[e.Path] = e
+	}
+	for name, want := range map[string]string{
+		"punched": "a\x00\x00def\x00\x00", "sub": "1", "linked": "tmp", "copied": "seed",
+	} {
+		if got[name].SHA256 != digest([]byte(want)) {
+			t.Errorf("%s = %+v, want %q", name, got[name], want)
+		}
+	}
+	if got["one"].Type != manifest.TypeDir {
+		t.Errorf("one = %+v, want the exchanged directory", got["one"])
 	}
 }
 
