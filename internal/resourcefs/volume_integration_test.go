@@ -3,6 +3,7 @@ package resourcefs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -144,15 +145,22 @@ func TestVolumeMountFUSEOps(t *testing.T) {
 	must(os.Mkdir(path("sub"), 0o755))
 	must(unix.Renameat2(unix.AT_FDCWD, path("one"), unix.AT_FDCWD, path("sub"), unix.RENAME_EXCHANGE))
 
+	want := map[string]string{"punched": "a\x00\x00def\x00\x00", "sub": "1", "copied": "seed"}
+	// A kernel without FUSE_TMPFILE (5.15, for one) answers EOPNOTSUPP itself, never asking the daemon.
 	tmp, err := os.OpenFile(dir, os.O_RDWR|unix.O_TMPFILE, 0o600)
-	must(err)
-	_, err = tmp.WriteString("tmp")
-	must(err)
-	must(unix.Linkat(int(tmp.Fd()), "", unix.AT_FDCWD, path("linked"), unix.AT_EMPTY_PATH))
-	must(tmp.Close())
-	gone, err := os.OpenFile(dir, os.O_RDWR|unix.O_TMPFILE, 0o600)
-	must(err)
-	must(gone.Close())
+	if errors.Is(err, unix.EOPNOTSUPP) {
+		t.Log("this kernel has no FUSE_TMPFILE; O_TMPFILE is not checked")
+	} else {
+		must(err)
+		_, err = tmp.WriteString("tmp")
+		must(err)
+		must(unix.Linkat(int(tmp.Fd()), "", unix.AT_FDCWD, path("linked"), unix.AT_EMPTY_PATH))
+		must(tmp.Close())
+		gone, err := os.OpenFile(dir, os.O_RDWR|unix.O_TMPFILE, 0o600)
+		must(err)
+		must(gone.Close())
+		want["linked"] = "tmp"
+	}
 
 	src, err := os.Open(path("seed"))
 	must(err)
@@ -184,11 +192,9 @@ func TestVolumeMountFUSEOps(t *testing.T) {
 	for _, e := range s.Manifest.Entries {
 		got[e.Path] = e
 	}
-	for name, want := range map[string]string{
-		"punched": "a\x00\x00def\x00\x00", "sub": "1", "linked": "tmp", "copied": "seed",
-	} {
-		if got[name].SHA256 != digest([]byte(want)) {
-			t.Errorf("%s = %+v, want %q", name, got[name], want)
+	for name, content := range want {
+		if got[name].SHA256 != digest([]byte(content)) {
+			t.Errorf("%s = %+v, want %q", name, got[name], content)
 		}
 	}
 	if got["one"].Type != manifest.TypeDir {
