@@ -23,7 +23,7 @@ service Node {
 
 Agent 发的第一条消息必须是 `Hello`；Control Plane 回 `HelloAck`，或用 `incompatible` 拒绝（ADR-0014）。
 
-`proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 7 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 7 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
+`proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 8 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 8 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
 
 `AgentMessage`（oneof）：
 - `Hello{node_id, agent_version, proto_major, proto_minor, mesh?{public_key, sandbox_subnet, endpoint?}}`；`mesh` 只在 containerd Node 且内核有 WireGuard 时带，`endpoint` 是 `--mesh-endpoint`（`runtime.md` §15，ADR-0027）

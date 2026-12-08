@@ -74,7 +74,7 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 }
 
 // commitSandboxMinor is the protocol minor that carries CommitSandbox.
-const commitSandboxMinor = 7
+const commitSandboxMinor = 8
 
 // commitCapable reports whether a Node's Agent understands CommitSandbox; an
 // older one would ignore it and commit_pending would never clear (ADR-0014).
