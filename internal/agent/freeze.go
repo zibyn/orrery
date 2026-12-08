@@ -24,8 +24,11 @@ const stageWorkers = 8
 var noReflinkCopyCap int64 = 1 << 30
 
 // freezeTimeout bounds the wait for cgroup.events to report the freeze,
-// which takes about a millisecond.
-const freezeTimeout = 10 * time.Second
+// which takes about a millisecond. A task in an uninterruptible wait, such as
+// a FUSE read of a Resource block that retries for seconds, never freezes;
+// the rest of the Sandbox stays stopped until the thaw, and a runsc Sandbox
+// held so for seconds loses its Runtime (runtime.md §16).
+const freezeTimeout = 200 * time.Millisecond
 
 // stagingPath is where a running commit copies the changed files under the
 // freeze; it shares the upperdir's filesystem so reflink works (runtime.md
