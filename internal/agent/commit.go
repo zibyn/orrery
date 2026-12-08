@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +23,7 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
+	"github.com/zibyn/orrery/internal/nodeproto"
 )
 
 // commitRetryMin and commitRetryMax bound the backoff between commit
@@ -29,14 +33,32 @@ var commitRetryMin, commitRetryMax = time.Second, 5 * time.Minute
 // commitStalledAfter is the failure from which a stop shows commit_stalled.
 const commitStalledAfter = 3
 
-// commitTarget is the filesystem a stopped Sandbox commits (runtime.md §16):
-// a container upperdir (KindDiff) or a Local working directory (KindTree),
+// commitTarget is the filesystem a Sandbox commits (runtime.md §16): a
+// container upperdir (KindDiff) or a Local working directory (KindTree),
 // without the runtime mount points in exclude.
 type commitTarget struct {
 	root    string
 	kind    string
 	exclude []string
+	// cgroup is the container's cgroup v2 directory, which a running commit
+	// freezes; empty for Local, which has none.
+	cgroup string
 }
+
+// commitMode is when a Sandbox's filesystem is committed (runtime.md §16).
+type commitMode int
+
+const (
+	commitStopped   commitMode = iota // the Runtime has ended
+	commitPeriodic                    // ready, every sandboxCommitInterval
+	commitRequested                   // ready, for CommitSandbox
+)
+
+// racyWindow covers the coarse clock behind file timestamps: a file changed
+// this close to a running commit's snapshot could change again with the same
+// stat, so its digests are not kept and the next commit reads it again, as
+// Git's racy-clean rule does. A var so tests can close it.
+var racyWindow = 20 * time.Millisecond
 
 // errCommitFailed is a commit no retry can finish: the filesystem cannot be
 // read or the Control Plane rejects what it holds. The Sandbox ends
@@ -54,6 +76,9 @@ func isCommitFailed(err error) bool { return errors.Is(err, errCommitFailed) }
 type statTable struct {
 	Generation string                `json:"generation"`
 	Files      map[string]statRecord `json:"files"`
+	// Manifest is the SHA-256 of the committed manifest: with no file's stat
+	// changed, an equal one means a running commit has nothing to commit.
+	Manifest string `json:"manifest,omitempty"`
 }
 
 func statTablePath(dataRoot string, id uuid.UUID) string {
@@ -103,7 +128,56 @@ func writeStatTable(path string, table statTable) error {
 // errCommitFailed, or ctx's error.
 func (r *Runtime) commitWithRetry(ctx context.Context, id uuid.UUID, gen int64, target commitTarget, retrying func()) error {
 	log := slog.With("sandbox_id", id)
-	return retryCommit(ctx, "the Sandbox filesystem", log, func() error { return r.commitOnce(ctx, id, gen, target) }, retrying)
+	return retryCommit(ctx, "the Sandbox filesystem", log, func() error { return r.commitOnce(ctx, id, gen, target, commitStopped) }, retrying)
+}
+
+// commitRunning commits a ready Sandbox's filesystem as it is at one point in
+// time, with the stop's retries; the Sandbox stays ready, and a retry shows
+// as running with commit_retrying (runtime.md §16). periodic is the
+// interval's commit, which skips a round that would copy too much under the
+// freeze; CommitSandbox passes false. It waits for the Sandbox's other
+// commits, and once ctx ends (a StopSandbox) it still finishes the attempt in
+// hand but retries no more.
+func (r *Runtime) commitRunning(ctx context.Context, id uuid.UUID, gen int64, periodic bool) error {
+	lock := r.commitLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	target, ok, err := r.driver.commitTarget(ctx, id)
+	if err != nil || !ok {
+		return err
+	}
+	mode := commitRequested
+	if periodic {
+		mode = commitPeriodic
+	}
+	attempt := context.WithoutCancel(ctx)
+	stalled := false
+	err = retryCommit(ctx, "the running Sandbox filesystem", slog.With("sandbox_id", id), func() error {
+		return r.commitOnce(attempt, id, gen, target, mode)
+	}, func() {
+		stalled = true
+		r.reportCommitRetrying(id, gen, true)
+	})
+	if stalled && err == nil {
+		r.reportCommitRetrying(id, gen, false)
+	}
+	return err
+}
+
+// commitLock serializes a Sandbox's commits: the periodic ones, CommitSandbox
+// and the stop's.
+func (r *Runtime) commitLock(id uuid.UUID) *sync.Mutex {
+	lock, _ := r.commitLocks.LoadOrStore(id, &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
+
+// reportCommitRetrying is `running` with commit_retrying: the Control Plane
+// shows commit_stalled on the ready Sandbox until it is reported false.
+func (r *Runtime) reportCommitRetrying(id uuid.UUID, gen int64, retrying bool) {
+	r.send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_SandboxObserved{SandboxObserved: &nodev1.SandboxObserved{
+		SandboxId: id.String(), Generation: gen, Phase: string(nodeproto.SandboxPhaseRunning),
+		Address: recordedAddress(r.dataRoot, id), CommitRetrying: retrying,
+	}}})
 }
 
 // retryCommit runs one commit attempt until it succeeds, as commitWithRetry
@@ -137,7 +211,7 @@ func retryCommit(ctx context.Context, what string, log *slog.Logger, once func()
 }
 
 // commitOnce is one pass of node-protocol.md "Generation 提交".
-func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, target commitTarget) error {
+func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, target commitTarget, mode commitMode) error {
 	if target.root == "" {
 		return fmt.Errorf("%w: the containerd snapshot has no upperdir", errCommitFailed)
 	}
@@ -152,9 +226,10 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	if err != nil {
 		return err
 	}
-	scan, err := scanFilesystem(target.root, target.kind, target.exclude, table.Files)
-	if err != nil {
-		return fmt.Errorf("%w: scan %s: %w", errCommitFailed, target.root, err)
+	defer os.RemoveAll(stagingPath(r.dataRoot, id)) //nolint:errcheck // the next running commit clears it too
+	scan, from, err := r.takeFilesystem(id, target, table, mode)
+	if err != nil || from == "" {
+		return err
 	}
 	encoded, err := generation.Encode(scan.manifest)
 	if err != nil {
@@ -164,7 +239,7 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	if err := submitOutcome(err); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(target.root)
+	root, err := os.OpenRoot(from)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errCommitFailed, err)
 	}
@@ -172,11 +247,109 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	if err := r.uploadGeneration(ctx, root, ack, scan.objects, encoded); err != nil {
 		return err
 	}
-	pending := statTable{Generation: ack.GetUploadId(), Files: scan.files}
+	pending := statTable{Generation: ack.GetUploadId(), Files: scan.files, Manifest: manifestDigest(encoded)}
 	if err := writeStatTable(pendingPath, pending); err != nil {
 		return err
 	}
 	return r.finishCommit(ctx, tablePath, pendingPath, pending.Generation)
+}
+
+func manifestDigest(encoded []byte) string {
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+// takeFilesystem scans target into what this commit submits, and returns the
+// directory the changed files are read from: the target itself, or the
+// staging copy of a frozen container. A running commit returns no directory
+// when nothing changed since the last commit, or for a periodic round that
+// would copy more than noReflinkCopyCap under the freeze (runtime.md §16).
+func (r *Runtime) takeFilesystem(id uuid.UUID, target commitTarget, table statTable, mode commitMode) (fsScan, string, error) {
+	if mode == commitStopped {
+		scan, err := scanFilesystem(target.root, target.kind, target.exclude, table.Files)
+		if err != nil {
+			return fsScan{}, "", fmt.Errorf("%w: scan %s: %w", errCommitFailed, target.root, err)
+		}
+		return scan, target.root, nil
+	}
+	// Errors are retried: the Sandbox runs on, and its stop commits anyway.
+	start := time.Now()
+	scan, err := statFilesystem(target.root, target.kind, target.exclude, table.Files)
+	if err != nil {
+		return fsScan{}, "", fmt.Errorf("scan %s: %w", target.root, err)
+	}
+	if len(scan.stale) == 0 {
+		if encoded, err := generation.Encode(scan.manifest); err == nil && manifestDigest(encoded) == table.Manifest {
+			return fsScan{}, "", nil
+		}
+	}
+	from := target.root
+	if target.cgroup != "" {
+		scan, from, err = r.freezeAndStage(id, target, table.Files, scan, mode)
+	} else {
+		err = scan.hashStale(os.DirFS(from)) // Local: each file as it is when read
+	}
+	if err != nil || from == "" {
+		return fsScan{}, "", err
+	}
+	for path, record := range scan.files {
+		if record.Ctime > start.Add(-racyWindow).UnixNano() {
+			record.SHA256, record.Blocks = "", nil
+			scan.files[path] = record
+		}
+	}
+	return scan, from, nil
+}
+
+// freezeAndStage takes a running container's filesystem at one point in time
+// (runtime.md §16). pre is the scan before the freeze: its changed files are
+// written back first when they will be cloned, or decide a periodic round's
+// skip when copied. The freeze only rescans and copies the changed files to
+// staging; they are hashed after the thaw. No directory means skipped.
+func (r *Runtime) freezeAndStage(id uuid.UUID, target commitTarget, prev map[string]statRecord, pre fsScan, mode commitMode) (fsScan, string, error) {
+	staging := stagingPath(r.dataRoot, id)
+	if err := os.RemoveAll(staging); err != nil {
+		return fsScan{}, "", err
+	}
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return fsScan{}, "", err
+	}
+	var paths []string
+	var size int64
+	for _, i := range pre.stale {
+		e := pre.manifest.Entries[i]
+		paths = append(paths, filepath.Join(target.root, e.Path))
+		size += *e.Size
+	}
+	reflink := len(paths) > 0 && canReflink(paths[0], staging)
+	if reflink {
+		if err := fdatasyncFiles(paths); err != nil {
+			return fsScan{}, "", err
+		}
+	} else if mode == commitPeriodic && size > noReflinkCopyCap {
+		slog.Info("skip a periodic commit: too much to copy under the freeze without reflink", "sandbox_id", id, "bytes", size)
+		return fsScan{}, "", nil
+	}
+	thaw, err := freezeCgroup(target.cgroup)
+	if err != nil {
+		return fsScan{}, "", err
+	}
+	// #316: CommitSandbox seals the held Volumes here, inside the same freeze.
+	scan, err := statFilesystem(target.root, target.kind, target.exclude, prev)
+	if err == nil {
+		rels := make([]string, 0, len(scan.stale))
+		for _, i := range scan.stale {
+			rels = append(rels, scan.manifest.Entries[i].Path)
+		}
+		err = stageFiles(target.root, staging, rels, reflink)
+	}
+	if err := errors.Join(err, thaw()); err != nil {
+		return fsScan{}, "", err
+	}
+	if err := scan.hashStale(os.DirFS(staging)); err != nil {
+		return fsScan{}, "", err
+	}
+	return scan, staging, nil
 }
 
 // submitOutcome classifies a SubmitGeneration error: a refused holder, a

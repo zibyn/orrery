@@ -110,6 +110,9 @@ export ORRERY_TEST_PURGE_INTERVAL="${ORRERY_TEST_PURGE_INTERVAL:-1s}"
 # The Agents inherit it: a running Volume commits every 5s instead of 60s, so
 # the periodic-commit scenario does not wait out a minute.
 export ORRERY_TEST_VOLUME_COMMIT_INTERVAL="${ORRERY_TEST_VOLUME_COMMIT_INTERVAL:-5s}"
+# Likewise a ready Sandbox's filesystem every 5s instead of 5 minutes, so the
+# running-commit scenario sees a head before its Node is declared lost.
+export ORRERY_TEST_SANDBOX_COMMIT_INTERVAL="${ORRERY_TEST_SANDBOX_COMMIT_INTERVAL:-5s}"
 # The Gateway tests reach port subdomains with a Host header, so no DNS entry
 # is needed; only the domain the server signs into tickets matters.
 export ORRERY_APPS_DOMAIN="${ORRERY_APPS_DOMAIN:-apps.test}"

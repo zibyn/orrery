@@ -1,0 +1,258 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/generation"
+)
+
+// fakeCgroup plays the kernel's cgroup v2 freezer on a directory: once
+// cgroup.freeze reads 1 it runs onFreeze (the last writes before the tasks
+// stop) and then reports "frozen 1" in cgroup.events; 0 thaws it.
+func fakeCgroup(t *testing.T, onFreeze func()) (dir string, freezes *atomic.Int32) {
+	t.Helper()
+	dir = t.TempDir()
+	freezes = &atomic.Int32{}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 1\nfrozen 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	t.Cleanup(func() { close(done); <-stopped })
+	go func() {
+		defer close(stopped)
+		frozen := false
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(100 * time.Microsecond):
+			}
+			want, _ := os.ReadFile(filepath.Join(dir, "cgroup.freeze"))
+			switch strings.TrimSpace(string(want)) {
+			case "1":
+				if !frozen {
+					if onFreeze != nil {
+						onFreeze()
+					}
+					freezes.Add(1)
+					frozen = true
+					os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 1\nfrozen 1\n"), 0o644) //nolint:errcheck // test kernel
+				}
+			case "0":
+				if frozen {
+					frozen = false
+					os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 1\nfrozen 0\n"), 0o644) //nolint:errcheck // test kernel
+				}
+			}
+		}
+	}()
+	return dir, freezes
+}
+
+// runningDriver is a running Sandbox whose filesystem is target.
+type runningDriver struct {
+	runtimeDriver
+	target   commitTarget
+	stopping chan struct{} // closed when the Runtime is told to stop
+}
+
+func (d *runningDriver) commitTarget(context.Context, uuid.UUID) (commitTarget, bool, error) {
+	return d.target, true, nil
+}
+
+func (d *runningDriver) stopSandbox(context.Context, uuid.UUID) error {
+	close(d.stopping)
+	return nil
+}
+
+func newRunningRuntime(t *testing.T, target commitTarget) (*Runtime, *fakeGenerationNode, chan *nodev1.SandboxObserved) {
+	t.Helper()
+	f := newFakeGenerationNode(t)
+	rt := newRuntime(ProviderContainerd, t.TempDir(), "node")
+	rt.driver = &runningDriver{target: target, stopping: make(chan struct{})}
+	observed := make(chan *nodev1.SandboxObserved, 10)
+	rt.connect(f, func(msg *nodev1.AgentMessage) {
+		if obs := msg.GetSandboxObserved(); obs != nil {
+			observed <- obs
+		}
+	})
+	return rt, f, observed
+}
+
+func (f *fakeGenerationNode) headManifest(t *testing.T) map[string]generation.Entry {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := generation.Decode(f.manifests[f.head])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entriesByPath(m)
+}
+
+// A running commit freezes the cgroup only to scan and stage: it commits the
+// filesystem as it was at the freeze, the upload starts after the thaw, and
+// what is written after the thaw waits for the next commit (runtime.md §16).
+func TestRunningCommitTakesTheFilesystemAtTheFreeze(t *testing.T) {
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "before", 0o644)
+	writeTestFile(t, filepath.Join(upper, "workspace/keep"), "keep", 0o644)
+	var once sync.Once
+	cgroup, _ := fakeCgroup(t, func() {
+		once.Do(func() { writeTestFile(t, filepath.Join(upper, "workspace/a"), "at-freeze", 0o644) })
+	})
+	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
+	thawedAtSubmit := true
+	f.onSubmit = func() {
+		state, _ := os.ReadFile(filepath.Join(cgroup, "cgroup.freeze"))
+		thawedAtSubmit = thawedAtSubmit && strings.TrimSpace(string(state)) == "0"
+		writeTestFile(t, filepath.Join(upper, "workspace/a"), "after-the-thaw", 0o644)
+		writeTestFile(t, filepath.Join(upper, "workspace/late"), "late", 0o644)
+	}
+	id := uuid.New()
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if !thawedAtSubmit {
+		t.Fatal("the Sandbox was still frozen when the upload began")
+	}
+	got := f.headManifest(t)
+	if e := got["workspace/a"]; e.SHA256 != digestOf("at-freeze") || string(f.objects[e.SHA256]) != "at-freeze" {
+		t.Fatalf("a = %+v, stored %q; want the content at the freeze", e, f.objects[e.SHA256])
+	}
+	if _, ok := got["workspace/late"]; ok {
+		t.Fatal("a file written after the thaw was committed")
+	}
+
+	f.onSubmit = nil
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	got = f.headManifest(t)
+	if got["workspace/a"].SHA256 != digestOf("after-the-thaw") || got["workspace/late"].SHA256 != digestOf("late") {
+		t.Fatalf("the next commit missed the writes after the thaw: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(sandboxPath(rt.dataRoot, id), "staging")); !os.IsNotExist(err) {
+		t.Fatalf("staging outlived the commit: %v", err)
+	}
+}
+
+// A StopSandbox that arrives while a periodic commit uploads waits for it,
+// then commits what was written since: two commits, the stop's on top of the
+// periodic one, and gone only after both (runtime.md §16).
+func TestStopWaitsForTheRunningCommit(t *testing.T) {
+	closeRacyWindow(t)
+	old := sandboxCommitInterval
+	sandboxCommitInterval = time.Millisecond
+	t.Cleanup(func() { sandboxCommitInterval = old })
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	cgroup, _ := fakeCgroup(t, nil)
+	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
+	stopping := rt.driver.(*runningDriver).stopping
+	submitting := make(chan struct{})
+	f.onSubmit = func() {
+		f.onSubmit = nil
+		close(submitting)
+		<-stopping
+		writeTestFile(t, filepath.Join(upper, "workspace/b"), "b", 0o644)
+		time.Sleep(20 * time.Millisecond) // the stop is waiting now
+	}
+	id := uuid.New()
+	rt.startRunningCommits(id, 2)
+	<-submitting
+	observed := stopAndObserve(t, rt, id, 2)
+	for _, want := range []string{"committing", "gone"} {
+		select {
+		case obs := <-observed:
+			if obs.GetPhase() != want {
+				t.Fatalf("phase = %q, want %q", obs.GetPhase(), want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %s", want)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.submitted) != 2 || f.bases[0] != "" || f.bases[1] == "" {
+		t.Fatalf("submits %v on bases %q; want the periodic commit, then the stop's on it", f.submitted, f.bases)
+	}
+	if got := f.submitted[1]; len(got) != 1 || got[0] != digestOf("b") {
+		t.Fatalf("the stop submitted %v, want only b", got)
+	}
+}
+
+func closeRacyWindow(t *testing.T) {
+	old := racyWindow
+	racyWindow = 0
+	t.Cleanup(func() { racyWindow = old })
+}
+
+// A periodic commit with nothing changed since the last commit neither
+// freezes nor submits; a change the stat table cannot see (an empty
+// directory) still commits (runtime.md §16).
+func TestRunningCommitSkipsAnUnchangedFilesystem(t *testing.T) {
+	closeRacyWindow(t)
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	cgroup, freezes := fakeCgroup(t, nil)
+	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
+	id := uuid.New()
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.submitted) != 1 || freezes.Load() != 1 {
+		t.Fatalf("unchanged round: %d submits, %d freezes; want 1, 1", len(f.submitted), freezes.Load())
+	}
+	if err := os.Mkdir(filepath.Join(upper, "workspace/empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.headManifest(t)["workspace/empty"]; !ok || len(f.submitted) != 2 {
+		t.Fatalf("a new empty directory was not committed (%d submits)", len(f.submitted))
+	}
+}
+
+// Without reflink, a periodic round that would copy more than the cap under
+// the freeze is skipped; a requested commit takes it anyway (runtime.md §16).
+func TestPeriodicCommitSkipsACopyOverTheCap(t *testing.T) {
+	old := noReflinkCopyCap
+	noReflinkCopyCap = 4
+	t.Cleanup(func() { noReflinkCopyCap = old })
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/big"), "more than four", 0o644)
+	if canReflink(filepath.Join(upper, "workspace/big"), t.TempDir()) {
+		t.Skip("the temp filesystem clones; the cap does not apply")
+	}
+	cgroup, freezes := fakeCgroup(t, nil)
+	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
+	id := uuid.New()
+	if err := rt.commitRunning(context.Background(), id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.submitted) != 0 || freezes.Load() != 0 {
+		t.Fatalf("over the cap: %d submits, %d freezes; want none", len(f.submitted), freezes.Load())
+	}
+	if err := rt.commitRunning(context.Background(), id, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.headManifest(t)["workspace/big"].SHA256 != digestOf("more than four") {
+		t.Fatal("the requested commit did not take the file")
+	}
+}

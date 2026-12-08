@@ -524,6 +524,14 @@ UPDATE sandboxes
 SET conditions = $3, updated_at = now()
 WHERE id = $1 AND generation = $2 AND state <> 'deleted';
 
+-- SetReadySandboxConditions is the condition set of a ready Sandbox whose
+-- running commit is retried: commit_stalled, or NULL again (runtime.md §16).
+-- name: SetReadySandboxConditions :execrows
+UPDATE sandboxes
+SET conditions = $3, updated_at = now()
+WHERE id = $1 AND generation = $2 AND state = 'ready'
+  AND conditions IS DISTINCT FROM $3;
+
 -- name: MarkSandboxRuntimeLost :execrows
 UPDATE sandboxes
 SET state = 'stopped', cause = $3, conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now()
