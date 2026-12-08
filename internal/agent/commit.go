@@ -165,8 +165,9 @@ func (r *Runtime) commitSandbox(ctx context.Context, id uuid.UUID, gen, request 
 	lock := r.commitLock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	// shortcut: kept in memory, so after an Agent restart a redelivered
-	// request commits again; an unchanged Sandbox makes that a cheap scan.
+	// shortcut: the last request committed is kept in memory, so after an
+	// Agent restart a redelivered request commits again, persist it beside
+	// the stat table if those extra freezes and commits show up.
 	if done, ok := r.commitRequests.Load(id); ok && done.(int64) >= request {
 		return nil
 	}

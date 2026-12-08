@@ -34,7 +34,8 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	// shortcut: only the last keyed request's key is kept, so replaying an
-	// older key requests another commit; a per-request table would fix it.
+	// older key requests another commit, keep a key per request in its own
+	// table if clients replay keys older than their last.
 	replay := func(sb store.Sandbox) bool {
 		return key != nil && sb.CommitIdempotencyKey != nil && *sb.CommitIdempotencyKey == *key
 	}

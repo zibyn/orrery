@@ -293,8 +293,10 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed) error {
 	if s.Upload != "" {
 		// A commit whose reply was lost: retry it before building on it.
-		// shortcut: the reseal is taken now, after CommitSandbox's freeze;
-		// rare (a lost reply), and the Volume is still committed whole.
+		// shortcut: after a lost reply CommitSandbox's Volume is resealed here,
+		// after its freeze, so it is committed whole but later than the
+		// filesystem, finish the lost commit before the freeze if a workload
+		// needs the two at one point in time even then.
 		var err error
 		if err := r.finishVolumeCommit(ctx, volume, s.Upload, s.UploadSeq); err != nil && !errors.Is(err, errUploadRefused) {
 			return err
