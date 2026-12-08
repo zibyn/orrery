@@ -3,6 +3,7 @@
 # a passing PR run:
 #   gh run view <run> --log | grep -oE -- '--- (PASS|FAIL|SKIP): Test[^ /]+ \([0-9.]+s\)' |
 #     sed -E 's/^--- \w+: (\S+) \(([0-9.]+)s\)/\1 \2/' | awk '{printf "%s %d\n", $1, $2+0.5}' | LC_ALL=C sort -k2,2nr -k1,1
+TestVolumePOSIXConformance 105
 TestEgressRules 52
 TestUnavailableVersionRecovers 45
 TestNodeUnreachableLost 40
