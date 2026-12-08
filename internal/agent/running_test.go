@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,9 +150,10 @@ func TestRunningCommitTakesTheFilesystemAtTheFreeze(t *testing.T) {
 	}
 }
 
-// A StopSandbox that arrives while a periodic commit uploads waits for it,
-// then commits what was written since: two commits, the stop's on top of the
-// periodic one, and gone only after both (runtime.md §16).
+// A StopSandbox that arrives while a periodic commit uploads lets it finish
+// before the Runtime stops, then commits what was written since: two
+// commits, the stop's on top of the periodic one, and gone only after both
+// (runtime.md §16).
 func TestStopWaitsForTheRunningCommit(t *testing.T) {
 	closeRacyWindow(t)
 	old := sandboxCommitInterval
@@ -163,12 +165,17 @@ func TestStopWaitsForTheRunningCommit(t *testing.T) {
 	rt, f, _ := newRunningRuntime(t, commitTarget{root: upper, kind: generation.KindDiff, cgroup: cgroup})
 	stopping := rt.driver.(*runningDriver).stopping
 	submitting := make(chan struct{})
+	var stoppedEarly atomic.Bool
 	f.onSubmit = func() {
 		f.onSubmit = nil
 		close(submitting)
-		<-stopping
+		time.Sleep(50 * time.Millisecond) // the stop has arrived and waits now
+		select {
+		case <-stopping:
+			stoppedEarly.Store(true)
+		default:
+		}
 		writeTestFile(t, filepath.Join(upper, "workspace/b"), "b", 0o644)
-		time.Sleep(20 * time.Millisecond) // the stop is waiting now
 	}
 	id := uuid.New()
 	rt.startRunningCommits(id, 2)
@@ -183,6 +190,9 @@ func TestStopWaitsForTheRunningCommit(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no %s", want)
 		}
+	}
+	if stoppedEarly.Load() {
+		t.Fatal("the Runtime was stopped while the running commit was in hand")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -355,6 +365,45 @@ func TestCommitSandboxRefusesAStoppedSandbox(t *testing.T) {
 	}
 	if len(f.submitted) != 0 {
 		t.Fatalf("%d submits, want none", len(f.submitted))
+	}
+}
+
+// A StopSandbox ends a CommitSandbox's retries after the attempt in hand:
+// the stop's commit covers the request, and the stop does not wait for the
+// store to come back before it stops the Runtime.
+func TestStopEndsARequestedCommitsRetries(t *testing.T) {
+	fastCommitRetries(t)
+	upper := t.TempDir()
+	writeTestFile(t, filepath.Join(upper, "workspace/a"), "a", 0o644)
+	rt, f, _, _, id := commitSandboxRuntime(t, upper)
+	rt.startRunningCommits(id, 1)
+	f.mu.Lock()
+	f.unavailable = math.MaxInt
+	f.mu.Unlock()
+	requested := make(chan error, 1)
+	go func() { requested <- rt.commitSandbox(context.Background(), id, 1, 1) }()
+	time.Sleep(20 * time.Millisecond) // retrying now
+	observed := stopAndObserve(t, rt, id, 1)
+	select {
+	case <-rt.driver.(*runningDriver).stopping:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop waited on the requested commit's retries")
+	}
+	f.mu.Lock()
+	f.unavailable = 0
+	f.mu.Unlock()
+	select {
+	case err := <-requested:
+		if err == nil {
+			t.Fatal("the requested commit succeeded after the stop")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the requested commit is still retrying")
+	}
+	for obs := range observed {
+		if obs.GetPhase() == "gone" {
+			break
+		}
 	}
 }
 

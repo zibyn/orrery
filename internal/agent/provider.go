@@ -102,14 +102,16 @@ type sandboxReport func(phase nodeproto.SandboxPhase, cause string, retrying boo
 // the last command a Node sees for a stopped or deleted Sandbox, and a
 // restart mounts them again. Callers serialize it per Sandbox.
 func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generation int64, report sandboxReport) error {
-	if err := r.driver.stopSandbox(ctx, sandboxID); err != nil {
-		return err
-	}
-	// A running commit in hand finishes first (runtime.md §16).
+	// A running commit in hand finishes before the Runtime stops; a
+	// CommitSandbox retries no more, as this stop's commit covers it
+	// (runtime.md §16).
 	r.stopRunningCommits(sandboxID)
 	lock := r.commitLock(sandboxID)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := r.driver.stopSandbox(ctx, sandboxID); err != nil {
+		return err
+	}
 	r.releaseResources(ctx, sandboxID)
 	// Volumes first: their holds end with this stop (runtime.md §17).
 	if len(readVolumeRecord(r.dataRoot, sandboxID)) > 0 {

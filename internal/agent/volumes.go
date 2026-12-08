@@ -159,6 +159,7 @@ type runningLoops struct {
 }
 
 type runningLoop struct {
+	ctx    context.Context // ends with the stop, as does a CommitSandbox's retrying
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -170,7 +171,7 @@ func (r *Runtime) startRunningCommits(id uuid.UUID, generation int64) {
 	r.stopRunningCommits(id)
 	volumes := readVolumeRecord(r.dataRoot, id)
 	loopCtx, cancel := context.WithCancel(context.Background())
-	loop := runningLoop{cancel: cancel, done: make(chan struct{})}
+	loop := runningLoop{ctx: loopCtx, cancel: cancel, done: make(chan struct{})}
 	r.runningLoops.mu.Lock()
 	if r.runningLoops.loops == nil {
 		r.runningLoops.loops = map[string]runningLoop{}

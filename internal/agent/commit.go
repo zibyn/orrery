@@ -151,6 +151,16 @@ func (r *Runtime) commitRunning(ctx context.Context, id uuid.UUID, gen int64, pe
 // request no newer than one already committed is answered at once; one that
 // arrives during another commit waits for it and commits again.
 func (r *Runtime) commitSandbox(ctx context.Context, id uuid.UUID, gen, request int64) error {
+	// A stop ends the retries: its own commit covers the request.
+	r.runningLoops.mu.Lock()
+	loop, looping := r.runningLoops.loops[id.String()]
+	r.runningLoops.mu.Unlock()
+	if looping {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(loop.ctx, cancel)()
+	}
 	lock := r.commitLock(id)
 	lock.Lock()
 	defer lock.Unlock()
