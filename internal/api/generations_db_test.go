@@ -114,6 +114,8 @@ type generationFixture struct {
 	node    store.Node
 	user    uuid.UUID
 	sandbox uuid.UUID
+	// lastBody is the last requestCommit response.
+	lastBody string
 }
 
 func newGenerationFixture(t *testing.T) *generationFixture {

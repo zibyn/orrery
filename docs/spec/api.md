@@ -86,7 +86,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 | `GET /sandboxes/{id}` | 支持 `?wait_for=` |
 | `DELETE /sandboxes/{id}` | 先取消正在跑的 Exec，再删除；它的 Generation 和上次运行它的 Node 上的缓存一并删除（`DropSandboxDisk`），持有的卷随之释放 |
 | `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（ADR-0012、`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
-| `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
+| `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`；它所在 Node 的 Agent 协议 minor 低于 8（不认识 `CommitSandbox`）时也返回 `409`，detail 说明须先升级这台 Node 的 Agent，`commit_requested` 不增加（`node-protocol.md`）。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
 | `POST /sandboxes/{id}/start` · `POST /sandboxes/{id}/stop` | `start` 重新进入 `pending` |
 | `POST /sandboxes/{id}/execs` · `GET /sandboxes/{id}/execs` | 见 §4 |
 | `/sandboxes/{id}/files/...` | 见 §5 |

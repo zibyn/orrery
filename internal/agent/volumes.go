@@ -23,21 +23,27 @@ import (
 )
 
 // volumeCommitInterval is how often a dirty Volume is committed while its
-// Sandbox runs (runtime.md §17). A var so tests are fast;
-// ORRERY_TEST_VOLUME_COMMIT_INTERVAL is the e2e hook, never deployment config.
-var volumeCommitInterval = func() time.Duration {
-	if d, err := time.ParseDuration(os.Getenv("ORRERY_TEST_VOLUME_COMMIT_INTERVAL")); err == nil && d > 0 {
+// Sandbox runs (runtime.md §17), and sandboxCommitInterval its filesystem
+// (defaults.md「Sandbox 文件系统运行中提交间隔」). Vars so tests are fast; the
+// ORRERY_TEST_* variables are e2e hooks, never deployment config.
+var (
+	volumeCommitInterval  = testInterval("ORRERY_TEST_VOLUME_COMMIT_INTERVAL", 60*time.Second)
+	sandboxCommitInterval = testInterval("ORRERY_TEST_SANDBOX_COMMIT_INTERVAL", 5*time.Minute)
+)
+
+func testInterval(env string, fallback time.Duration) time.Duration {
+	if d, err := time.ParseDuration(os.Getenv(env)); err == nil && d > 0 {
 		return d
 	}
-	return 60 * time.Second
-}()
+	return fallback
+}
 
 // volumeMounter is orrery-resourcefs's writable side as the Agent drives
 // it; tests fake it.
 type volumeMounter interface {
 	MountVolume(ctx context.Context, volume, head string) error
 	UnmountVolume(ctx context.Context, volume string) error
-	SealVolume(ctx context.Context, volume string) (resourcefs.Sealed, error)
+	SealVolume(ctx context.Context, volume string, taken func()) (resourcefs.Sealed, error)
 	SetVolumeUpload(ctx context.Context, volume, upload string, seq uint64) error
 	VolumeCommitted(ctx context.Context, volume, generation string, seq uint64) error
 }
@@ -146,71 +152,103 @@ func (r *Runtime) volumeBindMounts(volumes []volumeMount) []specs.Mount {
 	return mounts
 }
 
-// volumeLoops are the running Sandboxes' periodic Volume commits.
-type volumeLoops struct {
+// runningLoops are the running Sandboxes' periodic commits.
+type runningLoops struct {
 	mu    sync.Mutex
-	loops map[string]volumeLoop
+	loops map[string]runningLoop
 }
 
-type volumeLoop struct {
+type runningLoop struct {
+	ctx    context.Context // ends with the stop, as does a CommitSandbox's retrying
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-// startVolumeCommits commits the Sandbox's dirty Volumes every
-// volumeCommitInterval until stopVolumeCommits.
-func (r *Runtime) startVolumeCommits(id uuid.UUID, generation int64) {
+// startRunningCommits commits the Sandbox's filesystem every
+// sandboxCommitInterval and its dirty Volumes every volumeCommitInterval
+// until stopRunningCommits (runtime.md §16, §17).
+func (r *Runtime) startRunningCommits(id uuid.UUID, generation int64) {
+	r.stopRunningCommits(id)
 	volumes := readVolumeRecord(r.dataRoot, id)
-	if len(volumes) == 0 {
-		return
+	loopCtx, cancel := context.WithCancel(context.Background())
+	loop := runningLoop{ctx: loopCtx, cancel: cancel, done: make(chan struct{})}
+	r.runningLoops.mu.Lock()
+	if r.runningLoops.loops == nil {
+		r.runningLoops.loops = map[string]runningLoop{}
 	}
-	r.stopVolumeCommits(id)
-	ctx, cancel := context.WithCancel(context.Background())
-	loop := volumeLoop{cancel: cancel, done: make(chan struct{})}
-	r.volumeLoops.mu.Lock()
-	if r.volumeLoops.loops == nil {
-		r.volumeLoops.loops = map[string]volumeLoop{}
-	}
-	r.volumeLoops.loops[id.String()] = loop
-	r.volumeLoops.mu.Unlock()
+	r.runningLoops.loops[id.String()] = loop
+	r.runningLoops.mu.Unlock()
 	go func() {
 		defer close(loop.done)
-		ticker := time.NewTicker(volumeCommitInterval)
-		defer ticker.Stop()
+		filesystem := time.NewTicker(sandboxCommitInterval)
+		defer filesystem.Stop()
+		var volumeTicks <-chan time.Time
+		if len(volumes) > 0 {
+			ticker := time.NewTicker(volumeCommitInterval)
+			defer ticker.Stop()
+			volumeTicks = ticker.C
+		}
 		for {
 			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			for _, v := range volumes {
-				if err := r.commitVolumeOnce(ctx, generation, v.ID); err != nil && ctx.Err() == nil {
-					slog.Warn("periodic Volume commit", "sandbox_id", id, "volume_id", v.ID, "error", err)
+			case <-loopCtx.Done():
+			case <-filesystem.C:
+				if loopCtx.Err() == nil {
+					if err := r.commitRunning(loopCtx, id, generation, commitPeriodic); err != nil && loopCtx.Err() == nil {
+						slog.Warn("periodic Sandbox filesystem commit", "sandbox_id", id, "error", err)
+					}
 				}
+			case <-volumeTicks:
+				r.commitVolumesRunning(loopCtx, id, generation, volumes)
+			}
+			if loopCtx.Err() != nil {
+				return
 			}
 		}
 	}()
 }
 
-// stopVolumeCommits ends the periodic loop and waits for a commit in hand.
-func (r *Runtime) stopVolumeCommits(id uuid.UUID) {
-	r.volumeLoops.mu.Lock()
-	loop, ok := r.volumeLoops.loops[id.String()]
-	delete(r.volumeLoops.loops, id.String())
-	r.volumeLoops.mu.Unlock()
+func (r *Runtime) commitVolumesRunning(ctx context.Context, id uuid.UUID, generation int64, volumes []volumeMount) {
+	lock := r.commitLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	for _, v := range volumes {
+		if err := r.commitVolumeOnce(ctx, generation, v.ID); err != nil && ctx.Err() == nil {
+			slog.Warn("periodic Volume commit", "sandbox_id", id, "volume_id", v.ID, "error", err)
+		}
+	}
+}
+
+// stopRunningCommits ends the periodic loop and waits for the commit in hand:
+// a filesystem commit's attempt finishes, a Volume commit is canceled.
+func (r *Runtime) stopRunningCommits(id uuid.UUID) {
+	r.runningLoops.mu.Lock()
+	loop, ok := r.runningLoops.loops[id.String()]
+	delete(r.runningLoops.loops, id.String())
+	r.runningLoops.mu.Unlock()
 	if ok {
 		loop.cancel()
 		<-loop.done
 	}
 }
 
-// resumeVolumeCommits restarts the loops of Sandboxes adopted after an
-// Agent restart.
-func (r *Runtime) resumeVolumeCommits() {
+// resumeRunningCommits restarts the loops of Sandboxes adopted after an
+// Agent restart or reconnect, thawing a cgroup the previous Agent died with
+// frozen; one a running commit holds is that commit's to thaw.
+func (r *Runtime) resumeRunningCommits(ctx context.Context) {
 	for id, generation := range r.managedSnapshot() {
-		if sandboxID, err := uuid.Parse(id); err == nil {
-			r.startVolumeCommits(sandboxID, generation)
+		sandboxID, err := uuid.Parse(id)
+		if err != nil {
+			continue
 		}
+		if lock := r.commitLock(sandboxID); lock.TryLock() {
+			if target, ok, err := r.driver.commitTarget(ctx, sandboxID); err == nil && ok && target.cgroup != "" {
+				if err := thawCgroup(target.cgroup); err != nil {
+					slog.Warn("thaw the Sandbox cgroup", "sandbox_id", sandboxID, "error", err)
+				}
+			}
+			lock.Unlock()
+		}
+		r.startRunningCommits(sandboxID, generation)
 	}
 }
 
@@ -244,16 +282,26 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 	if r.client == nil {
 		return errors.New("the Node is not connected")
 	}
-	s, err := r.volumes.SealVolume(ctx, volume)
+	s, err := r.volumes.SealVolume(ctx, volume, nil)
 	if err != nil {
 		return err
 	}
+	return r.submitVolume(ctx, gen, volume, s)
+}
+
+// submitVolume uploads a seal and makes it the Volume's head.
+func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed) error {
 	if s.Upload != "" {
 		// A commit whose reply was lost: retry it before building on it.
+		// shortcut: after a lost reply CommitSandbox's Volume is resealed here,
+		// after its freeze, so it is committed whole but later than the
+		// filesystem, finish the lost commit before the freeze if a workload
+		// needs the two at one point in time even then.
+		var err error
 		if err := r.finishVolumeCommit(ctx, volume, s.Upload, s.UploadSeq); err != nil && !errors.Is(err, errUploadRefused) {
 			return err
 		}
-		if s, err = r.volumes.SealVolume(ctx, volume); err != nil {
+		if s, err = r.volumes.SealVolume(ctx, volume, nil); err != nil {
 			return err
 		}
 	}

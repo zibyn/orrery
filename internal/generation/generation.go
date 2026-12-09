@@ -1,7 +1,7 @@
 // Package generation defines the Generation manifest: the immutable committed
 // state of a Sandbox's filesystem or of a Volume (ADR-0031). It extends the
 // Resource manifest (internal/manifest, ADR-0012) with full mode, owner,
-// mtime, extended attributes, hard links, and the overlay whiteouts and
+// mtime, extended attributes, hard links, FIFOs, and the overlay whiteouts and
 // opaque directories a diff uses to delete from its SnapshotVersion. Content
 // uses ADR-0030's layout: one CAS object up to 4 MiB, 4 MiB blocks beyond.
 package generation
@@ -29,6 +29,8 @@ const (
 	TypeHardlink = "hardlink"
 	// TypeWhiteout deletes Path from the lower layer (diff only).
 	TypeWhiteout = "whiteout"
+	// TypeFIFO is a named pipe: mode, owner, mtime and xattrs, no content.
+	TypeFIFO = "fifo"
 )
 
 // Manifest is {"kind":..., "entries":[...]}, entries sorted by path once
@@ -130,6 +132,11 @@ func validateEntry(kind string, e Entry) error {
 		}
 		// Validate the path through manifest's rules on a stand-in dir.
 		return manifest.ValidateEntry(manifest.Entry{Path: e.Path, Type: manifest.TypeDir})
+	case TypeFIFO:
+		// A FIFO carries what a dir does: no content, no target.
+		stand := e.Entry
+		stand.Type = manifest.TypeDir
+		return manifest.ValidateEntry(stand)
 	}
 	if err := manifest.ValidateEntry(e.Entry); err != nil {
 		return err

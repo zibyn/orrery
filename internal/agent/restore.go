@@ -171,6 +171,10 @@ func restoreTree(root string, m generation.Manifest, src contentSource) (map[str
 			if err := os.Symlink(e.Target, p); err != nil {
 				return nil, err
 			}
+		case generation.TypeFIFO:
+			if err := unix.Mkfifo(p, 0o600); err != nil {
+				return nil, err
+			}
 		case generation.TypeWhiteout:
 			if err := unix.Mknod(p, unix.S_IFCHR, 0); err != nil {
 				return nil, fmt.Errorf("whiteout %s: %w", e.Path, err)
@@ -194,7 +198,7 @@ func restoreTree(root string, m generation.Manifest, src contentSource) (map[str
 				return nil, fmt.Errorf("opaque %s: %w", e.Path, err)
 			}
 		}
-		if e.Type == manifest.TypeFile {
+		if e.Type == manifest.TypeFile || e.Type == generation.TypeFIFO {
 			// After chown, which clears setuid and setgid.
 			if err := os.Chmod(p, fileMode(e.Mode)); err != nil {
 				return nil, err

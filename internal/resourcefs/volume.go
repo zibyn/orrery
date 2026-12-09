@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,12 +38,9 @@ import (
 // handles carry nothing, so a successor process takes the mount over from a
 // serialized copy (ADR-0030's handover).
 
-// Inode types beyond the Generation's: FIFOs and sockets work inside a
+// typeSocket is an inode type beyond the Generation's: sockets work inside a
 // session but are not committed, as the upperdir scanner skips them.
-const (
-	typeFIFO   = "fifo"
-	typeSocket = "socket"
-)
+const typeSocket = "socket"
 
 // volumeTTL is the kernel's entry and attribute cache lifetime. Every change
 // comes through the kernel, so it could be longer; it costs little (spike).
@@ -158,6 +156,7 @@ type volumeFS struct {
 	st     volumeState
 	freed  map[uint64]*vnode // freed under treeMu; unlockTree drops their files
 	paused bool              // handed to a successor: commands answer ErrHandedOver
+	wal    *volumeLog        // the metadata log (volume_wal.go)
 }
 
 func volumeMountDir(dir string) string { return filepath.Join(dir, "mnt") }
@@ -175,8 +174,9 @@ func (f *volumeFS) String() string { return "orrery-resourcefs-volume" }
 func now() int64 { return time.Now().UnixNano() }
 
 // newVolumeFS lays out a Volume's head Generation (an empty tree before the
-// first commit) over a fresh state directory: what a crashed daemon left is
-// uncommitted and lost (runtime.md §17).
+// first commit) over a fresh state directory and starts its metadata log.
+// What a crashed daemon left is replayed instead (replayVolumeFS) unless the
+// mount is not kept.
 func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log *slog.Logger) (*volumeFS, error) {
 	for _, sub := range []string{"data", "objects"} {
 		if err := os.RemoveAll(filepath.Join(dir, sub)); err != nil {
@@ -187,14 +187,24 @@ func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log 
 		}
 	}
 	os.Remove(volumeStatePath(dir)) //nolint:errcheck // a stale handover copy
+	st := volumeState{Volume: volume, Base: base}
+	st.Nodes, st.NextIno = layOut(m.Entries, nil)
+	f := &volumeFS{RawFileSystem: fuse.NewDefaultRawFileSystem(), dir: dir, store: s, log: log, st: st}
+	if err := f.startLog(); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// layOut lays tree entries out as inodes under a fresh root: entry i
+// gets inos[i], or the next number when inos is nil.
+func layOut(entries []generation.Entry, inos []uint64) (map[uint64]*vnode, uint64) {
 	t := now()
-	st := volumeState{Volume: volume, Base: base, Nodes: map[uint64]*vnode{
-		rootID: {Type: manifest.TypeDir, Mode: 0o777, Mtime: t, Ctime: t, Nlink: 2},
-	}}
+	nodes := map[uint64]*vnode{rootID: {Type: manifest.TypeDir, Mode: 0o777, Mtime: t, Ctime: t, Nlink: 2}}
 	ids := map[string]uint64{"": rootID}
-	st.NextIno = rootID + 1
+	next := uint64(rootID + 1)
 	var links []generation.Entry
-	for _, e := range m.Entries {
+	for i, e := range entries {
 		if e.Type == generation.TypeWhiteout {
 			continue
 		}
@@ -202,7 +212,7 @@ func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log 
 		if cut := strings.LastIndexByte(e.Path, '/'); cut >= 0 {
 			parentPath, name = e.Path[:cut], e.Path[cut+1:]
 		}
-		parent := st.Nodes[ids[parentPath]]
+		parent := nodes[ids[parentPath]]
 		if e.Type == generation.TypeHardlink {
 			links = append(links, e)
 			continue
@@ -216,9 +226,12 @@ func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log 
 			n.Nlink = 2
 			parent.Nlink++
 		}
-		ino := st.NextIno
-		st.NextIno++
-		st.Nodes[ino] = n
+		ino := next
+		if inos != nil {
+			ino = inos[i]
+		}
+		next = max(next, ino+1)
+		nodes[ino] = n
 		ids[e.Path] = ino
 		parent.addKid(name, ino)
 	}
@@ -228,13 +241,15 @@ func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log 
 			parentPath, name = e.Path[:cut], e.Path[cut+1:]
 		}
 		ino := ids[e.Target]
-		st.Nodes[ino].Nlink++
-		st.Nodes[ids[parentPath]].addKid(name, ino)
+		nodes[ino].Nlink++
+		nodes[ids[parentPath]].addKid(name, ino)
 	}
-	return &volumeFS{RawFileSystem: fuse.NewDefaultRawFileSystem(), dir: dir, store: s, log: log, st: st}, nil
+	return nodes, next
 }
 
-// loadVolumeFS rebuilds a mount from the state its predecessor wrote.
+// loadVolumeFS rebuilds a mount from the state its predecessor wrote. It
+// appends to the predecessor's log, or starts one if the predecessor kept
+// none (it predates the log).
 func loadVolumeFS(dir string, s *store, log *slog.Logger) (*volumeFS, error) {
 	data, err := os.ReadFile(volumeStatePath(dir))
 	if err != nil {
@@ -244,7 +259,14 @@ func loadVolumeFS(dir string, s *store, log *slog.Logger) (*volumeFS, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil, fmt.Errorf("decode Volume state: %w", err)
 	}
-	return &volumeFS{RawFileSystem: fuse.NewDefaultRawFileSystem(), dir: dir, store: s, log: log, st: st}, nil
+	f := &volumeFS{RawFileSystem: fuse.NewDefaultRawFileSystem(), dir: dir, store: s, log: log, st: st}
+	if f.wal, err = openLog(dir); errors.Is(err, errNoLog) || errors.Is(err, fs.ErrNotExist) {
+		err = f.startLog()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // pause stops command access and writes the state for a successor. The
@@ -253,6 +275,9 @@ func loadVolumeFS(dir string, s *store, log *slog.Logger) (*volumeFS, error) {
 func (f *volumeFS) pause() error {
 	f.sealMu.Lock()
 	defer f.sealMu.Unlock()
+	// The successor never learns of freed inodes: their files go now, or stay
+	// until the Volume's directory does.
+	f.flushLog() //nolint:errcheck // the handover needs no flush
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	data, err := json.Marshal(f.st)
@@ -291,7 +316,11 @@ func (f *volumeFS) resume() {
 // exclusively.
 func (f *volumeFS) openLocal(ino uint64, n *vnode) (*os.File, error) {
 	if n.file == nil {
-		file, err := os.OpenFile(f.dataPath(ino), os.O_RDWR|os.O_CREATE, 0o600)
+		file, err := os.OpenFile(f.dataPath(ino), os.O_RDWR, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			file, err = os.OpenFile(f.dataPath(ino), os.O_RDWR|os.O_CREATE, 0o600)
+			f.wal.dataChanged()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -372,13 +401,38 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 	f.treeMu.Lock()
 	local, entry := n.Local, contentEntry(n)
 	f.treeMu.Unlock()
-	file, err := f.openLocal(ino, n)
-	if err != nil || local {
+	if local {
+		_, err := f.openLocal(ino, n)
 		return err
 	}
-	if err := file.Truncate(0); err != nil {
+	// The copy becomes data/<ino> only once durable: a replay takes that file
+	// as the content (volume_wal.go).
+	file, err := os.CreateTemp(filepath.Join(f.dir, "data"), ".tmp-")
+	if err != nil {
 		return err
 	}
+	defer os.Remove(file.Name()) //nolint:errcheck // gone after the rename
+	err = f.fillCopy(file, entry, limit)
+	if err == nil {
+		err = os.Rename(file.Name(), f.dataPath(ino))
+		f.wal.dataChanged()
+	}
+	if err != nil {
+		file.Close() //nolint:errcheck // report the copy error
+		return err
+	}
+	if n.file != nil {
+		n.file.Close() //nolint:errcheck // replaced by the copy
+	}
+	n.file = file
+	f.treeMu.Lock()
+	n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, min(limit, *entry.Size)
+	f.treeMu.Unlock()
+	return nil
+}
+
+// fillCopy writes entry's first limit bytes into file and syncs it.
+func (f *volumeFS) fillCopy(file *os.File, entry manifest.Entry, limit int64) error {
 	keep := min(limit, *entry.Size)
 	buf := make([]byte, min(keep, manifest.BlockSize))
 	for off := int64(0); off < keep; {
@@ -391,10 +445,7 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 		}
 		off += int64(len(chunk))
 	}
-	f.treeMu.Lock()
-	n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, keep
-	f.treeMu.Unlock()
-	return nil
+	return file.Sync()
 }
 
 // Sealed is a Volume's state for a commit (runtime.md §17).
@@ -425,10 +476,23 @@ var hashing = func(uint64) {}
 // dirty files; outside it, they are hashed into CAS objects in parallel,
 // each under its own content lock, so a write waits only for its own
 // frozen file, and hashes it itself if no worker has begun. A clean copy a
-// seal finds has gone a commit unwritten and is dropped.
-func (f *volumeFS) seal() (Sealed, error) {
+// seal finds has gone a commit unwritten and is dropped. taken, if set, runs
+// once the point in time is taken, before the hashing.
+func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	f.sealMu.Lock()
 	defer f.sealMu.Unlock()
+	// A dirty tree's seal starts a log segment, created off the tree lock.
+	f.treeMu.Lock()
+	dirty := f.st.Seq != f.st.CommittedSeq
+	nextN := f.wal.curN + 1
+	f.treeMu.Unlock()
+	var next *os.File
+	if dirty {
+		var err error
+		if next, err = f.wal.create(nextN); err != nil {
+			return Sealed{}, err
+		}
+	}
 	f.treeMu.Lock()
 	if f.paused {
 		f.treeMu.Unlock()
@@ -437,23 +501,29 @@ func (f *volumeFS) seal() (Sealed, error) {
 	out := Sealed{Base: f.st.Base, Upload: f.st.Upload, UploadSeq: f.st.UploadSeq, Seq: f.st.Seq,
 		Dirty: f.st.Seq != f.st.CommittedSeq}
 	var clean []sealItem
-	var dirty []*frozenFile
+	var frozen []*frozenFile
 	for ino, n := range f.st.Nodes {
 		if n.Local && !n.dirty() {
 			clean = append(clean, sealItem{ino: ino, n: n})
 		}
 	}
 	var m generation.Manifest
+	var inos []uint64
+	var base walBase
 	if out.Dirty {
-		m, dirty = f.snapshot()
+		m, frozen, inos = f.snapshot()
+		if next != nil {
+			f.wal.cur, f.wal.curN = next, nextN
+			base = f.base(m, inos)
+		}
 	}
 	f.treeMu.Unlock()
+	if taken != nil {
+		taken()
+	}
 	var g errgroup.Group
 	g.SetLimit(min(runtime.NumCPU(), maxSealWorkers))
-	for _, c := range clean {
-		g.Go(func() error { f.dropClean(c.ino, c.n); return nil })
-	}
-	for _, z := range dirty {
+	for _, z := range frozen {
 		g.Go(func() error {
 			if err := f.hash(z); err != nil {
 				return fmt.Errorf("seal %d: %w", z.ino, err)
@@ -464,9 +534,32 @@ func (f *volumeFS) seal() (Sealed, error) {
 	if err := g.Wait(); err != nil {
 		return Sealed{}, err
 	}
+	// The objects and clean copies a checkpoint names are durable before it:
+	// one flush of the filesystem, not one fsync each (a device flush apiece).
+	if out.Dirty {
+		if err := syncFS(f.dir); err != nil {
+			return Sealed{}, err
+		}
+	}
+	// A clean copy goes once a durable checkpoint names its digests: this
+	// seal's, or the committed tree's when nothing changed since.
+	checkpoint := out.Dirty && next != nil
+	if checkpoint {
+		if err := f.checkpoint(nextN, base); err != nil {
+			return Sealed{}, err
+		}
+	}
+	if checkpoint || !out.Dirty {
+		for _, c := range clean {
+			g.Go(func() error { f.dropClean(c.ino, c.n); return nil })
+		}
+		g.Wait() //nolint:errcheck // drops report nothing
+	}
 	if !out.Dirty {
 		return out, nil
 	}
+	// Sockets are not committed (runtime.md §17); the checkpoint above keeps them.
+	m.Entries = slices.DeleteFunc(m.Entries, func(e generation.Entry) bool { return e.Type == typeSocket })
 	normalized, err := generation.Normalize(m)
 	if err != nil {
 		return Sealed{}, err
@@ -520,9 +613,11 @@ func (f *volumeFS) dropClean(ino uint64, n *vnode) {
 }
 
 // snapshot walks the tree into a manifest with f.treeMu held, freezing each
-// dirty file; its entry gets its content once hashed.
-func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile) {
+// dirty file; its entry gets its content once hashed. FIFOs and sockets are
+// in it; inos are the entries' inodes.
+func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile, []uint64) {
 	m := generation.Manifest{Kind: generation.KindTree}
+	var inos []uint64
 	var dirty []*frozenFile
 	var at []int // dirty's entries, as indexes while the walk appends
 	first := map[uint64]string{}
@@ -534,9 +629,8 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile) {
 			n := f.st.Nodes[k.Ino]
 			path := prefix + k.Name
 			e := generation.Entry{Entry: manifest.Entry{Path: path, Type: n.Type}}
+			inos = append(inos, k.Ino)
 			switch n.Type {
-			case typeFIFO, typeSocket:
-				continue
 			case manifest.TypeFile:
 				if target, ok := first[k.Ino]; ok {
 					e.Type, e.Target = generation.TypeHardlink, target
@@ -569,7 +663,7 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile) {
 	for i, z := range dirty {
 		z.entry = &m.Entries[at[i]].Entry
 	}
-	return m, dirty
+	return m, dirty, inos
 }
 
 // sealFile hashes frozen file n into objects/, points n and its manifest
@@ -642,7 +736,8 @@ func (f *volumeFS) writeObject(r io.Reader) (string, error) {
 	}
 	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename
 	sum := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, sum), r); err != nil {
+	// Not synced here: the seal syncs the filesystem before its checkpoint.
+	if _, err = io.Copy(io.MultiWriter(tmp, sum), r); err != nil {
 		tmp.Close() //nolint:errcheck // report the copy error
 		return "", err
 	}
@@ -653,15 +748,18 @@ func (f *volumeFS) writeObject(r io.Reader) (string, error) {
 	return digest, os.Rename(tmp.Name(), f.objectPath(digest))
 }
 
-// setUpload records a CommitGeneration about to be sent for the seal at seq.
+// setUpload records a CommitGeneration about to be sent for the seal at seq,
+// durably: after a crash the commit resumes with it.
 func (f *volumeFS) setUpload(upload string, seq uint64) error {
 	f.treeMu.Lock()
-	defer f.treeMu.Unlock()
 	if f.paused {
+		f.treeMu.Unlock()
 		return ErrHandedOver
 	}
 	f.st.Upload, f.st.UploadSeq = upload, seq
-	return nil
+	f.appendLog(walRecord{Commit: &walCommit{Upload: upload, Seq: seq}})
+	f.treeMu.Unlock()
+	return f.flushLog()
 }
 
 // moveObject moves a sealed object into the block cache; a test makes one
@@ -685,7 +783,11 @@ func (f *volumeFS) committed(generationID string, seq uint64) error {
 		f.st.Base = generationID
 		f.st.CommittedSeq = max(f.st.CommittedSeq, seq)
 	}
+	f.appendLog(walRecord{Commit: &walCommit{Upload: generationID, Seq: seq, Done: true}})
 	f.treeMu.Unlock()
+	if err := f.flushLog(); err != nil {
+		return err
+	}
 	if generationID == "" {
 		return nil
 	}
@@ -720,5 +822,5 @@ func (f *volumeFS) statfs(out *fuse.StatfsOut) {
 	f.treeMu.Lock()
 	out.Files = uint64(len(f.st.Nodes))
 	f.treeMu.Unlock()
-	out.Ffree, out.NameLen = 1<<32, 255
+	out.Ffree, out.NameLen = 1<<32, nameMax
 }

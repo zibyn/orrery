@@ -123,7 +123,7 @@ func (v vol) unlink(path string) {
 // target content-digest", and the manifest.
 func (v vol) seal() (Sealed, []string) {
 	v.t.Helper()
-	s, err := v.f.seal()
+	s, err := v.f.seal(nil)
 	if err != nil {
 		v.t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func treeLines(s Sealed) []string {
 func goSeal(v vol) <-chan Sealed {
 	sealed := make(chan Sealed, 1)
 	go func() {
-		s, err := v.f.seal()
+		s, err := v.f.seal(nil)
 		if err != nil {
 			v.t.Error(err)
 		}
@@ -411,6 +411,7 @@ func TestVolumeTruncateAndUnlinkedOpenFile(t *testing.T) {
 	if _, ok := v.f.st.Nodes[ino]; ok {
 		t.Fatal("the inode outlived its last name and reference")
 	}
+	v.fsyncdir("") // the unlink is durable: its data can go
 	if _, err := os.Stat(v.f.dataPath(ino)); !os.IsNotExist(err) {
 		t.Fatal("its local data stayed")
 	}
@@ -495,7 +496,7 @@ func TestVolumeConcurrentIO(t *testing.T) {
 				return
 			default:
 			}
-			if _, err := v.f.seal(); err != nil {
+			if _, err := v.f.seal(nil); err != nil {
 				t.Error(err)
 				return
 			}
@@ -608,11 +609,78 @@ func TestVolumeRefusals(t *testing.T) {
 	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFCHR | 0o600}, "dev", &out); st != fuse.EPERM {
 		t.Fatalf("mknod of a device = %v", st)
 	}
-	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFIFO | 0o600}, "pipe", &out); st != fuse.OK {
-		t.Fatalf("mkfifo = %v", st)
+	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFSOCK | 0o600}, "sock", &out); st != fuse.OK {
+		t.Fatalf("mknod of a socket = %v", st)
 	}
-	if _, lines := v.seal(); contains(lines, "pipe fifo 600 ") {
-		t.Fatal("a FIFO was committed")
+	if _, lines := v.seal(); contains(lines, "sock socket 600 ") {
+		t.Fatal("a socket was committed")
+	}
+	h := hdr(rootID)
+	if st := v.f.Lookup(nil, &h, strings.Repeat("n", 256), &out); st != fuse.Status(syscall.ENAMETOOLONG) {
+		t.Fatalf("lookup of a name over NAME_MAX = %v", st)
+	}
+}
+
+// Past the largest file a Generation holds (manifest.MaxFileSize), truncate,
+// write and fallocate fail with EFBIG and leave the file as it was.
+func TestVolumeRefusesAFileOverTheMaxSize(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	ino := v.ino("f")
+	var attr fuse.AttrOut
+	if st := v.f.SetAttr(nil, &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{
+		InHeader: hdr(ino), Valid: fuse.FATTR_SIZE, Size: uint64(manifest.MaxFileSize) + 1}}, &attr); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("truncate past the max = %v", st)
+	}
+	if _, st := v.f.Write(nil, &fuse.WriteIn{InHeader: hdr(ino), Offset: uint64(manifest.MaxFileSize)}, []byte("y")); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("write past the max = %v", st)
+	}
+	if st := v.fallocate("f", 0, int(manifest.MaxFileSize), 1); st != fuse.Status(syscall.EFBIG) {
+		t.Errorf("fallocate past the max = %v", st)
+	}
+	if a := v.stat("f"); a.Size != 1 || v.read("f", 0, 10) != "x" {
+		t.Fatalf("f is %d bytes, %q after the refusals", a.Size, v.read("f", 0, 10))
+	}
+}
+
+// A seal reports its point in time once its tree snapshot is taken, before
+// it hashes a dirty file: a CommitSandbox's freeze waits only for that.
+func TestVolumeSealReportsItsSnapshotBeforeHashing(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	wait, release := holdSeal(v, "f")
+	taken, sealed := make(chan struct{}), make(chan struct{})
+	go func() {
+		v.f.seal(func() { close(taken) }) //nolint:errcheck // the test is the order
+		close(sealed)
+	}()
+	wait()
+	select {
+	case <-taken:
+	default:
+		t.Error("the seal hashed before it reported its snapshot")
+	}
+	release()
+	<-sealed
+}
+
+// A FIFO is committed with its mode and owner, and the Generation mounted
+// again has it as a FIFO (runtime.md §17).
+func TestVolumeFIFOSurvivesARemount(t *testing.T) {
+	v, _ := newTestVolume(t)
+	var out fuse.EntryOut
+	v.check("mkfifo", v.f.Mknod(nil, &fuse.MknodIn{InHeader: hdr(rootID), Mode: syscall.S_IFIFO | 0o2640}, "pipe", &out))
+	s, lines := v.seal()
+	if !contains(lines, "pipe fifo 2640 ") {
+		t.Fatalf("sealed tree %q has no FIFO", lines)
+	}
+	next, err := newVolumeFS("0198c7a2-0000-7000-8000-000000000001", filepath.Join(t.TempDir(), "v"), "next-gen", *s.Manifest, v.f.store, testLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := vol{t: t, f: next}
+	if a := w.stat("pipe"); a.Mode != syscall.S_IFIFO|0o2640 || a.Uid != 1000 || a.Gid != 1000 {
+		t.Fatalf("remounted pipe = mode %o owner %d:%d, want a FIFO 2640 owned 1000:1000", a.Mode, a.Uid, a.Gid)
 	}
 }
 
@@ -628,7 +696,7 @@ func TestVolumeHandoverKeepsUncommittedState(t *testing.T) {
 	if err := v.f.pause(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.f.seal(); err != ErrHandedOver {
+	if _, err := v.f.seal(nil); err != ErrHandedOver {
 		t.Fatalf("a paused mount sealed: %v", err)
 	}
 	next, err := loadVolumeFS(v.f.dir, v.f.store, testLog())

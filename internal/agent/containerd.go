@@ -581,6 +581,9 @@ func (d *containerdDriver) commitTarget(ctx context.Context, sandboxID uuid.UUID
 	for _, m := range spec.Mounts {
 		target.exclude = append(target.exclude, m.Destination)
 	}
+	if spec.Linux != nil && spec.Linux.CgroupsPath != "" {
+		target.cgroup = filepath.Join("/sys/fs/cgroup", spec.Linux.CgroupsPath)
+	}
 	// No upperdir leaves root empty, which the commit fails as unreadable.
 	target.root = upperDir(mounts)
 	return target, true, nil

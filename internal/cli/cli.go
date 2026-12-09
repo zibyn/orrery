@@ -89,6 +89,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runSnapshot(c, rest[1:], stderr)
 	case "audit":
 		err = runAudit(c, rest[1:], stderr)
+	case "sandbox":
+		err = runSandbox(c, rest[1:], stderr)
 	case "exec":
 		err = runExec(c, rest[1:], stderr)
 	case "shell":
@@ -134,6 +136,7 @@ commands:
   snapshot current <name-or-id> [<version-id>]
                                     show or move the current version
   audit list
+  sandbox commit <sandbox-id>      commit the filesystem and Volumes off the Node, and wait
   exec run|cancel
   shell <sandbox-id> [-- argv...]   open an interactive terminal
   files ls <sandbox-id> [path]      list a Sandbox directory
@@ -165,6 +168,7 @@ examples:
   orrery secret list
   orrery secret rm NPM_TOKEN
   orrery audit list --action token.create --limit 20
+  orrery sandbox commit <sandbox-id>
   orrery exec run <sandbox-id> -- uname -a
   orrery exec cancel <exec-id>
   orrery shell <sandbox-id> -- /bin/bash

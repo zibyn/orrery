@@ -210,7 +210,7 @@ func runAgentCommand(t *testing.T, args ...string) *exec.Cmd {
 
 var (
 	resourceFSMu      sync.Mutex
-	resourceFSDaemons = map[string]bool{}
+	resourceFSDaemons = map[string]*exec.Cmd{}
 )
 
 // ensureResourceFS runs one orrery-resourcefs per data root, as install.sh
@@ -221,31 +221,57 @@ func ensureResourceFS(t *testing.T, dataRoot string) (control, presign string) {
 	control, presign = filepath.Join(dataRoot, "rfs.sock"), filepath.Join(dataRoot, "presign.sock")
 	resourceFSMu.Lock()
 	defer resourceFSMu.Unlock()
-	if resourceFSDaemons[dataRoot] {
+	if resourceFSDaemons[dataRoot] != nil {
 		return control, presign
 	}
-	cmd := exec.Command(agentPath(t), "resourcefs", "--data-root", dataRoot, "--socket", control, "--presign-socket", presign)
 	log := &lockedBuffer{}
-	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start resourcefs: %v", err)
-	}
-	resourceFSDaemons[dataRoot] = true
+	startResourceFS(t, dataRoot, log)
 	t.Cleanup(func() {
+		resourceFSMu.Lock()
+		cmd := resourceFSDaemons[dataRoot]
+		delete(resourceFSDaemons, dataRoot)
+		resourceFSMu.Unlock()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "resources", "*"))
-		for _, mount := range mounts {
+		// A Volume stays mounted when its Agent dies before stopping the Sandbox (a lost Node).
+		volumes, _ := filepath.Glob(filepath.Join(dataRoot, "volumes", "*", "mnt"))
+		for _, mount := range append(mounts, volumes...) {
 			_ = syscall.Unmount(mount, syscall.MNT_DETACH)
 		}
-		resourceFSMu.Lock()
-		delete(resourceFSDaemons, dataRoot)
-		resourceFSMu.Unlock()
 		if t.Failed() {
 			t.Logf("resourcefs log:\n%s", log.String())
 		}
 	})
 	return control, presign
+}
+
+// startResourceFS starts dataRoot's daemon; resourceFSMu is held.
+func startResourceFS(t *testing.T, dataRoot string, log *lockedBuffer) {
+	t.Helper()
+	cmd := exec.Command(agentPath(t), "resourcefs", "--data-root", dataRoot,
+		"--socket", filepath.Join(dataRoot, "rfs.sock"), "--presign-socket", filepath.Join(dataRoot, "presign.sock"))
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start resourcefs: %v", err)
+	}
+	resourceFSDaemons[dataRoot] = cmd
+}
+
+// killResourceFS kills dataRoot's daemon with SIGKILL and starts another, as
+// systemd restarts orrery-resourcefs after a crash: the Volume mounts the
+// dead one served stay dead until their Sandboxes restart (runtime.md §17).
+func killResourceFS(t *testing.T, dataRoot string) {
+	t.Helper()
+	resourceFSMu.Lock()
+	defer resourceFSMu.Unlock()
+	cmd := resourceFSDaemons[dataRoot]
+	if cmd == nil {
+		t.Fatalf("no resourcefs runs for %s", dataRoot)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	startResourceFS(t, dataRoot, cmd.Stdout.(*lockedBuffer))
 }
 
 func agentPath(t *testing.T) string {

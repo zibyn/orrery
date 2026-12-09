@@ -38,6 +38,11 @@ type request struct {
 	Generation string `json:"generation,omitempty"`
 	Upload     string `json:"upload,omitempty"`
 	Seq        uint64 `json:"seq,omitempty"`
+	// Taken asks a seal to answer {"taken": true} first, once its point in
+	// time is taken: taken sends that line in the daemon, and runs on it in
+	// the Client.
+	Taken bool `json:"taken,omitempty"`
+	taken func()
 }
 
 type response struct {
@@ -45,6 +50,7 @@ type response struct {
 	Mounts  []string `json:"mounts,omitempty"`
 	Volumes []string `json:"volumes,omitempty"`
 	Sealed  *Sealed  `json:"sealed,omitempty"`
+	Taken   bool     `json:"taken,omitempty"`
 }
 
 // Client is the Agent's handle on the daemon.
@@ -97,8 +103,10 @@ func (c Client) Volumes(ctx context.Context) ([]string, error) {
 }
 
 // SealVolume returns what a commit of the Volume needs (runtime.md §17).
-func (c Client) SealVolume(ctx context.Context, volume string) (Sealed, error) {
-	resp, err := c.do(ctx, request{Op: "seal-volume", Volume: volume})
+// taken, if set, runs once the seal's point in time is taken, before it
+// hashes the dirty files.
+func (c Client) SealVolume(ctx context.Context, volume string, taken func()) (Sealed, error) {
+	resp, err := c.do(ctx, request{Op: "seal-volume", Volume: volume, Taken: taken != nil, taken: taken})
 	if err != nil || resp.Sealed == nil {
 		return Sealed{}, err
 	}
@@ -126,7 +134,7 @@ func (c Client) call(ctx context.Context, req request) ([]string, error) {
 
 func (c Client) do(ctx context.Context, req request) (response, error) {
 	var resp response
-	if err := roundTrip(ctx, c.Socket, req, &resp); err != nil {
+	if err := roundTrip(ctx, c.Socket, req, &resp, req.taken); err != nil {
 		return resp, err
 	}
 	if resp.Error == ErrHandedOver.Error() {
@@ -138,7 +146,9 @@ func (c Client) do(ctx context.Context, req request) (response, error) {
 	return resp, nil
 }
 
-func roundTrip(ctx context.Context, socket string, req, resp any) error {
+// roundTrip sends req and reads resp; a {"taken": true} line before it runs
+// taken.
+func roundTrip(ctx context.Context, socket string, req, resp any, taken func()) error {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", socket)
 	if err != nil {
@@ -153,11 +163,19 @@ func roundTrip(ctx context.Context, socket string, req, resp any) error {
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return err
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
-	if err != nil {
-		return err
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return err
+		}
+		var mark response
+		if taken == nil || json.Unmarshal(line, &mark) != nil || !mark.Taken {
+			return json.Unmarshal(line, resp)
+		}
+		taken()
+		taken = nil
 	}
-	return json.Unmarshal(line, resp)
 }
 
 type presignRequest struct {
@@ -178,7 +196,7 @@ type SocketPresigner struct {
 
 func (p SocketPresigner) Presign(ctx context.Context, objects, manifests []string) ([]string, error) {
 	var resp presignResponse
-	if err := roundTrip(ctx, p.Socket, presignRequest{SHA256: objects, Manifests: manifests}, &resp); err != nil {
+	if err := roundTrip(ctx, p.Socket, presignRequest{SHA256: objects, Manifests: manifests}, &resp, nil); err != nil {
 		return nil, err
 	}
 	if resp.Error != "" {
@@ -190,7 +208,7 @@ func (p SocketPresigner) Presign(ctx context.Context, objects, manifests []strin
 // PresignGenerations signs GETs of Generation manifests (a Volume's head).
 func (p SocketPresigner) PresignGenerations(ctx context.Context, ids []string) ([]string, error) {
 	var resp presignResponse
-	if err := roundTrip(ctx, p.Socket, presignRequest{Generations: ids}, &resp); err != nil {
+	if err := roundTrip(ctx, p.Socket, presignRequest{Generations: ids}, &resp, nil); err != nil {
 		return nil, err
 	}
 	if resp.Error != "" {

@@ -37,6 +37,9 @@ type fsScan struct {
 	// SubmitGeneration reports; objects locates their bytes under the root.
 	changed []generation.Entry
 	objects map[string]manifest.Source
+	// stale indexes the file entries in manifest whose stat differs from the
+	// last commit's, still to hash (hashStale).
+	stale []int
 }
 
 // Overlay keeps its own state in these xattr namespaces; only the opaque
@@ -46,9 +49,20 @@ var overlayXattrPrefixes = []string{"trusted.overlay.", "user.overlay."}
 // scanFilesystem stat-scans root (a container upperdir for KindDiff, a Local
 // working directory for KindTree) into a Generation manifest. Paths in
 // exclude, and everything under them, are runtime mounts and not the
-// Sandbox's. Sockets, FIFOs and devices other than whiteouts have no entry
-// type and are left out. *.lock files inside a Git directory are skipped.
+// Sandbox's. Sockets and devices other than whiteouts have no entry type and
+// are left out. *.lock files inside a Git directory are skipped.
 func scanFilesystem(root, kind string, exclude []string, prev map[string]statRecord) (fsScan, error) {
+	scan, err := statFilesystem(root, kind, exclude, prev)
+	if err != nil {
+		return fsScan{}, err
+	}
+	return scan, scan.hashStale(os.DirFS(root))
+}
+
+// statFilesystem is scanFilesystem without reading any file: changed files
+// are left in stale. An entry that vanishes during the walk (a running
+// Sandbox deleting it) is left out.
+func statFilesystem(root, kind string, exclude []string, prev map[string]statRecord) (fsScan, error) {
 	scan := fsScan{
 		manifest: generation.Manifest{Kind: kind, Entries: []generation.Entry{}},
 		files:    map[string]statRecord{},
@@ -60,8 +74,10 @@ func scanFilesystem(root, kind string, exclude []string, prev map[string]statRec
 	}
 	gitDirs := map[string]bool{}
 	linked := map[uint64]string{} // inode -> the path its file entry has
-	fsys := os.DirFS(root)
 	err := filepath.WalkDir(root, func(full string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && full != root {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -76,7 +92,9 @@ func scanFilesystem(root, kind string, exclude []string, prev map[string]statRec
 			return nil
 		}
 		var st unix.Stat_t
-		if err := unix.Lstat(full, &st); err != nil {
+		if err := unix.Lstat(full, &st); errors.Is(err, unix.ENOENT) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		entry := generation.Entry{
@@ -118,11 +136,11 @@ func scanFilesystem(root, kind string, exclude []string, prev map[string]statRec
 				linked[st.Ino] = rel
 			}
 			entry.Type = manifest.TypeFile
-			if err := scan.addFile(fsys, &entry, st, prev[rel]); err != nil {
-				return err
-			}
+			scan.addFile(&entry, st, prev[rel])
+		case unix.S_IFIFO:
+			entry.Type = generation.TypeFIFO
 		default:
-			return nil // shortcut: sockets, FIFOs and devices are not committed, add types if Sandboxes need them
+			return nil // shortcut: sockets and devices are not committed, add types if Sandboxes need them
 		}
 		xattrs, opaque, err := readXattrs(full)
 		if err != nil {
@@ -130,6 +148,9 @@ func scanFilesystem(root, kind string, exclude []string, prev map[string]statRec
 		}
 		entry.Xattrs = xattrs
 		entry.Opaque = opaque && kind == generation.KindDiff && entry.Type == manifest.TypeDir
+		if entry.Type == manifest.TypeFile && entry.SHA256 == "" && entry.Blocks == nil {
+			scan.stale = append(scan.stale, len(scan.manifest.Entries))
+		}
 		scan.manifest.Entries = append(scan.manifest.Entries, entry)
 		return nil
 	})
@@ -139,41 +160,48 @@ func scanFilesystem(root, kind string, exclude []string, prev map[string]statRec
 	return scan, nil
 }
 
-// addFile fills a file entry's size and digests, reusing prev's when the
-// stat is unchanged.
-func (s *fsScan) addFile(fsys fs.FS, entry *generation.Entry, st unix.Stat_t, prev statRecord) error {
+// addFile records a file's stat and fills its size, and its digests from
+// prev when the stat is unchanged.
+func (s *fsScan) addFile(entry *generation.Entry, st unix.Stat_t, prev statRecord) {
 	record := statRecord{
 		Size: st.Size, Mtime: st.Mtim.Nano(), Ctime: st.Ctim.Nano(),
 		Ino: st.Ino, Mode: st.Mode,
 	}
 	size := st.Size
 	entry.Size = &size
-	if prev.SHA256 != "" || prev.Blocks != nil {
-		same := record
-		same.SHA256, same.Blocks = prev.SHA256, prev.Blocks
-		if same.Size == prev.Size && same.Mtime == prev.Mtime && same.Ctime == prev.Ctime &&
-			same.Ino == prev.Ino && same.Mode == prev.Mode {
-			entry.SHA256, entry.Blocks = prev.SHA256, prev.Blocks
-			s.files[entry.Path] = same
-			return nil
-		}
-	}
-	digests, err := manifest.HashFile(fsys, entry.Path, size)
-	if err != nil {
-		return err
-	}
-	if size > manifest.BlockSize {
-		entry.Blocks, record.Blocks = digests, digests
-	} else {
-		entry.SHA256, record.SHA256 = digests[0], digests[0]
-	}
-	for i, digest := range digests {
-		if _, ok := s.objects[digest]; !ok {
-			s.objects[digest] = manifest.Source{Path: entry.Path, Offset: int64(i) * manifest.BlockSize, Size: manifest.BlockLength(size, i)}
-		}
+	if (prev.SHA256 != "" || prev.Blocks != nil) && record.Size == prev.Size && record.Mtime == prev.Mtime &&
+		record.Ctime == prev.Ctime && record.Ino == prev.Ino && record.Mode == prev.Mode {
+		entry.SHA256, entry.Blocks = prev.SHA256, prev.Blocks
+		record.SHA256, record.Blocks = prev.SHA256, prev.Blocks
 	}
 	s.files[entry.Path] = record
-	s.changed = append(s.changed, *entry)
+}
+
+// hashStale reads the stale files from fsys, which holds them at their
+// scanned size: the scanned root, or the staging copy of a frozen one.
+func (s *fsScan) hashStale(fsys fs.FS) error {
+	for _, i := range s.stale {
+		entry := &s.manifest.Entries[i]
+		size := *entry.Size
+		digests, err := manifest.HashFile(fsys, entry.Path, size)
+		if err != nil {
+			return err
+		}
+		record := s.files[entry.Path]
+		if size > manifest.BlockSize {
+			entry.Blocks, record.Blocks = digests, digests
+		} else {
+			entry.SHA256, record.SHA256 = digests[0], digests[0]
+		}
+		for b, digest := range digests {
+			if _, ok := s.objects[digest]; !ok {
+				s.objects[digest] = manifest.Source{Path: entry.Path, Offset: int64(b) * manifest.BlockSize, Size: manifest.BlockLength(size, b)}
+			}
+		}
+		s.files[entry.Path] = record
+		s.changed = append(s.changed, *entry)
+	}
+	s.stale = nil
 	return nil
 }
 

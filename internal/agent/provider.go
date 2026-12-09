@@ -89,7 +89,7 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 		r.releaseResources(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
-	r.startVolumeCommits(id, cmd.generation)
+	r.startRunningCommits(id, cmd.generation)
 	return "", nil
 }
 
@@ -102,10 +102,16 @@ type sandboxReport func(phase nodeproto.SandboxPhase, cause string, retrying boo
 // the last command a Node sees for a stopped or deleted Sandbox, and a
 // restart mounts them again. Callers serialize it per Sandbox.
 func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generation int64, report sandboxReport) error {
+	// A running commit in hand finishes before the Runtime stops; a
+	// CommitSandbox retries no more, as this stop's commit covers it
+	// (runtime.md §16).
+	r.stopRunningCommits(sandboxID)
+	lock := r.commitLock(sandboxID)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := r.driver.stopSandbox(ctx, sandboxID); err != nil {
 		return err
 	}
-	r.stopVolumeCommits(sandboxID)
 	r.releaseResources(ctx, sandboxID)
 	// Volumes first: their holds end with this stop (runtime.md §17).
 	if len(readVolumeRecord(r.dataRoot, sandboxID)) > 0 {
@@ -162,6 +168,8 @@ func (r *Runtime) dropSandboxDisk(ctx context.Context, id uuid.UUID) error {
 	if err := r.dropSandboxDiskLocked(ctx, id); err != nil {
 		return err
 	}
+	r.commitLocks.Delete(id)
+	r.commitRequests.Delete(id)
 	return os.RemoveAll(sandboxPath(r.dataRoot, id))
 }
 
@@ -201,7 +209,7 @@ func (r *Runtime) healthy(ctx context.Context) bool {
 func (r *Runtime) adopt(ctx context.Context, report func(string, int64)) {
 	r.driver.adopt(ctx, report)
 	r.rebuildResourceRefs(ctx)
-	r.resumeVolumeCommits()
+	r.resumeRunningCommits(ctx)
 }
 
 func (r *Runtime) scan(ctx context.Context, report func(string, int64)) {

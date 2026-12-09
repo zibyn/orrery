@@ -122,6 +122,9 @@ func (r *reconciler) once(ctx context.Context) {
 		case sandboxStepDelete:
 			r.stopForDelete(ctx, sb)
 		}
+		if SandboxState(sb.State) == SandboxReady && sb.CommitDone < sb.CommitRequested {
+			r.commitSandbox(ctx, sb)
+		}
 	}
 	r.publishSandboxes(ctx)
 	r.s.publishVolumes(ctx)

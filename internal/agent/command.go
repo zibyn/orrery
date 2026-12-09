@@ -144,6 +144,18 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 		go c.run("sandbox:"+cmd.SandboxId, cmd.CommandId, cmd.Generation, func() error {
 			return c.stopSandbox(sbID, cmd.Generation)
 		})
+	case *nodev1.ControlMessage_CommitSandbox:
+		cmd := m.CommitSandbox
+		sbID, err := uuid.Parse(cmd.SandboxId)
+		if err != nil {
+			c.result(cmd.CommandId, "invalid sandbox id")
+			return
+		}
+		// Its own key: a commit must not hold up the Sandbox's Execs, and the
+		// commitLock orders it with the periodic and stop commits.
+		go c.run("commit:"+cmd.SandboxId, cmd.CommandId, cmd.Generation, func() error {
+			return c.rt.commitSandbox(c.ctx, sbID, cmd.Generation, cmd.Request)
+		})
 	case *nodev1.ControlMessage_DropSandboxDisk:
 		cmd := m.DropSandboxDisk
 		sbID, err := uuid.Parse(cmd.SandboxId)

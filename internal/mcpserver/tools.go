@@ -42,6 +42,7 @@ const sandboxSchema = `{
       "path": {"type": "string"}
     }}},
     "conditions": {"type": ["array", "null"], "items": {"type": "string"}},
+    "commit_pending": {"type": "boolean"},
     "queue_position": {"type": ["integer", "null"]},
     "blocked_reason": {"type": ["string", "null"]},
     "created_at": {"type": "string"}
@@ -234,6 +235,15 @@ func (s *server) register(srv *sdk.Server) {
 		OutputSchema: json.RawMessage(sandboxSchema),
 		Annotations:  &sdk.ToolAnnotations{IdempotentHint: true},
 	}, s.sandboxStop)
+
+	addTool(srv, &sdk.Tool{
+		Name:         "sandbox_commit",
+		Title:        "Commit Sandbox",
+		Description:  "Commit a ready Sandbox's filesystem and Volumes off its Node at one point in time, and wait up to 60 seconds for it. If commit_pending is still true, call sandbox_get with wait_for committed. A later Node loss only loses writes after this point.",
+		InputSchema:  objectSchema(sandboxID, `"sandbox_id"`),
+		OutputSchema: json.RawMessage(sandboxSchema),
+		Annotations:  &sdk.ToolAnnotations{IdempotentHint: true, DestructiveHint: boolPtr(false)},
+	}, s.sandboxCommit)
 
 	addTool(srv, &sdk.Tool{
 		Name:         "sandbox_delete",

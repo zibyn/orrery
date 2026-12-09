@@ -160,7 +160,7 @@ func TestVolumeLocalBench(t *testing.T) {
 
 	commit := func(i int) error {
 		start := time.Now()
-		s, err := h.client().SealVolume(ctx, testVolume)
+		s, err := h.client().SealVolume(ctx, testVolume, nil)
 		if err != nil {
 			return fmt.Errorf("seal: %w", err)
 		}

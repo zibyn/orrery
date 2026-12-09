@@ -60,8 +60,8 @@ func TestMCPToolListStable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
 	}
-	if len(first.Tools) != 17 {
-		t.Fatalf("got %d tools, want 17", len(first.Tools))
+	if len(first.Tools) != 18 {
+		t.Fatalf("got %d tools, want 18", len(first.Tools))
 	}
 	for _, tool := range first.Tools {
 		if !mcpToolName.MatchString(tool.Name) {

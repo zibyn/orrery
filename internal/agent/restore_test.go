@@ -16,7 +16,7 @@ import (
 
 // A Generation committed on one Node restores on another into a tree that
 // scans back to the same manifest (mode, owner, mtime, xattrs, whiteout,
-// opaque, hard and symbolic links), and the restoring Node's next commit is
+// opaque, hard and symbolic links, FIFOs), and the restoring Node's next commit is
 // based on it without re-hashing what it restored (runtime.md §16).
 func TestRestoreRoundTrip(t *testing.T) {
 	f := newFakeGenerationNode(t)
@@ -48,6 +48,12 @@ func TestRestoreRoundTrip(t *testing.T) {
 	}
 	large := bytes.Repeat([]byte("0123456789abcdef"), 600_000) // two blocks
 	writeTestFile(t, filepath.Join(upper, "workspace/big.bin"), string(large), 0o644)
+	if err := unix.Mkfifo(filepath.Join(upper, "workspace/pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chmod(filepath.Join(upper, "workspace/pipe"), 0o2741); err != nil {
+		t.Fatal(err)
+	}
 
 	nodeA := newRuntime(ProviderContainerd, t.TempDir(), "a")
 	nodeA.client = f
@@ -77,6 +83,10 @@ func TestRestoreRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("restored tree scans to\n%s\nwant\n%s", got, want)
+	}
+	var pipe unix.Stat_t
+	if err := unix.Lstat(filepath.Join(restored, "workspace/pipe"), &pipe); err != nil || pipe.Mode != unix.S_IFIFO|0o2741 {
+		t.Fatalf("restored pipe: mode %o, %v; want a FIFO with mode 2741", pipe.Mode, err)
 	}
 	if !nodeB.cachedDiffMatches(id, head) {
 		t.Fatal("the restore did not record its Generation as the cached diff")

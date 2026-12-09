@@ -146,6 +146,17 @@ func (s *server) sandboxStop(ctx context.Context, _ *sdk.CallToolRequest, in san
 	return okResult(sb)
 }
 
+func (s *server) sandboxCommit(ctx context.Context, _ *sdk.CallToolRequest, in sandboxIDInput) (*sdk.CallToolResult, error) {
+	if _, err := s.c.CommitSandbox(ctx, in.SandboxID, ""); err != nil {
+		return fail(err)
+	}
+	sb, err := s.c.GetSandbox(ctx, in.SandboxID, "committed")
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(sb)
+}
+
 func (s *server) sandboxDelete(ctx context.Context, _ *sdk.CallToolRequest, in sandboxIDInput) (*sdk.CallToolResult, error) {
 	sb, err := s.c.DeleteSandbox(ctx, in.SandboxID)
 	if err != nil {
