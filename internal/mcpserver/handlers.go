@@ -648,6 +648,102 @@ func (s *server) resourceVersion(ctx context.Context, _ *sdk.CallToolRequest, in
 	return okResult(version)
 }
 
+// publishInput is shared by sandbox_publish and volume_publish.
+type publishInput struct {
+	Path        string `json:"path"`
+	Resource    string `json:"resource"`
+	WaitSeconds *int   `json:"wait_seconds"`
+}
+
+func (in *publishInput) validate() error {
+	if in.Path == "" {
+		return fmt.Errorf("path is required")
+	}
+	if in.Resource == "" {
+		return fmt.Errorf("resource is required")
+	}
+	if in.WaitSeconds != nil && (*in.WaitSeconds < 0 || *in.WaitSeconds > waitLimit) {
+		return fmt.Errorf("wait_seconds must be between 0 and %d", waitLimit)
+	}
+	return nil
+}
+
+func (in *publishInput) waitSeconds() int {
+	if in.WaitSeconds == nil {
+		return 30
+	}
+	return *in.WaitSeconds
+}
+
+// waitForResourceVersion reads the version immediately, then polls until it
+// leaves pending or the deadline passes. On timeout it returns the pending
+// version so the caller can keep polling resource_version.
+func (s *server) waitForResourceVersion(ctx context.Context, resourceID, versionID string, waitSeconds int) (*client.ResourceVersion, error) {
+	deadline := time.Now().Add(time.Duration(waitSeconds) * time.Second)
+	for {
+		version, err := s.c.GetResourceVersion(ctx, resourceID, versionID)
+		if err != nil {
+			return nil, err
+		}
+		if version.State != "pending" || !time.Now().Before(deadline) {
+			return version, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+type sandboxPublishInput struct {
+	SandboxID string `json:"sandbox_id"`
+	publishInput
+}
+
+func (in *sandboxPublishInput) validate() error {
+	if err := requireSandboxID(in.SandboxID); err != nil {
+		return err
+	}
+	return in.publishInput.validate()
+}
+
+func (s *server) sandboxPublish(ctx context.Context, _ *sdk.CallToolRequest, in sandboxPublishInput) (*sdk.CallToolResult, error) {
+	created, err := s.c.PublishSandbox(ctx, in.SandboxID, in.Path, in.Resource)
+	if err != nil {
+		return fail(err)
+	}
+	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(version)
+}
+
+type volumePublishInput struct {
+	VolumeID string `json:"volume_id"`
+	publishInput
+}
+
+func (in *volumePublishInput) validate() error {
+	if in.VolumeID == "" {
+		return fmt.Errorf("volume_id is required")
+	}
+	return in.publishInput.validate()
+}
+
+func (s *server) volumePublish(ctx context.Context, _ *sdk.CallToolRequest, in volumePublishInput) (*sdk.CallToolResult, error) {
+	created, err := s.c.PublishVolume(ctx, in.VolumeID, in.Path, in.Resource)
+	if err != nil {
+		return fail(err)
+	}
+	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(version)
+}
+
 type portURLInput struct {
 	SandboxID string `json:"sandbox_id"`
 	Port      int    `json:"port"`

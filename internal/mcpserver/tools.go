@@ -190,7 +190,16 @@ var resourceVersionListSchema = json.RawMessage(fmt.Sprintf(`{
 }`, resourceVersionSchema))
 
 const sandboxID = `"sandbox_id": {"type": "string", "description": "The Sandbox id."}`
+const volumeID = `"volume_id": {"type": "string", "description": "The Volume id."}`
 const pathProp = `"path": {"type": "string", "description": "Path relative to /workspace, or absolute in the Sandbox's filesystem; Volume and Resource mount points are refused."}`
+
+// publishProps is shared by sandbox_publish and volume_publish; each tool
+// documents its own path semantics.
+func publishProps(pathDescription string) string {
+	return fmt.Sprintf(`"path": {"type": "string", "description": %q},
+    "resource": {"type": "string", "description": "Resource name or id; a name creates the Resource."},
+    "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 300, "default": 30, "description": "How long this call waits for the version to leave pending; it does not cancel the publish."}`, pathDescription)
+}
 
 func objectSchema(properties, required string) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{
@@ -464,6 +473,30 @@ func (s *server) register(srv *sdk.Server) {
 		OutputSchema: resourceVersionSchema,
 		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
 	}, s.resourceVersion)
+
+	addTool(srv, &sdk.Tool{
+		Name:  "sandbox_publish",
+		Title: "Publish Sandbox",
+		Description: "Publish a path of a ready Sandbox as a Resource Version and wait for the version to leave pending. " +
+			"path is relative to /workspace; an absolute path is in the Sandbox's root filesystem. " +
+			"wait_seconds only bounds this call (default 30, max 300); when it runs out the result is state=pending " +
+			"with the version id, which resource_version can poll.",
+		InputSchema:  objectSchema(sandboxID+","+publishProps("Path relative to /workspace; an absolute path is in the Sandbox's root filesystem."), `"sandbox_id", "path", "resource"`),
+		OutputSchema: resourceVersionSchema,
+		Annotations:  &sdk.ToolAnnotations{DestructiveHint: boolPtr(true)},
+	}, s.sandboxPublish)
+
+	addTool(srv, &sdk.Tool{
+		Name:  "volume_publish",
+		Title: "Publish Volume",
+		Description: "Publish a path of the Volume's last commit as a Resource Version and wait for the version to leave pending. " +
+			"path is relative to the volume root. " +
+			"wait_seconds only bounds this call (default 30, max 300); when it runs out the result is state=pending " +
+			"with the version id, which resource_version can poll.",
+		InputSchema:  objectSchema(volumeID+","+publishProps("Path relative to the volume root."), `"volume_id", "path", "resource"`),
+		OutputSchema: resourceVersionSchema,
+		Annotations:  &sdk.ToolAnnotations{DestructiveHint: boolPtr(true)},
+	}, s.volumePublish)
 
 	addTool(srv, &sdk.Tool{
 		Name:  "port_url",
