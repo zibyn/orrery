@@ -702,6 +702,9 @@ type Sealed struct {
 // the Node's Sandboxes.
 const maxSealWorkers = 8
 
+// sealSlots bounds hashing across every Volume on the Node.
+var sealSlots = make(chan struct{}, max(min(runtime.NumCPU(), maxSealWorkers), 1))
+
 // hashing runs as a seal hashes each block of a frozen file, holding its
 // content lock; a test holds one there.
 var hashing = func(uint64) {}
@@ -760,6 +763,8 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	g.SetLimit(min(runtime.NumCPU(), maxSealWorkers))
 	for _, z := range frozen {
 		g.Go(func() error {
+			sealSlots <- struct{}{}
+			defer func() { <-sealSlots }()
 			if err := f.hash(z); err != nil {
 				return fmt.Errorf("seal %d: %w", z.ino, err)
 			}

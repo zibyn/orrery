@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -995,6 +996,50 @@ func TestVolumeSealHoldsUpNoOtherFile(t *testing.T) {
 	release()
 	if s := <-sealed; !s.Dirty {
 		t.Fatal("the seal found nothing dirty")
+	}
+}
+
+// Two Volumes sealing at once share one Node-wide hashing limit. Without it,
+// each seal has its own set of workers, so two seals can hash one file each
+// at the same time and together oversubscribe the Node.
+func TestVolumeSealWorkersShareANodeLimit(t *testing.T) {
+	slots, hook := sealSlots, hashing
+	t.Cleanup(func() { sealSlots, hashing = slots, hook })
+	sealSlots = make(chan struct{}, 1)
+	var running, peak atomic.Int64
+	hashing = func(uint64) {
+		n := running.Add(1)
+		for p := peak.Load(); n > p; p = peak.Load() {
+			if peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		running.Add(-1)
+	}
+	var vs []vol
+	for range 2 {
+		v, _ := newTestVolume(t)
+		for i := range 4 {
+			v.create(fmt.Sprintf("f%d", i), "x")
+		}
+		vs = append(vs, v)
+	}
+	var wg sync.WaitGroup
+	for _, v := range vs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := v.f.seal(nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := peak.Load(); got == 0 {
+		t.Fatal("no file was hashed")
+	} else if got > 1 {
+		t.Fatalf("%d seals hashed files at once with one shared slot", got)
 	}
 }
 
