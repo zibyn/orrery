@@ -72,7 +72,6 @@ func TestNodeLost(t *testing.T) {
 
 // Reachable is liveness only: a fresh heartbeat or an open stream. An
 // unhealthy Runtime is still reachable, so declaring that Node lost is refused
-// (ADR-0014).
 func TestNodeReachable(t *testing.T) {
 	now := time.Now()
 	unhealthy := "unhealthy"
@@ -108,7 +107,7 @@ func TestNodeReachable(t *testing.T) {
 
 // Deleting a Node has to end its live Control stream: close fires the
 // connection's done channel exactly once, so Control returns UNAUTHENTICATED
-// (ADR-0014, api.md §3).
+// (api.md §3).
 func TestNodeHubClose(t *testing.T) {
 	hub := newNodeHub()
 	id := uuid.New()
@@ -127,7 +126,7 @@ func TestNodeHubClose(t *testing.T) {
 
 // A reconnecting Node is placed only on the Capabilities its new stream
 // reports: until then admission sees no report, as on first registration
-// (ADR-0014), while the stored report stays for the Node list.
+// while the stored report stays for the Node list.
 func TestReconnectedNodeAwaitsCapabilities(t *testing.T) {
 	now := time.Now()
 	hub := newNodeHub()
@@ -209,7 +208,7 @@ func capabilityReport(t *testing.T, unsupported bool) json.RawMessage {
 }
 
 // The per-GPU share is three quarters of the allocatable amount, split evenly
-// across the cards (defaults.md, ADR-0015).
+// across the cards (defaults.md).
 func TestPerGPUShare(t *testing.T) {
 	heartbeat := &nodev1.Heartbeat{
 		CpuCores: 16, ReservedCpu: 1,

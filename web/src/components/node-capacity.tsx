@@ -57,7 +57,7 @@ function formatCores(cores: number): string {
   return String(Math.round(cores * 100) / 100)
 }
 
-// CPU or memory Allocation: a Node with GPUs keeps two pools (ADR-0015), so a
+// CPU or memory Allocation: a Node with GPUs keeps two pools, so a
 // CPU-only Sandbox's headroom is the general pool alone.
 function Pools({
   label,

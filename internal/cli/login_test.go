@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// Login is a device flow (ADR-0033): the CLI prints the console link with the
+// Login is a device flow: the CLI prints the console link with the
 // user code, polls without a token until approved, validates the token it is
 // handed and stores it.
 func TestLoginPollsUntilApproved(t *testing.T) {
@@ -90,7 +90,7 @@ func TestLoginStopsWhenTheLoginExpires(t *testing.T) {
 	}
 }
 
-// There is no password login (ADR-0029): --username is not a flag.
+// There is no password login: --username is not a flag.
 func TestLoginHasNoPasswordFlags(t *testing.T) {
 	err := runLogin("http://127.0.0.1:1", filepath.Join(t.TempDir(), "config.json"),
 		[]string{"--username", "bob"}, io.Discard, io.Discard)

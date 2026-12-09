@@ -143,7 +143,7 @@ func TestResourceUploadMount(t *testing.T) {
 }
 
 // TestObjectStoreOutage is the "object-store-outage" acceptance scenario
-// (#86, ADR-0030): while RustFS is down a Sandbox with Resources cannot read
+// (#86): while RustFS is down a Sandbox with Resources cannot read
 // its manifest and stays provisioning; if the store recovers within the retry
 // window the Sandbox becomes ready.
 func TestObjectStoreOutage(t *testing.T) {
@@ -258,7 +258,7 @@ func TestUnavailableVersionRecovers(t *testing.T) {
 	}
 
 	// Delete the CAS object behind the tree. Objects are fetched when read
-	// (ADR-0030), so the Sandbox starts; the read's presign finds the 404,
+	// so the Sandbox starts; the read's presign finds the 404,
 	// the Control Plane marks the referenced version unavailable and the read
 	// fails.
 	sum := sha256.Sum256([]byte(content))

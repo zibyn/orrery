@@ -512,7 +512,7 @@ func TestExecDeleteCascade(t *testing.T) {
 // TestExecEnvironment checks what the platform adds to an Exec's environment
 // (node-protocol.md): ORRERY_URL and the staged CLI on PATH, but no Sandbox
 // Token and no Git config, so the caller's own GIT_CONFIG_* reaches git as
-// given (ADR-0032).
+// given.
 func TestExecEnvironment(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)

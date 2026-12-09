@@ -9,7 +9,7 @@ import (
 	"github.com/moby/buildkit/client"
 )
 
-// buildkitClient connects to the Node's standalone buildkitd (ADR-0021). With
+// buildkitClient connects to the Node's standalone buildkitd. With
 // no --buildkit address there is no endpoint and snapshot_build stays
 // unsupported (runtime.md §12).
 func (r *Runtime) buildkitClient(ctx context.Context) (*client.Client, error) {

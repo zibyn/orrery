@@ -47,7 +47,7 @@ func TestResourceUploadChecksum(t *testing.T) {
 	if err := os.Symlink("hello.txt", filepath.Join(src, "link")); err != nil {
 		t.Fatal(err)
 	}
-	// 9 MiB is three 4 MiB blocks, the last 1 MiB (ADR-0030); 1 KiB is one object.
+	// 9 MiB is three 4 MiB blocks, the last 1 MiB; 1 KiB is one object.
 	big := make([]byte, 9<<20)
 	for i := range big {
 		big[i] = byte(i*7/4096 + i>>22*13) // distinct blocks
@@ -166,7 +166,7 @@ func TestResourceUploadChecksum(t *testing.T) {
 
 // assertTreesEqual compares two directory trees by type, bytes, the
 // executable bit and symlink targets. Timestamps and other permission bits
-// are not content (ADR-0012).
+// are not content.
 func assertTreesEqual(t *testing.T, wantRoot, gotRoot string) {
 	t.Helper()
 	type record struct {

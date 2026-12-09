@@ -1,6 +1,6 @@
 # Runtime 适配器与 Exec Supervisor
 
-本文锁定 containerd 和 Local Runtime 如何实现 ADR-0009 的五个操作（Provider 见 ADR-0026），以及 Exec Supervisor 在 Node 上的记录格式和中继方式（ADR-0019）。厂商事实见 `docs/research/runtime-adapter-mechanics.md`。数字默认值以 `defaults.md` 为准。
+本文锁定 containerd 和 Local Runtime 如何实现五个操作，以及 Exec Supervisor 在 Node 上的记录格式和中继方式。厂商事实见 `docs/research/runtime-adapter-mechanics.md`。数字默认值以 `defaults.md` 为准。
 
 ## 1. 一个二进制，四种模式
 
@@ -23,7 +23,7 @@ Supervisor 是同一个平台二进制，有四种模式：
 | `/resources/<mount>` | Node 上该版本的 Resource 挂载（§11） | 只读 |
 | `/etc/resolv.conf`、`/etc/hosts`、`/etc/hostname` | Agent 在 `<data-root>/sandboxes/<sandbox_id>/etc/` 里生成 | 只读 |
 
-根文件系统不是挂载：它是 SnapshotVersion 之上的 overlay 快照，就是 Sandbox 自己的文件系统，停止后保留并提交为 Generation（§16，ADR-0031）。`/workspace` 是其中的普通目录，镜像里没有时 Agent 在首次 Create 时建一个空目录，Exec 的默认 cwd 是它。卷的 `<path>` 由请求给出（`api.md` §3），可以就是 `/workspace`。
+根文件系统不是挂载：它是 SnapshotVersion 之上的 overlay 快照，就是 Sandbox 自己的文件系统，停止后保留并提交为 Generation（§16）。`/workspace` 是其中的普通目录，镜像里没有时 Agent 在首次 Create 时建一个空目录，Exec 的默认 cwd 是它。卷的 `<path>` 由请求给出（`api.md` §3），可以就是 `/workspace`。
 
 `resolv.conf` 取宿主的上游 resolver（宿主用 systemd-resolved 时取 `/run/systemd/resolve/resolv.conf`），去掉回环地址的 nameserver，因为 Sandbox 的回环不是宿主的。这些 nameserver 能不能连通，由 Egress Rules 决定（§13），平台不额外放行。
 
@@ -43,8 +43,8 @@ Supervisor 和命令都以镜像默认的 USER 运行，平台不另选 uid。`/
 
 - **`seq` 就是这一帧在 `output` 里的字节偏移。** Agent 重启后直接 seek 到 `stored_seq` 接着读。
 - **UTF-8 切分由 Supervisor 负责。** 它按流暂存末尾不完整的字节；遇到非法字节就单独成一帧，Agent 发出这一帧时标 `encoding: base64`。Agent 只逐帧转发，所以 seq 跨 Agent 重启保持稳定。
-- 写到 `log_cap`（按 `output` 的字节数算）后，追加一条 `truncated` 帧，之后的输出丢弃。命令照常运行（ADR-0015）。
-- PTY 的输出不写进 `output`，而是放在 Supervisor 内存中的环形缓冲里（ADR-0017）。
+- 写到 `log_cap`（按 `output` 的字节数算）后，追加一条 `truncated` 帧，之后的输出丢弃。命令照常运行。
+- PTY 的输出不写进 `output`，而是放在 Supervisor 内存中的环形缓冲里。
 
 ## 4. 启动与结束
 
@@ -87,7 +87,7 @@ Agent 对它掌握的每个 Sandbox 扫描 `run/*`，对每个目录做如下判
 | 有 `exit` | 推送剩下的帧和 exit 帧 |
 | 没有 `exit`，能连上 `ctl.sock` | Exec 还在跑，从 `stored_seq` 接着读 |
 | 没有 `exit`，连不上 socket，Runtime 还活着 | Supervisor 死了。Agent 代写 `exit`，cause 为 `runtime_lost` |
-| Runtime 已经没了 | 所有未结束的 Exec，由 Agent 代写 `exit`，cause 为 `runtime_lost`（ADR-0017） |
+| Runtime 已经没了 | 所有未结束的 Exec，由 Agent 代写 `exit`，cause 为 `runtime_lost` |
 
 在 runsc Node 上，Agent 代写的 `runtime_lost` 先按 §9 的 `oom_killed` 规则判一次。
 
@@ -95,7 +95,7 @@ Agent 只接管它 containerd namespace 里带本 Node `orrery.node=<node_id>` �
 
 ## 9. containerd
 
-Agent 用 containerd 原生 gRPC 客户端（2.x），所有对象都放在 namespace `orrery` 里。只支持 rootful。containerd 是 Agent 私有的（ADR-0028）：node 包捆绑 containerd、runc 和 runsc，install.sh 以 `orrery-containerd` 服务运行它，socket `/run/orrery/containerd/containerd.sock`、root `/var/lib/orrery-agent/containerd`，配置不读宿主的 `conf.d`、关掉 NRI 和 CRI，不碰宿主的 Docker 或 containerd。`--containerd` 默认就是这个 socket，改它只用于开发和测试；用宿主 containerd 不受支持。每台 Node 只跑一种 Isolation Runtime，由 `--isolation runc|runsc` 选定（ADR-0026）：`runc` 用 containerd 默认的 `io.containerd.runc.v2`，`runsc`（gVisor 的 OCI runtime）用 `io.containerd.runsc.v1`。下面的步骤两者相同，runsc 的差别单列在后面。
+Agent 用 containerd 原生 gRPC 客户端（2.x），所有对象都放在 namespace `orrery` 里。只支持 rootful。containerd 是 Agent 私有的：node 包捆绑 containerd、runc 和 runsc，install.sh 以 `orrery-containerd` 服务运行它，socket `/run/orrery/containerd/containerd.sock`、root `/var/lib/orrery-agent/containerd`，配置不读宿主的 `conf.d`、关掉 NRI 和 CRI，不碰宿主的 Docker 或 containerd。`--containerd` 默认就是这个 socket，改它只用于开发和测试；用宿主 containerd 不受支持。每台 Node 只跑一种 Isolation Runtime，由 `--isolation runc|runsc` 选定：`runc` 用 containerd 默认的 `io.containerd.runc.v2`，`runsc`（gVisor 的 OCI runtime）用 `io.containerd.runsc.v1`。下面的步骤两者相同，runsc 的差别单列在后面。
 
 - **Create**：先用 Node 的 registry 凭据按 digest 拉取镜像并解包（失败时为 `image_pull_failed`）。再准备容器快照：本地缓存的差异等于 `restore` 时直接复用这个快照，否则在镜像之上新建一个，把 head Generation 恢复进它的 upperdir（§16，失败时为 `runtime_create_failed`）。然后按 §13 建好 netns，再创建容器和 task，配置如下：
   - 标签 `orrery.managed` 和 `orrery.node=<node_id>`（§8）；
@@ -119,43 +119,43 @@ Agent 用 containerd 原生 gRPC 客户端（2.x），所有对象都放在 name
 - **`oom_killed`**（`docs/research/runsc-memory-oom-spike.md`，#177）：客户机里没有 OOM 计数。Sentry 模拟的 cgroupfs 里没有 `memory.events`（v2 的是写死的全 0），Sentry 自己也没有 OOM killer，所以 Supervisor 在客户机里永远判不出 `oom_killed`。撞到内存上限时，宿主 OOM killer 在 Sandbox 的 cgroup 里杀 RSS 最大的那个进程：要么是这个 Exec 的 systrap stub，Sentry 随后以 SIGKILL 结束它，Supervisor 写下 `exited` 加信号 9，Sandbox 继续运行；要么是 Sentry 本身，整个 Sandbox 停止。是哪一种取决于负载，平台不保证。两种都由 Agent 读宿主的 `/sys/fs/cgroup/<cgroupsPath>/memory.events` 来判：
   - **基线**：Agent 连上 `ctl.sock` 之后、发 spec 之前，读一次宿主 `oom_kill`，写进记录目录的 `oom_kill` 文件（§3）。execve 在 spec 之后，所以基线一定早于命令。它和记录一起落在宿主上，Agent 重启后照样能读；没有这个文件就不做下面的改判。
   - **判定**：宿主 `oom_kill` 比基线大，下面两种 `exit` 改成 `oom_killed`：Supervisor 写的 `exited` 且信号为 SIGKILL（Agent 第一次读到这个 `exit` 时读计数并原子改写，之后的重发都用改写后的记录）；Agent 代写的 `runtime_lost`（§8，读计数后直接写成 `oom_killed`）。只看涨没涨，不看涨了多少：一次 OOM 可能杀好几个进程。`canceled`、`timed_out` 等其他 cause 不改。
-  - **Sandbox 本身**：Sentry 被杀就是 Runtime 死亡，Sandbox 仍按 ADR-0017 变成 `stopped`，cause 为 `runtime_lost`，不新增 cause。只有其中的 Exec 报 `oom_killed`。
-  - **局限**：计数是整个 Sandbox 的，读的时刻是 Agent 处理 `exit` 时而不是命令结束的那一刻，所以同一 Sandbox 里同时被 SIGKILL 的几个 Exec 分不开，与 ADR-0019 的结论相同。宿主 cgroup 读不到（例如 task 已被删）就当作没涨，结果保持 `exited` 或 `runtime_lost`。不设 `memory.oom.group`（它让每次 OOM 都杀掉 Sentry），也不调 Sentry 或 gofer 的 `oom_score_adj`。
+  - **Sandbox 本身**：Sentry 被杀就是 Runtime 死亡，Sandbox 仍变成 `stopped`，cause 为 `runtime_lost`，不新增 cause。只有其中的 Exec 报 `oom_killed`。
+  - **局限**：计数是整个 Sandbox 的，读的时刻是 Agent 处理 `exit` 时而不是命令结束的那一刻，所以同一 Sandbox 里同时被 SIGKILL 的几个 Exec 分不开，与 the Exec Supervisor model 的结论相同。宿主 cgroup 读不到（例如 task 已被删）就当作没涨，结果保持 `exited` 或 `runtime_lost`。不设 `memory.oom.group`（它让每次 OOM 都杀掉 Sentry），也不调 Sentry 或 gofer 的 `oom_score_adj`。
 - **数据目录**：runsc 执行不了宿主 tmpfs bind 挂载上的 Supervisor 二进制，所以 runsc Node 的 `--data-root` 不能放在 tmpfs 上。Agent 启动时检查，在 tmpfs 上就拒绝启动。
 
 ## 10. Local Runtime
 
-Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之间没有隔离（文件、信号、loopback 端口都互通），只给可信的内部用户用，与 Coder 的 External workspace 一致（ADR-0009）。以后要升级，就是改成每个 User 一个宿主 uid、工作目录 0700，再加 systemd 加固，接口不变。
+Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之间没有隔离（文件、信号、loopback 端口都互通），只给可信的内部用户用，与 Coder 的 External workspace 一致。以后要升级，就是改成每个 User 一个宿主 uid、工作目录 0700，再加 systemd 加固，接口不变。
 
 - **Create**：先执行 `systemctl set-property --runtime orrery-sb-<id>.slice CPUQuota= MemoryMax= TasksMax=`，再执行 `systemd-run --unit=orrery-sb-<id> --slice=orrery-sb-<id>.slice supervisor init` 起占位进程。占位进程就是这个 Runtime 实例，只要它在，slice 就不会因为空闲被回收。回读直接读宿主上这个 slice 的 cgroup 文件。
 - **Exec**：执行 `systemd-run --unit=orrery-exec-<exec_id> --slice=orrery-sb-<id>.slice --uid=<Node 配置的非特权用户> supervisor run <exec_id>`。这是一个瞬态 service，与 Agent 进程无关。Agent 拒绝以 root 运行 Local Exec。瞬态 service 成功退出后，systemd 会直接卸载这个单元，不留退出状态，所以退出状态以 `exit` 文件为准。
 - **路径**：没有 §2 的挂载，也没有自己的根文件系统。Sandbox 的工作目录是 `<data-root>/sandboxes/<id>/workspace`，cwd 是它，同时设置 `ORRERY_WORKSPACE` 为这个路径；它就是 Local Sandbox 持久化的文件系统，按 §16 以完整树提交和恢复。卷挂在 `<data-root>/sandboxes/<id>/volumes/<卷名>`，`ORRERY_VOLUMES` 指向这个目录，请求里的 `path` 不生效（§17）；`PATH` 追加的是 Agent 自己的 bin 目录（`node-protocol.md`）；Supervisor 的记录目录是 `<data-root>/sandboxes/<id>/run`，`<data-root>` 即 Agent 的 `--data-root`。
 - **Inspect**：看占位 unit 是否 active。
 - **Stop**：`systemctl stop orrery-sb-<id>.slice`，停掉 slice 里的所有单元，然后按 §16 提交工作目录。
-- **GPU**：每个 `orrery-exec-<exec_id>` 瞬态 service 带 `DevicePolicy=closed` 和 `DeviceAllow`（所分配卡的 `/dev/nvidia<N>`，以及 `/dev/nvidiactl`、`/dev/nvidia-uvm`），同时设置 `CUDA_VISIBLE_DEVICES`。注册时由能力自检验证：通过就报 `enforced`，否则报 `best_effort`。`runtime: local` 的请求接受 `best_effort`（ADR-0009）。
-- **Resource 与构建**：没有 `/resources`。Agent 为每个 Sandbox 建目录 `<data-root>/sandboxes/<id>/resources/`，其中每个 `<mount>` 是指向该版本挂载 `<data-root>/resources/<address>` 的符号链接，并设置 `ORRERY_RESOURCES` 为这个目录（§11，ADR-0030）。版本挂载带 `allow_other`，Node 配置里的非特权 uid 能读。`resource_mount` 和 containerd Node 一样由对 `orrery-resourcefs` 的自检决定；`snapshot_build` 由 §12 的自检决定。
-- **网络**：没有 netns，进程直接用宿主网络。Egress Rules 不适用于 Local Node，`egress_policy` 报 `unsupported`（ADR-0026）。
+- **GPU**：每个 `orrery-exec-<exec_id>` 瞬态 service 带 `DevicePolicy=closed` 和 `DeviceAllow`（所分配卡的 `/dev/nvidia<N>`，以及 `/dev/nvidiactl`、`/dev/nvidia-uvm`），同时设置 `CUDA_VISIBLE_DEVICES`。注册时由能力自检验证：通过就报 `enforced`，否则报 `best_effort`。`runtime: local` 的请求接受 `best_effort`。
+- **Resource 与构建**：没有 `/resources`。Agent 为每个 Sandbox 建目录 `<data-root>/sandboxes/<id>/resources/`，其中每个 `<mount>` 是指向该版本挂载 `<data-root>/resources/<address>` 的符号链接，并设置 `ORRERY_RESOURCES` 为这个目录（§11）。版本挂载带 `allow_other`，Node 配置里的非特权 uid 能读。`resource_mount` 和 containerd Node 一样由对 `orrery-resourcefs` 的自检决定；`snapshot_build` 由 §12 的自检决定。
+- **网络**：没有 netns，进程直接用宿主网络。Egress Rules 不适用于 Local Node，`egress_policy` 报 `unsupported`。
 
 ## 11. Node 的 Resource 挂载
 
-ADR-0030。Resource 一律懒加载：创建时只读 manifest，对象在读到时才拉取。
+Resource 一律懒加载：创建时只读 manifest，对象在读到时才拉取。
 
-- **守护进程**：`orrery-resourcefs`，Agent 部署包里的 systemd 服务（ADR-0028），不随 Agent 重启。每个 ResourceVersion 在 Node 上只挂一个 FUSE 实例，挂在 `<data-root>/resources/<address>`；Agent 再把它只读 bind mount 到容器的 `/resources/<mount>`。`<mount>` 是单段名字，默认取 Resource 名。按引用计数：最后一个引用该版本的 Sandbox 停止（`StopSandbox`，停止和删除共用它）后卸载，再启动时 `CreateSandbox` 重新挂载；守护进程把 manifest 缓存在 `<data-root>/cache/manifests/<address>`，重新挂载不必再读对象存储。Agent 不知道一个已停止的 Sandbox 何时被删除，所以不按删除计数。Agent 重启后，从接管的 Sandbox 的 `<data-root>/sandboxes/<id>/resources/` 符号链接重建引用计数，并卸载不再被引用的挂载。
+- **守护进程**：`orrery-resourcefs`，Agent 部署包里的 systemd 服务，不随 Agent 重启。每个 ResourceVersion 在 Node 上只挂一个 FUSE 实例，挂在 `<data-root>/resources/<address>`；Agent 再把它只读 bind mount 到容器的 `/resources/<mount>`。`<mount>` 是单段名字，默认取 Resource 名。按引用计数：最后一个引用该版本的 Sandbox 停止（`StopSandbox`，停止和删除共用它）后卸载，再启动时 `CreateSandbox` 重新挂载；守护进程把 manifest 缓存在 `<data-root>/cache/manifests/<address>`，重新挂载不必再读对象存储。Agent 不知道一个已停止的 Sandbox 何时被删除，所以不按删除计数。Agent 重启后，从接管的 Sandbox 的 `<data-root>/sandboxes/<id>/resources/` 符号链接重建引用计数，并卸载不再被引用的挂载。
 - **目录树**：按 manifest 在内存里建。nodeid 取所有路径（文件和目录）排序后的位置，根为 1；目录项偏移也取排序位置；文件句柄没有状态。属性、目录项和页缓存都永不过期，因为版本不可变。
 - **创建**：`CreateSandbox` 只带 `{address, mount}`。Agent 让守护进程挂载该版本，守护进程经 Agent 的 `Presign` 读 manifest。读不到时按 `defaults.md` 的 manifest 读取退避重试，用尽后以 `create_failed/resource_fetch_failed` 上报，Sandbox 以 `failed` 结束。
-- **读取**：读取、缓存和校验的单位是块。不超过 4 MiB 的文件是一个块；更大的文件按 manifest 的 `blocks`（`api.md` §3）。ADR-0030 之前发布的版本里，大文件没有 `blocks`，按区间读整个对象，不做按块校验。
+- **读取**：读取、缓存和校验的单位是块。不超过 4 MiB 的文件是一个块；更大的文件按 manifest 的 `blocks`（`api.md` §3）。之前发布的版本里，大文件没有 `blocks`，按区间读整个对象，不做按块校验。
   - 首次读到一块时拉取它，核对 SHA-256，写进块缓存，然后返回数据；同一块的并发请求合并成一次下载。
   - 顺序读时预取后面若干块。
   - 预取块数、全 Node 并发下载上限、单次 GET 超时和重试次数见 `defaults.md`。重试用尽或摘要不符，读取返回 `EIO`。
   - 预签名 URL 由守护进程经本机 unix socket 向 Agent 要，Agent 再调 `Presign`（`node-protocol.md`）。首次访问时按批签这个文件或目录后续的块，缓存到快过期为止。
-  - 对象在对象存储上 404 时，Control Plane 把引用它的版本标为 `unavailable`（ADR-0012）。
+  - 对象在对象存储上 404 时，Control Plane 把引用它的版本标为 `unavailable`。
 - **块缓存**：`<data-root>/cache/blocks/<sha256>`，卷（§17）和 Generation 恢复（§16）共用。剩余空间低于磁盘水位时，块、已等于 head 的停止 Sandbox 的缓存差异（§16）、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像，以及 buildkitd 的构建缓存（prune），计入同一预算，一起按 LRU 淘汰。挂载中的版本，其块也可以淘汰，再读到时重新拉取。
 - **升级**：新的守护进程用 SCM_RIGHTS 从旧进程接过每个挂载的 `/dev/fuse` 会话，连同 INIT 参数。旧进程的读取者处理完手上的请求就退出；挂载空闲时，旧进程查找不存在的随机文件名来唤醒阻塞的读取者（`docs/research/resource-fuse-handover-spike.md`）。整个过程挂载不断。守护进程崩溃时由 systemd 拉起，但已有挂载失效，直到用到它们的 Sandbox 重启。
 - **能力**：Agent 自检时连上守护进程，做一次挂载和读取；不通就把 `resource_mount` 报为 `unsupported`。Local Runtime 也一样，它的 Sandbox 经符号链接目录访问挂载（§10）。
 
 ## 12. 构建
 
-构建不起容器。Agent 用 BuildKit 的 Go 客户端对一个 BuildKit 端点执行 `Solve`（dockerfile frontend），端点由 Agent 配置 `--buildkit <addr>` 给出（ADR-0021），是独立的 rootful buildkitd，默认指向 install.sh 以 `orrery-buildkitd` 服务运行的捆绑 buildkitd：`unix:///run/orrery/buildkit/buildkitd.sock`（ADR-0028）。它用 OCI worker（`--containerd-worker=false --oci-worker-net host`），不经 containerd；私有 CA 由 install.sh 写进它的 `buildkitd.toml`。
+构建不起容器。Agent 用 BuildKit 的 Go 客户端对一个 BuildKit 端点执行 `Solve`（dockerfile frontend），端点由 Agent 配置 `--buildkit <addr>` 给出，是独立的 rootful buildkitd，默认指向 install.sh 以 `orrery-buildkitd` 服务运行的捆绑 buildkitd：`unix:///run/orrery/buildkit/buildkitd.sock`。它用 OCI worker（`--containerd-worker=false --oci-worker-net host`），不经 containerd；私有 CA 由 install.sh 写进它的 `buildkitd.toml`。
 
 - **能力**：Node 能否构建与它用哪种 Runtime 无关，containerd 和 Local Node 都跑捆绑的 buildkitd。`snapshot_build` 由注册时的自检决定：`--buildkit` 为空、连不上端点或自检失败就报 `unsupported`。
 - **资源限制**：Agent 仿照 Local Runtime 建一个带 CPU/内存上限的 slice（`orrery-build-<version_id>.slice`，上限见 `defaults.md`），用 frontend 属性 `cgroup-parent` 指向它。实现时要验证 RUN 进程确实落在这个 slice 里；如果没有，改用 Node 级的构建上限。
@@ -167,7 +167,7 @@ ADR-0030。Resource 一律懒加载：创建时只读 manifest，对象在读到
 
 ## 13. 网络与出网（containerd）
 
-平台拥有每个 Sandbox 的网络（ADR-0026）。只有 IPv4。
+平台拥有每个 Sandbox 的网络。只有 IPv4。
 
 - **Sandbox 子网**：每台 Node 一个，由 Agent 的 `--sandbox-subnet` 给出（默认值见 `defaults.md`）。多台 Node 的子网不能重叠，否则 Egress Rules 无法按子网区分 Sandbox；由运维规划，平台不检查。
 - **建网**（Create 时，先于容器）：Agent 自己经 netlink 建网，不依赖 CNI 插件、`nft` 或 `ip`：建 netns `/run/netns/orrery-<sandbox_id>`（bind mount）；网桥 `orrery0` 持有子网的第一个地址作网关，并打开 IPv4 转发；一对 veth，宿主侧 `veth<sandbox_id 前 11 位十六进制>` 挂到网桥，另一端在 netns 里叫 `eth0`；netns 里 `lo` 和 `eth0` 启用，`eth0` 配上 Sandbox 地址，默认路由指向网关。地址由 Agent 从 Sandbox 子网分配，跳过网关、广播地址、任何 Sandbox 目录里记着的地址、宿主上任何 `orrery-*` netns 里正在用的地址（含升级前 CNI `host-local` 分出的和同一宿主上别的 Agent 的）和本进程已分出未释放的地址，从上次分出的地址往后找，所以同一地址不会分给两个 Sandbox。建 netns 前 Agent 在数据目录 `netns/<sandbox_id>` 留一个标记，拆网后删掉；启动时没有 `network.json` 的标记是崩溃留下的，Agent 删掉它的 veth 和 netns，地址随之释放。宿主侧 veth 的名字和 Sandbox 的地址记在 Sandbox 目录里，Stop 和对账时用；地址随 `SandboxObserved` 上报（`node-protocol.md`）。nftables 的表经 netlink 下发，每张表一个 batch，整表替换。
@@ -177,7 +177,7 @@ ADR-0030。Resource 一律懒加载：创建时只读 manifest，对象在读到
 - **每个 Sandbox 的链**，按下面的顺序：
   1. `ct state established,related accept`：别人发起的连接，回包照常放行；
   2. ARP 放行，其余非 IPv4 帧丢弃；
-  3. 这个 Sandbox 作为来源的 Sandbox Link：`ip daddr <目标地址> [tcp|udp dport <ports>] accept`，排在 Egress Policy 之前（ADR-0027）；
+  3. 这个 Sandbox 作为来源的 Sandbox Link：`ip daddr <目标地址> [tcp|udp dport <ports>] accept`，排在 Egress Policy 之前；
   4. Egress Policy：按 Egress Rules `allow` → Egress Rules `deny` → Egress Mode 的顺序渲染（`open` 全部放行；`none` 全部丢弃；`allowlist` 先放行所列条目，再丢弃其余）。
 - **每个 Link 目标的入站链**：`ct state established,related accept`；ARP 放行，其余非 IPv4 帧丢弃；每个来源一条 `ip saddr <来源地址> [tcp|udp dport <ports>] accept`；最后全部丢弃。来源没有地址（不在运行）时不渲染那一条。
 - **Link 的生效**：Control Plane 用 `SandboxLinks` 把一端在这台 Node 上的全部 Link 连同两端当前地址整份下发（`node-protocol.md`），任一端地址变化或起停时重新下发；Agent 收到后整张 `orrery` 表重新渲染。重新下发之前，目标只认旧地址，即 fail-closed。目标的入站链在 Create 时按 `CreateSandbox.link_target` 先建好，第一份 `SandboxLinks` 到达之前谁都连不上它。
@@ -189,7 +189,7 @@ ADR-0030。Resource 一律懒加载：创建时只读 manifest，对象在读到
 
 ## 14. 端口转发（containerd）
 
-Agent 不进入 Sandbox 的网络命名空间（ADR-0026）。`OpenTunnel` 的目标是 `sandbox_port` 时：
+Agent 不进入 Sandbox 的网络命名空间。`OpenTunnel` 的目标是 `sandbox_port` 时：
 
 1. Agent 先试着连宿主上的 `run/ports/<port>.sock`；连得上就直接用。
 2. 连不上就对 task 起一个 detached exec：`supervisor forward <port> /.orrery/run/ports/<port>.sock`。Supervisor 在 Sandbox 里监听这个 socket，每个连接转到 Sandbox 内的 `127.0.0.1:<port>`。同一端口已有转发进程时，新的直接退出。
@@ -199,32 +199,32 @@ runc 和 runsc 走同一条路；runsc 上 socket 在宿主可见，靠的是 §
 
 ## 15. Node Mesh（containerd）
 
-Node 之间的 WireGuard 网络，只承载跨 Node 的 Sandbox Link 流量（ADR-0027）。只有 IPv4。
+Node 之间的 WireGuard 网络，只承载跨 Node 的 Sandbox Link 流量。只有 IPv4。
 
 - **接口**：Agent 自己经 netlink 建内核 WireGuard 接口 `orrery-wg`、写私钥和 peer、加路由，不依赖 `wireguard-tools` 或 `ip`。接口没有地址。私钥在数据目录的 `mesh.key`（0600），第一次启动时生成，之后不变；Node 被删除或重新注册时随身份一起清掉。监听端口为 `--mesh-port`。内核没有 WireGuard 时 Agent 照常运行，`Hello` 不带 `mesh`，这台 Node 没有任何 Mesh 通路。
 - **peer**：Control Plane 用 `MeshPeers` 下发其他每台 Node 的公钥、Sandbox 子网和端点（如果有），由 Reconciler 的 sweep 在一台 Node 的 peer 集合变化时发出，所以各份按顺序到达，丢了的一份下一轮重发（`node-protocol.md`）。Agent 把每个 peer 的 `AllowedIPs` 设成对方的 Sandbox 子网，并为它加一条 `<对方子网> dev orrery-wg` 路由；对带端点的 peer 设 keepalive（`defaults.md`）。新的一份逐个 peer 增量应用：不在其中的 peer 被移除，其余的就地更新，不整体替换，所以没变的 peer 保留握手会话和学到的端点，只有配置了端点的 peer 才会被设端点。两台都没有端点的 Node 之间没有通路。Sandbox 子网与本机重叠的 peer 不会下发。
 - **过滤**：Agent 在 `orrery_nat` 之外再独占一张 `inet` 表 `orrery_mesh`，`forward` 钩子：从 `orrery-wg` 进来的，只放行 `ct state established,related` 和「来源地址 → 本机 Link 目标地址:端口」；发往 `orrery-wg` 的，只放行 established 和「本机 Link 来源地址 → 目标地址:端口」；其余丢弃。`output` 钩子丢弃宿主自己发往 `orrery-wg` 的一切。这样 Mesh 只承载 Link 流量，与运维的 Egress Rules 无关。条目来自同一份 `SandboxLinks`。
 - **MSS**：`orrery_mesh` 在 `forward` 钩子上对经过 `orrery-wg` 的 TCP SYN 做 `tcp option maxseg size set rt mtu`。WireGuard 的封装开销是 60–80 字节，veth 是 1500；大包和 runsc 对 ICMP fragmentation-needed 的处理还没有实测（spike #183 §5）。
 - **通路上报**：Agent 每个上报间隔读一次每个 peer 的最近握手时间，发 `MeshReport`。Control Plane 只在内存里保存这张连通矩阵：两台 Node 之间，任一方报告的最近握手在判定时限内（`defaults.md`），就算有通路。Control Plane 重启后矩阵为空，直到下一轮上报；这期间跨 Node 放置只能等待。
-- **放置**：Link 的一端只放到与另一端每个已放置 Sandbox 的 Node 相同或有通路的 Node 上，目标和来源谁先放置都一样；候选之中优先另一端所在的 Node（ADR-0027）。Sandbox 不再绑定 Node（§16），这条约束对重新启动的 Sandbox 同样适用。已经运行的 Link 不因通路消失而被停止，只是连不上。
+- **放置**：Link 的一端只放到与另一端每个已放置 Sandbox 的 Node 相同或有通路的 Node 上，目标和来源谁先放置都一样；候选之中优先另一端所在的 Node。Sandbox 不再绑定 Node（§16），这条约束对重新启动的 Sandbox 同样适用。已经运行的 Link 不因通路消失而被停止，只是连不上。
 - Local Runtime 没有 netns，也不参加 Mesh。
 
 ## 16. Sandbox 文件系统的 Generation
 
-ADR-0031。Sandbox 写进根文件系统的一切（装的包、`/workspace` 里的仓库）停止后保留，删除 Sandbox 时才删，可以在任意 Node 上重新启动。
+Volumes。Sandbox 写进根文件系统的一切（装的包、`/workspace` 里的仓库）停止后保留，删除 Sandbox 时才删，可以在任意 Node 上重新启动。
 
-- **提交的内容**：containerd Sandbox 是容器快照 upperdir 相对 SnapshotVersion 的差异（`kind=diff`）；Local Sandbox 是工作目录的完整树（`kind=tree`）。挂载点下的内容（卷、`/resources`、`/.orrery`、§2 生成的 `/etc` 文件）不在 upperdir 里，不提交。条目记录路径、类型（文件、目录、符号链接、硬链接、FIFO）、完整 mode、uid/gid、mtime、扩展属性，以及 overlay 的 whiteout（字符设备 0/0，表示删除了镜像里的文件）和 opaque 目录（`trusted.overlay.opaque=y`，表示整个目录被替换）。内容按 Resource 的布局存：不超过 4 MiB 的文件一个 CAS 对象，更大的按 4 MiB 分块（§11，ADR-0030）。
+- **提交的内容**：containerd Sandbox 是容器快照 upperdir 相对 SnapshotVersion 的差异（`kind=diff`）；Local Sandbox 是工作目录的完整树（`kind=tree`）。挂载点下的内容（卷、`/resources`、`/.orrery`、§2 生成的 `/etc` 文件）不在 upperdir 里，不提交。条目记录路径、类型（文件、目录、符号链接、硬链接、FIFO）、完整 mode、uid/gid、mtime、扩展属性，以及 overlay 的 whiteout（字符设备 0/0，表示删除了镜像里的文件）和 opaque 目录（`trusted.overlay.opaque=y`，表示整个目录被替换）。内容按 Resource 的布局存：不超过 4 MiB 的文件一个 CAS 对象，更大的按 4 MiB 分块（§11）。
 - **扫描**：Agent 在本地保存上次提交的 stat 表（size、mtime、ctime、ino、mode），提交时对 upperdir 做一遍 stat 扫描，只对变化的文件算 SHA-256、上传，流程见 `node-protocol.md` 的「Generation 提交」。同时有 `HEAD` 和 `objects/` 的目录视为 Git 目录，其中的 `*.lock` 不提交。
 - **何时提交**：Runtime 结束之后，`StopSandbox` 和 Runtime 死亡都一样。Agent 先报 `committing`，成功后才报 `gone`，所以 `stopping` 要等提交完成，卷的持有也到那时才释放。失败按 `defaults.md` 退避重试，期间 `SandboxObserved.commit_retrying` 为真；upperdir 读不出来时报 `commit_failed`，Sandbox 以 `failed/commit_failed` 结束，本地快照保留到 Sandbox 被删除。Control Plane 以 `INVALID_ARGUMENT` 拒绝条目（例如超过条目上限）同样报 `commit_failed`；`SubmitGeneration` 以 `FAILED_PRECONDITION` 拒绝持有者（Sandbox 已删除、不在本 Node、`generation` 过期）时没有可提交的对象，Agent 不再重试，直接报 `gone`。`CommitGeneration` 发出前 Agent 先把新的 stat 表写成待定，回复丢失或 Agent 重启后先重试同一个 `upload_id`，不在过期的 base 上重做。socket 和 whiteout 以外的设备文件没有条目类型，不提交；FIFO 恢复时用 `mkfifo` 重建。
 - **运行中提交**：`ready` 的 Sandbox 有两种时机提交文件系统，提交的内容和流程与停止时相同，只是不报 `committing`，Sandbox 一直保持 `ready`：一是按「Sandbox 文件系统运行中提交间隔」（`defaults.md`）定期提交，这期间没有变化（stat 表相同）就跳过；二是应 `CommitSandbox` 请求提交（`node-protocol.md`），这时连同所挂的卷一起提交。取时间点的做法是：Agent 先不冻结对 upperdir 做一遍 stat 扫描，与 stat 表相同（stat 表还记着上次提交的 manifest 的 SHA-256，目录、符号链接、删除这些不在文件 stat 里的变化也算）就跳过、不冻结，只有挂着卷的应请求提交仍冻结一次，好让卷和文件系统取同一个时间点；ctime 落在这次扫描开始前 20 ms 以内的文件不记摘要，下一次提交重读一遍，免得粗粒度的时间戳让紧接着的改写看起来 stat 没变；用 reflink 时再对变化的文件并行 `fdatasync`（XFS 的 reflink 要先把源文件的脏页写回，放进冻结里，刚写完的 2 GiB 要停 7–17 秒）。然后冻结 Sandbox 的 cgroup（向 `/sys/fs/cgroup/<cgroupsPath>/cgroup.freeze` 写 `1`，等 `cgroup.events` 报 `frozen 1`，runc、runsc 相同；最多等 200 ms：有任务卡在不可中断的等待里，比如读 Resource 块的 FUSE 请求还在重试，cgroup 就冻不完，其余进程却已停住，runsc 下这样停上几秒会丢掉 Runtime，所以超时即解冻，按提交失败退避重试），让守护进程为所挂的每个卷取时间点（§17「提交」的树锁下快照，切块和哈希留到解冻之后），重新做 stat 扫描，把变化的文件 8 路并行复制到 `<data-root>/sandboxes/<id>/staging/`（每次第一个文件的 `FICLONE` 成功就用 reflink，返回 `EOPNOTSUPP`、`EINVAL` 或 `EXDEV` 就整份复制），然后解冻；之后的切块、哈希和上传都基于 staging，不再冻结。没有 reflink 时，如果要复制的数据超过「无 reflink 时冻结下复制上限」（`defaults.md`），定期提交就跳过这一轮、等下一轮，应请求的提交则照常执行、接受这次停顿。runsc 下冻结前不做刷新：在 §9 的 runsc 选项（`overlay2 = "none"`、`file-access = "shared"`）下，Sentry 经 gofer 交出的宿主 fd 直接写，`write(2)` 和 `MAP_SHARED` 的写入返回时已在 upperdir 里，冻结那一刻 upperdir 就是进程写下的内容；在容器里 `sync` 既不需要，还要把脏数据写盘（0.35–8 秒）。冻结时长在 runc 和 runsc 下相同：30k 个文件约 1 秒，几 MB 的增量几十毫秒（`docs/research/running-commit-freeze-spike.md`）。改这两个 runsc 选项或升级 runsc 时，要重跑那里的可见性检查。Local Sandbox 没有可冻结的 cgroup，直接扫描工作目录，各文件取到的不是同一个时间点。提交失败的退避、`commit_retrying` 和 `upload_id` 的规则都和停止时一样。进行中的运行中提交遇到 `StopSandbox` 时，先做完这次，再做停止时的提交。
 - **恢复**：`CreateSandbox` 带 `restore` 时，Agent 先看本地有没有这个 Sandbox 的快照且 stat 表对应的 Generation 等于 `restore`，有就直接用；否则在镜像之上新建快照，读 `restore` 的 manifest，按条目把对象（从块缓存，缺的经 `Presign` 拉取）写进 upperdir，还原 mode、属主、xattr、whiteout 和 opaque，最后自底向上设 mtime（目录的 mtime 在子项写完之后设），再写下新的 stat 表。恢复后 ino 和 ctime 都会变，第一次 `git status` 会把跟踪文件重读一遍。
 - **缓存**：停止 Sandbox 的快照和 stat 表在 Node 上保留，供下一次在这台 Node 启动时复用；等于 head 之后可以按磁盘水位淘汰（`defaults.md`），被淘汰的下次启动时从 Generation 恢复；淘汰后 Agent 报 `disk_dropped`（`node-protocol.md`），Control Plane 清掉 `node_id`，所以放置偏好的总是缓存差异等于 head 的 Node：别处启动过的 Sandbox `node_id` 已是那台 Node，旧 Node 上的差异不再被偏好。`DropSandboxDisk`（Sandbox 删除之后才发）立即删掉它们，连同整个 `<data-root>/sandboxes/<id>`。
 - **Node 丢失**：宣告 lost 时，这台 Node 上运行中、`stopping` 和已绑定的 `pending` 的 Sandbox 变成 `stopped`，cause 为 `node_lost`，挂上 `changes_lost`，从各自的 head（没有就从 SnapshotVersion）在别处启动（`api.md` §3）。
-- **升级迁移**（迁移 `000035`，ADR-0031「Migration」）：升级前的目录 `<data-root>/workspaces/<id>` 列在 `legacy_dirs` 里。升级时运行中的 Sandbox 保留原来的 bind mount（Local 继续在原目录里跑 Exec），直到停止。之后 Control Plane 把这个 Sandbox、以及挂着对应卷的 Sandbox 固定在目录所在的 Node 上，下一次在那里 `Create` 时 Agent 把目录合并进去：临时的拷进 upperdir 的 `/workspace`（Local 是工作目录），持久的经可写挂载拷进还没有 Generation 的同 ID 卷；只读挂载的记录直接删掉。这次启动之后的提交把它们上传，`legacy_dirs` 的行随之删除，Sandbox 不再固定。Node 被宣告 lost 或删除时它上面的行一并删除，目录按丢失处理。持久目录还没上传时，卷的 `pending_migration` 为真，文件接口看到的是空目录（`api.md` §3）。
+- **升级迁移**（迁移 `000035`，Volumes「Migration」）：升级前的目录 `<data-root>/workspaces/<id>` 列在 `legacy_dirs` 里。升级时运行中的 Sandbox 保留原来的 bind mount（Local 继续在原目录里跑 Exec），直到停止。之后 Control Plane 把这个 Sandbox、以及挂着对应卷的 Sandbox 固定在目录所在的 Node 上，下一次在那里 `Create` 时 Agent 把目录合并进去：临时的拷进 upperdir 的 `/workspace`（Local 是工作目录），持久的经可写挂载拷进还没有 Generation 的同 ID 卷；只读挂载的记录直接删掉。这次启动之后的提交把它们上传，`legacy_dirs` 的行随之删除，Sandbox 不再固定。Node 被宣告 lost 或删除时它上面的行一并删除，目录按丢失处理。持久目录还没上传时，卷的 `pending_migration` 为真，文件接口看到的是空目录（`api.md` §3）。
 
 ## 17. 卷的挂载
 
-ADR-0031。卷不绑 Node，内容是对象存储里的 Generation（`kind=tree`），由 `orrery-resourcefs`（§11）以可写方式挂载。卷用来放数据：FUSE 的写开销是本地盘的 2.5–16 倍（`docs/research/workspace-wsfs-fuse-spike.md`），Git 仓库和构建应放在 Sandbox 自己的文件系统里，平台不拦。
+Volumes。卷不绑 Node，内容是对象存储里的 Generation（`kind=tree`），由 `orrery-resourcefs`（§11）以可写方式挂载。卷用来放数据：FUSE 的写开销是本地盘的 2.5–16 倍（`docs/research/workspace-wsfs-fuse-spike.md`），Git 仓库和构建应放在 Sandbox 自己的文件系统里，平台不拦。
 
 - **挂载**：`CreateSandbox` 的每个 `volumes` 项，Agent 让守护进程挂载该卷的 head Generation（没有时为空目录），挂在 `<data-root>/volumes/<volume_id>/mnt`，再读写 bind mount 到容器里的 `path`（排在 `/workspace` 之后，所以挂在 `/workspace` 的卷盖住它）。同一个卷同一时间只被一个 Sandbox 持有（`schema.md` `sandbox_volumes`），所以一台 Node 上也只有一个挂载。卷已经挂着时（Agent 重启、Create 重发），守护进程保留它的本地状态，除非它既没有未提交的写入、base 也不等于请求的 head（上次 Create 失败留下的，head 已在别处前进），那就重新挂。Agent 把 Sandbox 的卷记在 `<data-root>/sandboxes/<id>/volumes.json`，重启后据此恢复定期提交，停止时据此提交和卸载。
 - **读取**：与 §11 相同，按块懒加载、校验、缓存。

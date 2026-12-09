@@ -21,7 +21,6 @@ type principal struct {
 // isAdmin is the effective authority: an admin-scoped token only acts as admin
 // while its User is still an admin. A Session follows its User's admin status
 // either way, so one started before a later login granted admin gets it too
-// (ADR-0029).
 func (p *principal) isAdmin() bool {
 	return p.token.UserIsAdmin && (p.token.Scope == "admin" || p.token.Kind == "session")
 }
@@ -83,7 +82,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 		return nil, false
 	}
 	// Only cookie-authenticated requests carry ambient browser credentials, so
-	// only they need the browser-facing checks (ADR-0020).
+	// only they need the browser-facing checks.
 	if viaCookie {
 		if isWebSocketUpgrade(r) {
 			if !sameOrigin(r, r.Header.Get("Origin")) {

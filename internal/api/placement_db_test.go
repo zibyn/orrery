@@ -18,7 +18,7 @@ import (
 )
 
 // placementFixture is two ready containerd Nodes and one owner: enough for a
-// Sandbox to move between Nodes (ADR-0031).
+// Sandbox to move between Nodes.
 type placementFixture struct {
 	t     *testing.T
 	ctx   context.Context
@@ -112,7 +112,7 @@ func (f *placementFixture) admit(sb store.Sandbox, pinned *uuid.UUID, nodes []st
 	return f.get(sb.ID).NodeID
 }
 
-// ADR-0031: a stopped Sandbox's Node is a preference, not a constraint.
+// Volumes: a stopped Sandbox's Node is a preference, not a constraint.
 func TestRestartedSandboxPlacement(t *testing.T) {
 	f := newPlacementFixture(t)
 	older, newer := f.nodes[0], f.nodes[1]
@@ -166,7 +166,7 @@ func TestRestartedSandboxPlacement(t *testing.T) {
 	})
 }
 
-// Migration 000035: a directory from before ADR-0031 pins its Sandbox, and
+// Migration 000035: a directory from before Volumes pins its Sandbox, and
 // the Sandboxes mounting its Volume, to its Node until a commit after the
 // next Create there holds it.
 func TestLegacyDirectoryPinsItsNode(t *testing.T) {

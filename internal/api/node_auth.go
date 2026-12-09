@@ -56,7 +56,7 @@ func bearerFromMetadata(ctx context.Context) string {
 }
 
 // incompatibleError tells the Agent to keep its identity but retry slowly
-// (docs/spec/node-protocol.md "错误映射", ADR-0014).
+// (docs/spec/node-protocol.md "错误映射", the operations model).
 func incompatibleError(detail string) error {
 	st := status.New(codes.FailedPrecondition, detail)
 	withDetails, err := st.WithDetails(&errdetails.ErrorInfo{

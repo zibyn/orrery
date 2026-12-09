@@ -15,7 +15,7 @@ import (
 )
 
 // polarisTestServer is a DB-backed Control Plane whose identity provider is
-// an in-process fake Polaris (ADR-0029).
+// an in-process fake Polaris.
 func polarisTestServer(t *testing.T) (http.Handler, *fakePolaris, *pgxpool.Pool) {
 	t.Helper()
 	dsn := os.Getenv("ORRERY_TEST_DATABASE_URL")

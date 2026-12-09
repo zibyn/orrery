@@ -186,7 +186,7 @@ func TestSandboxCommitRequestsAreNumberedAndAdvanced(t *testing.T) {
 
 // An Agent below the CommitSandbox minor would ignore it, so the request is
 // refused with 409 and nothing is requested; a request already standing when
-// the Agent is older is not sent to it (ADR-0014, api.md §3).
+// the Agent is older is not sent to it (api.md §3).
 func TestSandboxCommitNeedsAnUpgradedAgent(t *testing.T) {
 	f, p, sent := commitFixture(t)
 	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, commitSandboxMinor-1)

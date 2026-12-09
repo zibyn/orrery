@@ -16,7 +16,7 @@ import (
 
 // user-token --sub is the break-glass path: it mints a working token for an
 // existing Polaris-linked User, refuses an unknown sub, and never touches
-// is_admin (ADR-0029).
+// is_admin.
 func TestUserTokenSub(t *testing.T) {
 	_, op, pool := polarisTestServer(t)
 	s := New(Config{OIDC: OIDCConfig{

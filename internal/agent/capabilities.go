@@ -55,7 +55,7 @@ type probeChecks struct {
 }
 
 // capabilities is the containerd Node's Runtime report from its probe.
-// kernel_isolation is enforced only under runsc (ADR-0026).
+// kernel_isolation is enforced only under runsc.
 func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityReport {
 	value := func(ok bool) string {
 		if ok {
@@ -74,7 +74,7 @@ func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityR
 			{Name: nodeproto.CapWorkdirWritable, Value: value(r.WorkdirWritable)},
 			{Name: nodeproto.CapExecSupervisor, Value: nodeproto.ValueEnforced},
 			// Whole-card visibility is enforced by CDI; GPU memory limits stay
-			// unsupported (ADR-0009).
+			// unsupported.
 			{Name: nodeproto.CapGPUDeviceVisibility, Value: value(checks.gpuVisible)},
 			{Name: nodeproto.CapGPUMemoryLimit, Value: nodeproto.ValueUnsupported},
 			// Disk quota and arbitrary mounts are separate tickets; report them

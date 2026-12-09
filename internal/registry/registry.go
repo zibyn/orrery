@@ -1,5 +1,5 @@
 // Package registry is the Control Plane's client for the platform OCI
-// registry (ADR-0014, ADR-0021). Nodes pull by digest; the Control Plane is
+// registry. Nodes pull by digest; the Control Plane is
 // the only writer, importing whole indexes from external refs while keeping
 // their digest.
 package registry
@@ -231,7 +231,7 @@ func VerifyDigest(ctx context.Context, ref string, auth *Credential) error {
 	return nil
 }
 
-// DeleteManifest removes one manifest from the platform registry (ADR-0012:
+// DeleteManifest removes one manifest from the platform registry (the persistence model:
 // a deleted Snapshot's versions go once the last Sandbox reference is gone).
 // A manifest that is already absent is the desired end state.
 func DeleteManifest(ctx context.Context, ref string, auth *Credential) error {

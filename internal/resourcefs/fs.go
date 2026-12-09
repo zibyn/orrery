@@ -27,7 +27,7 @@ func mountOptions(address string) *fuse.MountOptions {
 
 // rawFS serves one version. It implements fuse.RawFileSystem directly: IDs
 // come from the manifest and Open allocates nothing, so the state another
-// process rebuilds from the same manifest is identical (ADR-0030).
+// process rebuilds from the same manifest is identical.
 type rawFS struct {
 	fuse.RawFileSystem
 	nodes   []node

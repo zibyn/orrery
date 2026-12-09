@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// TestCacheEviction is the "cache-eviction" acceptance scenario (#90, ADR-0030):
+// TestCacheEviction is the "cache-eviction" acceptance scenario (#90):
 // a Node below its disk watermark evicts LRU across Resource blocks, local
 // images and BuildKit cache. Blocks of a mounted version are evictable too and
 // are fetched again when read; an image a Sandbox references survives.

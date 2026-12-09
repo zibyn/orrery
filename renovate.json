@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Only the runtimes bundled in the node package (ADR-0028). Their sha256 sums sit next to the versions in ci.yml and must be updated by hand in the bump PR.",
+  "description": "Only the runtimes bundled in the node package. Their sha256 sums sit next to the versions in ci.yml and must be updated by hand in the bump PR.",
   "enabledManagers": ["custom.regex"],
   "customManagers": [
     {

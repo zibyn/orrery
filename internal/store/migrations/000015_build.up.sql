@@ -1,4 +1,4 @@
--- M4 ticket #89: Snapshot builds (ADR-0017, ADR-0021, schema.md).
+-- M4 ticket #89: Snapshot builds (schema.md).
 --
 -- A build is a SnapshotVersion whose work runs on a Node: an internal
 -- `kind=build` Sandbox row carries the Allocation and the build Exec, but has

@@ -108,7 +108,6 @@ func localQuota(cpu float64) int64 {
 }
 
 // localLimitProperties is the slice boundary: CPU, memory and PID count
-// (ADR-0009).
 func localLimitProperties(cpu float64, memory int64) []string {
 	percent := float64(localQuota(cpu)) / 1000
 	return []string{
@@ -225,7 +224,7 @@ func findSliceDir(root, name string) string {
 	return found
 }
 
-// localCapabilities is the Local posture in ADR-0009. Only facts the
+// localCapabilities is the Local posture in the Runtime Provider contract. Only facts the
 // self-check verified are `enforced`; GPU visibility degrades to best_effort
 // when the DevicePolicy probe was rejected, and Local reports Resource mounts
 // unsupported.
@@ -254,7 +253,7 @@ func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, device
 			{Name: nodeproto.CapGPUMemoryLimit, Value: nodeproto.ValueUnsupported},
 			{Name: nodeproto.CapDiskCapacityQuota, Value: nodeproto.ValueUnsupported},
 			{Name: nodeproto.CapArbitraryMounts, Value: nodeproto.ValueUnsupported},
-			// No netns, so Egress Rules do not apply (ADR-0026).
+			// No netns, so Egress Rules do not apply.
 			{Name: nodeproto.CapEgressPolicy, Value: nodeproto.ValueUnsupported},
 			{Name: nodeproto.CapSandboxLinks, Value: nodeproto.ValueUnsupported},
 		},
@@ -542,7 +541,7 @@ func localWorkdir(dataRoot string, id uuid.UUID) string {
 }
 
 // commitTarget is the working directory as a tree. A Sandbox started before
-// ADR-0031 ran in its old directory and has none yet.
+// Volumes ran in its old directory and has none yet.
 func (d *localDriver) commitTarget(_ context.Context, sandboxID uuid.UUID) (commitTarget, bool, error) {
 	dir := localWorkdir(d.r.dataRoot, sandboxID)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
@@ -617,7 +616,7 @@ func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) erro
 }
 
 // workdir is where the Sandbox's Execs run: its working directory, or the
-// old directory of one still running since before ADR-0031 (legacy.go).
+// old directory of one still running since before Volumes (legacy.go).
 func (d *localDriver) workdir(id uuid.UUID) string {
 	if dir := legacyRunningDir(d.r.dataRoot, id); dir != "" {
 		return dir

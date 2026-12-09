@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Before ADR-0031 every Sandbox mounted a Node-local directory at /workspace,
+// Before Volumes every Sandbox mounted a Node-local directory at /workspace,
 // kept at <data-root>/workspaces/<id>, and the Agent recorded which one in
 // the Sandbox directory. Migration 000035 turned them into what replaces
 // them: an ephemeral one is its Sandbox's /workspace, a persistent one the
@@ -27,7 +27,7 @@ import (
 // Create stays on disk; remove <data-root>/workspaces by hand once the
 // Control Plane's legacy_dirs is empty, or sweep it if that ever matters.
 
-// legacyDirPath is a directory from before ADR-0031.
+// legacyDirPath is a directory from before Volumes.
 func legacyDirPath(dataRoot, id string) string {
 	return filepath.Join(dataRoot, "workspaces", id)
 }

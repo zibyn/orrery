@@ -17,7 +17,7 @@ import (
 
 // The migration that drops passwords refuses while a password User is not yet
 // linked to Polaris, so a deployment cannot switch before
-// orrery-polaris-migrate has run (ADR-0029).
+// orrery-polaris-migrate has run.
 func TestMigrateRefusesUnlinkedPasswordUsers(t *testing.T) {
 	dsn := os.Getenv("ORRERY_TEST_DATABASE_URL")
 	if dsn == "" {

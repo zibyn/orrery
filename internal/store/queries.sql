@@ -1,7 +1,7 @@
 -- Users
 
 -- CreateMachineUser creates a User with no Polaris identity; only
--- orrery-server user-token does (ADR-0029).
+-- orrery-server user-token does.
 -- name: CreateMachineUser :one
 INSERT INTO users (id, name, is_admin, gpu_quota, sandbox_quota)
 VALUES ($1, $2, $3, $4, $5)
@@ -18,7 +18,7 @@ SELECT * FROM users
 WHERE oidc_issuer = $1 AND oidc_subject = $2 AND deleted_at IS NULL;
 
 -- CreateOIDCUser creates the User of a first Polaris login; is_admin comes
--- from the access token's entitlements (ADR-0029).
+-- from the access token's entitlements.
 -- name: CreateOIDCUser :one
 INSERT INTO users (
     id, name, email, is_admin, oidc_issuer, oidc_subject,
@@ -26,7 +26,7 @@ INSERT INTO users (
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
--- SyncOIDCUser copies a returning login's claims onto its User (ADR-0029).
+-- SyncOIDCUser copies a returning login's claims onto its User.
 -- name: SyncOIDCUser :one
 UPDATE users
 SET name = $2, email = $3, is_admin = $4, updated_at = now()
@@ -34,7 +34,7 @@ WHERE id = $1 AND deleted_at IS NULL
 RETURNING *;
 
 -- LockUser serializes quota checks of one User: concurrent creates and starts
--- cannot both observe the same usage (ADR-0015).
+-- cannot both observe the same usage.
 -- name: LockUser :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
@@ -79,7 +79,7 @@ RETURNING *;
 -- Clearing admin and deleting fail closed whenever they land, so a newer Role
 -- change never hides an older disable or delete. Event times have second
 -- precision, so ties apply but fail closed: an enable never undoes a disable
--- of the same second (ADR-0029). A null disabled keeps disabled_at.
+-- of the same second. A null disabled keeps disabled_at.
 -- name: ApplyPolarisEvent :one
 UPDATE users
 SET disabled_at = CASE sqlc.narg('disabled')::boolean
@@ -139,7 +139,7 @@ LIMIT sqlc.arg('limit');
 DELETE FROM api_tokens WHERE id = $1 AND user_id = $2;
 
 -- DeleteSessionsBySid ends the Sessions issued for one Polaris Session
--- (Back-Channel Logout, ADR-0029).
+-- (Back-Channel Logout).
 -- name: DeleteSessionsBySid :many
 DELETE FROM api_tokens WHERE sid = $1 AND kind = 'session'
 RETURNING id, user_id;
@@ -355,7 +355,7 @@ WHERE sqlc.arg(source_id)::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AN
   AND t.state NOT IN ('pending', 'failed', 'deleted');
 
 -- CreateBuildSandbox is the internal row that carries a Snapshot build's
--- Allocation and Exec (schema.md, ADR-0021). It has no Volume and no
+-- Allocation and Exec (schema.md). It has no Volume and no
 -- Runtime; secret_env_ct holds the build's Secret snapshot.
 -- name: CreateBuildSandbox :one
 INSERT INTO sandboxes (
@@ -399,7 +399,7 @@ ORDER BY id
 LIMIT sqlc.arg('limit');
 
 -- An open admission request is part of active usage, so the pending state is
--- the quota hold (ADR-0015). Builds are system work and never count (ADR-0021).
+-- the quota hold. Builds are system work and never count.
 -- name: CountActiveSandboxResources :one
 SELECT count(*)::bigint AS sandboxes,
        COALESCE(SUM(gpu_count), 0)::bigint AS gpus
@@ -429,7 +429,7 @@ RETURNING *;
 UPDATE sandboxes SET last_activity_at = now() WHERE id = $1 AND state = 'ready';
 
 -- The Idle Stop sweep's candidates: running Sandboxes with a finite idle
--- period (defaults.md, ADR-0015).
+-- period (defaults.md).
 -- name: ListIdleSandboxes :many
 SELECT * FROM sandboxes
 WHERE kind = 'user' AND state = 'ready' AND desired_state = 'running' AND idle_stop_seconds > 0
@@ -451,7 +451,7 @@ WHERE kind = 'user'
   AND (state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
        -- A failed Sandbox can still hold a Runtime; the stop
        -- command runs until the Node observes it gone and the compute is
-       -- released (ADR-0017).
+       -- released.
        OR (state = 'failed'
            AND EXISTS (SELECT 1 FROM allocations a WHERE a.sandbox_id = sandboxes.id)))
 ORDER BY id;
@@ -462,7 +462,7 @@ SET node_id = $2, updated_at = now()
 WHERE id = $1 AND state = 'pending' AND desired_state = 'running';
 
 -- SandboxPlaced: an admitted Sandbox holds an Allocation until its Runtime is
--- gone; node_id alone is only where it last ran (ADR-0031).
+-- gone; node_id alone is only where it last ran.
 -- name: SandboxPlaced :one
 SELECT EXISTS (SELECT 1 FROM allocations WHERE sandbox_id = $1);
 
@@ -653,7 +653,7 @@ DELETE FROM gpu_allocations WHERE sandbox_id = $1;
 
 -- NodePlacement is everything admission needs from one Node in a single round
 -- trip: total usage, the GPU-less usage that shares the remainder, and the
--- reported card count that sizes the per-GPU share (ADR-0015).
+-- reported card count that sizes the per-GPU share.
 -- name: NodePlacement :one
 SELECT
     COALESCE(SUM(a.cpu), 0)::double precision AS used_cpu,
@@ -722,7 +722,7 @@ WHERE sandbox_id = $1 AND finished_at IS NULL AND cancel_requested_at IS NULL;
 SELECT count(*) FROM execs WHERE sandbox_id = $1 AND finished_at IS NULL;
 
 -- CountRunningExecs is the Idle Stop view: a pending Exec has not started, so
--- it is not "a running Exec" (ADR-0015). Creating it already reset the clock.
+-- it is not "a running Exec". Creating it already reset the clock.
 -- name: CountRunningExecs :one
 SELECT count(*) FROM execs
 WHERE sandbox_id = $1 AND finished_at IS NULL AND started_at IS NOT NULL;
@@ -841,7 +841,7 @@ WHERE owner_id = sqlc.arg('owner_id')
 ORDER BY id
 LIMIT sqlc.arg('limit');
 
--- LockResource serializes current-pointer moves of one Resource (ADR-0012).
+-- LockResource serializes current-pointer moves of one Resource.
 -- name: LockResource :one
 SELECT * FROM resources WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
@@ -949,7 +949,7 @@ WHERE rv.id = $1
 
 -- FindPublishObjectOwner answers the Presign PUT question: is sha256 one of
 -- the objects of a pending publish assigned to this Node, and which owner's
--- CAS key addresses it (ADR-0021)?
+-- CAS key addresses it ?
 -- name: FindPublishObjectOwner :one
 SELECT r.owner_id
 FROM resource_version_objects rvo
@@ -1010,7 +1010,7 @@ UPDATE resource_versions
 SET state = 'ready'
 WHERE id = $1 AND state = 'unavailable';
 
--- CAS objects (owner-scoped, ADR-0021)
+-- CAS objects (owner-scoped)
 
 -- name: UpsertCASObject :exec
 INSERT INTO cas_objects (owner_id, sha256, size)
@@ -1048,7 +1048,7 @@ DELETE FROM uploads WHERE id = $1;
 --
 -- Only objects and manifests of versions mounted by a Sandbox (including a
 -- build row later) allocated to this Node may be signed for GET. CAS keys are
--- owner-scoped, so the caller needs the Resource's owner (ADR-0021).
+-- owner-scoped, so the caller needs the Resource's owner.
 
 -- name: ListNodeSandboxObjectRefs :many
 SELECT DISTINCT r.owner_id, rv.id AS version_id
@@ -1073,7 +1073,7 @@ UPDATE resource_versions
 SET state = 'unavailable'
 WHERE id = $1 AND state = 'ready';
 
--- M4 ticket #88: Snapshots and SnapshotVersions (schema.md, ADR-0012).
+-- M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
 
 -- name: CreateSnapshot :one
 INSERT INTO snapshots (id, owner_id, name, idempotency_key)
@@ -1192,7 +1192,7 @@ SELECT * FROM snapshot_versions WHERE id = $1 AND deleted_at IS NULL;
 
 -- ListBuildRuns is the build sweep's queue: every build version still tied to
 -- a live build sandbox or Exec, terminal versions included, so cleanup is
--- retried until it succeeds (ADR-0014: desired state is the queue).
+-- retried until it succeeds (the operations model: desired state is the queue).
 -- name: ListBuildRuns :many
 SELECT sqlc.embed(v), sqlc.embed(s),
        e.id AS exec_id, e.accepted_at AS exec_accepted_at,
@@ -1208,7 +1208,7 @@ WHERE v.source = 'build' AND s.kind = 'build'
   -- more work.
   AND NOT (s.state = 'stopped' AND e.finished_at IS NOT NULL)
 ORDER BY v.id;
--- M4 ticket #90: Retention, CAS sweep and tombstone cleanup (ADR-0012).
+-- M4 ticket #90: Retention, CAS sweep and tombstone cleanup.
 
 -- ListExpiredResourceVersions is the ResourceVersion TTL sweep. The handler
 -- re-applies the eligibility predicate; the filters here keep the batch small.
@@ -1237,7 +1237,7 @@ DELETE FROM uploads WHERE expires_at <= now();
 
 -- ListSweepableCASObjects finds objects past the grace window that no version
 -- or Generation of the same owner references and no unexpired upload will
--- still write. The owner join is what makes the sweep owner-scoped (ADR-0021).
+-- still write. The owner join is what makes the sweep owner-scoped.
 -- name: ListSweepableCASObjects :many
 SELECT c.owner_id, c.sha256, c.created_at
 FROM cas_objects c
@@ -1379,26 +1379,26 @@ WHERE sb.id = sr.sandbox_id AND sb.state = 'deleted';
 UPDATE nodes SET paused = true WHERE id = $1 AND deleted_at IS NULL RETURNING *;
 
 -- Declaring a Node lost is irreversible, so a lost Node cannot be resumed
--- (api.md §3, ADR-0014).
+-- (api.md §3).
 -- name: ResumeNode :one
 UPDATE nodes SET paused = false
 WHERE id = $1 AND deleted_at IS NULL AND lost_at IS NULL RETURNING *;
 
 -- Deleting a Node clears its token (bytea NOT NULL, so an empty value, which
--- no token hash matches) and keeps the row as a tombstone (ADR-0014).
+-- no token hash matches) and keeps the row as a tombstone.
 -- name: TombstoneNode :execrows
 UPDATE nodes SET deleted_at = now(), token_hash = ''
 WHERE id = $1 AND deleted_at IS NULL;
 
 -- A Sandbox running, stopping or bound there holds an Allocation on the Node;
--- a stopped one only prefers it and does not block (api.md §3, ADR-0031).
+-- a stopped one only prefers it and does not block (api.md §3).
 -- name: CountNodeNonTerminalSandboxes :one
 SELECT count(*)::bigint FROM allocations WHERE node_id = $1;
 
 -- Lost cascades (#95)
 
 -- Declaring a Node lost is irreversible: the Token is cleared, the Node is
--- paused, and lost_at is what deriveNodeStatus reads (ADR-0014).
+-- paused, and lost_at is what deriveNodeStatus reads.
 -- name: MarkNodeLost :execrows
 UPDATE nodes
 SET token_hash = '', paused = true, lost_at = now()
@@ -1408,7 +1408,7 @@ WHERE id = $1;
 -- lost Node those stop with node_lost and changes_lost and start again
 -- elsewhere from their head Generation; a deleting one is deleted; build rows
 -- fail. Stopped and failed Sandboxes keep their state: their data is the head
--- (api.md §3, ADR-0031). Runs before the Allocations are released.
+-- (api.md §3). Runs before the Allocations are released.
 -- name: StopSandboxesOnNodeLost :execrows
 UPDATE sandboxes s
 SET state = CASE WHEN s.state = 'deleting' THEN 'deleted'
@@ -1449,7 +1449,7 @@ SET state = 'failed', cause = 'node_lost'
 WHERE state = 'pending'
   AND publish_sandbox_id IN (SELECT sb.id FROM sandboxes sb WHERE sb.node_id = $1);
 
--- Generations (ADR-0031, node-protocol.md "Generation 提交").
+-- Generations (Volumes, node-protocol.md "Generation 提交").
 
 -- LockGenerationSandbox reads the committing Sandbox under a row lock, so
 -- the fence and head checks and the head move are one step.
@@ -1528,12 +1528,12 @@ WHERE NOT EXISTS (
 ORDER BY g.created_at
 LIMIT $1;
 
--- A deleted Volume's head goes with it (ADR-0031).
+-- A deleted Volume's head goes with it.
 -- name: ClearDeletedVolumeHead :exec
 UPDATE volumes SET head_generation_id = NULL
 WHERE head_generation_id = $1 AND state = 'deleted';
 
--- A deleted Sandbox's head goes with it (ADR-0031).
+-- A deleted Sandbox's head goes with it.
 -- name: ClearDeletedSandboxHead :exec
 UPDATE sandboxes SET head_generation_id = NULL
 WHERE head_generation_id = $1 AND deleted_at IS NOT NULL;
@@ -1583,7 +1583,7 @@ JOIN generation_objects go ON go.generation_id = v.head_generation_id
 WHERE s.node_id = sqlc.arg('node_id') AND go.sha256 = sqlc.arg('sha256')
 LIMIT 1;
 
--- Volumes (ADR-0031, api.md §3 "Volume").
+-- Volumes (Volumes, api.md §3 "Volume").
 
 -- name: CreateVolume :one
 INSERT INTO volumes (id, owner_id, name, idempotency_key)
@@ -1663,7 +1663,7 @@ FOR SHARE OF v;
 
 
 -- Legacy directories (#279, migration 000035): Node-local directories from
--- before ADR-0031 that their Node merges at the Sandbox's next Create there.
+-- before Volumes that their Node merges at the Sandbox's next Create there.
 
 -- ListLegacyDirNodes is where a Sandbox must start while its own directory or
 -- one of its Volumes' is still on a Node.
@@ -1694,7 +1694,7 @@ DELETE FROM legacy_dirs WHERE node_id = $1;
 -- name: DeleteVolumeLegacyDir :exec
 DELETE FROM legacy_dirs WHERE volume_id = $1;
 
--- CLI logins (ADR-0033)
+-- CLI logins 
 
 -- CreateCLILogin inserts only while fewer than $4 unexpired rows exist, so the
 -- unauthenticated endpoint cannot grow the table without bound.

@@ -27,7 +27,7 @@ func cliLoginCall(t *testing.T, h http.Handler, c *http.Cookie, path, body strin
 	return rec.Code
 }
 
-// ADR-0033: start without a token, approve with the Session, and the poll
+// device-flow login: start without a token, approve with the Session, and the poll
 // hands over a working token exactly once.
 func TestCLILoginDeviceFlow(t *testing.T) {
 	h, op, _ := polarisTestServer(t)

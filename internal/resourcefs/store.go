@@ -18,7 +18,7 @@ import (
 	"github.com/zibyn/orrery/internal/manifest"
 )
 
-// Read constants (defaults.md, ADR-0030).
+// Read constants (defaults.md).
 const (
 	prefetchBlocks   = 4
 	maxDownloads     = 200
@@ -37,13 +37,13 @@ var retryDelay = func(n int) time.Duration { return time.Duration(n) * 200 * tim
 
 // Presigner turns object digests (files and blocks) or manifest addresses into
 // presigned GET URLs, in order. The Agent implements it over Presign; the
-// daemon never holds object-store credentials (ADR-0030).
+// daemon never holds object-store credentials.
 type Presigner interface {
 	Presign(ctx context.Context, objects, manifests []string) ([]string, error)
 }
 
 // blockRef is one unit of fetch and cache. key names the cache file; object
-// is the CAS object read. A pre-ADR-0030 file over 4 MiB has no blocks: its
+// is the CAS object read. A pre-lazy Resources file over 4 MiB has no blocks: its
 // refs are 4 MiB ranges of the whole object, cached unverified.
 type blockRef struct {
 	key            string

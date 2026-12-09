@@ -20,7 +20,6 @@ const defaultPTYIdle = 300 * time.Second
 
 // runPTY runs the command on a pty. Its output lives only in the ring buffer
 // and is broadcast to attachments; the Exec record holds no `output` file
-// (ADR-0017).
 func runPTY(dir string, spec Spec, ctl *controlServer) error {
 	master, slave, err := openPTY(spec.Pty.Rows, spec.Pty.Cols)
 	if err != nil {

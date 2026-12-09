@@ -10,7 +10,7 @@ import (
 )
 
 // TestVolumeLifecycleWithoutNode covers what a Volume does with no Node
-// involved (ADR-0031): create, the single-holder rule, the empty file view of
+// involved: create, the single-holder rule, the empty file view of
 // a never-committed Volume, a publish from it, and the refused delete.
 func TestVolumeLifecycleWithoutNode(t *testing.T) {
 	admin := adminToken(t)

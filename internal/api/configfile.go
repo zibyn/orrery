@@ -65,7 +65,7 @@ type fileConfig struct {
 		ClientSecret  string `yaml:"client_secret"`
 		Audience      string `yaml:"audience"`
 		WebhookSecret string `yaml:"webhook_secret"`
-		// Removed (ADR-0029); kept only to reject them with a clear message.
+		// Removed; kept only to reject them with a clear message.
 		EmailDomains any `yaml:"email_domains"`
 		AllowSignups any `yaml:"allow_signups"`
 	} `yaml:"oidc"`
@@ -158,7 +158,7 @@ func LoadConfig(logger *slog.Logger) (Config, error) {
 }
 
 // envOverride applies the documented scalar override variables. Lists and maps
-// are file-only (ADR-0024).
+// are file-only.
 type envOverride struct{ log *slog.Logger }
 
 // get returns an override value and logs the key it replaced.

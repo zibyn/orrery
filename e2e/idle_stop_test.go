@@ -45,7 +45,7 @@ func createVolume(t *testing.T, admin, name string) string {
 
 // TestIdleStopRestart is the "idle-stop-restart" acceptance scenario (#39 M1
 // item 13, #59): an idle Sandbox stops by itself, and its filesystem keeps
-// its content across the restart (ADR-0031).
+// its content across the restart.
 func TestIdleStopRestart(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 100)

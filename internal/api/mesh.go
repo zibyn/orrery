@@ -160,7 +160,6 @@ func (m *meshMatrix) report(from uuid.UUID, peers []*nodev1.MeshPeerHandshake) {
 
 // live reports whether Nodes a and b have a live Mesh path: either side
 // reported a handshake within the liveness window. Placement asks this
-// (ADR-0027).
 func (m *meshMatrix) live(a, b uuid.UUID, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

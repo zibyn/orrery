@@ -12,7 +12,7 @@ import (
 )
 
 // TestStoppedSandboxStartsOnAnotherNode is #276's two-Node scenario
-// (ADR-0031, runtime.md §16): a Sandbox installs a package and commits a Git
+// (runtime.md §16): a Sandbox installs a package and commits a Git
 // repository under /workspace on Node A and stops, and that stop commits the
 // root filesystem as well (#275's assertStopCommits); with A paused, start puts
 // it on Node B, restored from its head Generation, with the package, the

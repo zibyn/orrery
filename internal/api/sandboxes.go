@@ -26,7 +26,7 @@ type createSandboxRequest struct {
 	Name    *string           `json:"name"`
 	Labels  map[string]string `json:"labels"`
 	Runtime *string           `json:"runtime"`
-	// Removed by ADR-0031 without an alias period; present only to name
+	// Removed by Volumes without an alias period; present only to name
 	// its replacement when a caller still sends it.
 	Removed   json.RawMessage          `json:"workspace"`
 	Volumes   []sandboxVolumeDTO       `json:"volumes"`
@@ -41,7 +41,7 @@ type createSandboxRequest struct {
 	Links     *sandboxLinks            `json:"links"`
 }
 
-// sandboxLinks is the Sandbox's Links as the target (ADR-0027), as requested
+// sandboxLinks is the Sandbox's Links as the target, as requested
 // and as returned: no ports means every TCP and UDP port.
 type sandboxLinks struct {
 	From  []string `json:"from"`
@@ -97,7 +97,7 @@ func sandboxLinksRequest(ctx context.Context, req createSandboxRequest, runtime 
 	return from, append(ports, links.Ports...), "", "", nil
 }
 
-// sandboxEgress is the caller's Egress Mode (ADR-0026), as requested and as
+// sandboxEgress is the caller's Egress Mode, as requested and as
 // returned: allow is set only for allowlist.
 type sandboxEgress struct {
 	Mode  *string  `json:"mode"`
@@ -108,7 +108,7 @@ type sandboxEgress struct {
 const maxEgressAllow = 64
 
 // sandboxEgressMode validates the requested Egress Mode (api.md §3). Omitted
-// is open. A Local Sandbox cannot narrow egress at all (ADR-0026).
+// is open. A Local Sandbox cannot narrow egress at all.
 func sandboxEgressMode(req createSandboxRequest, runtime string) (mode string, allow []string, code, detail string) {
 	if req.Egress == nil {
 		return nodeproto.EgressOpen, nil, "", ""
@@ -144,7 +144,7 @@ func sandboxEgressMode(req createSandboxRequest, runtime string) (mode string, a
 	return mode, allow, "", ""
 }
 
-// sandboxRuntime resolves the requested Runtime (ADR-0009). `container` is the
+// sandboxRuntime resolves the requested Runtime. `container` is the
 // default and the only choice that accepts a Snapshot or Resources; `local`
 // has neither, so naming one is `unsupported` (api.md §3).
 func sandboxRuntime(req createSandboxRequest) (runtime, code, detail string) {
@@ -385,7 +385,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	// Resolve the Snapshot inside the transaction: the pinned version cannot
 	// be deleted between the check and the row that references it. Local has
 	// no Snapshot at all, so the deployment default never applies to it
-	// (ADR-0009).
+	//
 	snapshot := ""
 	if runtime == "container" {
 		var pinCode, pinDetail string
@@ -396,7 +396,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		}
 	}
 	// Quota is checked at admission, under the User's row lock, so concurrent
-	// creates cannot both take the last slot (ADR-0015).
+	// creates cannot both take the last slot.
 	owner, err := q.LockUser(ctx, p.user.ID)
 	if err != nil {
 		s.internal(w, "lock User for quota", err)
@@ -459,7 +459,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		}
 	}
 	// Creation enters pending, so each Volume is held from now on; another
-	// holder fails sandbox_volumes_held (ADR-0031).
+	// holder fails sandbox_volumes_held.
 	for _, v := range volumes {
 		v.SandboxID = sandbox.ID
 		if err := q.CreateSandboxVolume(ctx, v); err != nil {
@@ -482,7 +482,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		"name": name, "runtime": runtime, "cpu": *req.CPU, "memory": *req.Memory,
 		"gpu": gpuCount, "snapshot": snapshot,
 	}
-	// The names a Sandbox was created with; never a value (ADR-0013).
+	// The names a Sandbox was created with; never a value.
 	if names := referencedSecretNames(secretEnv); len(names) > 0 {
 		detail["secrets"] = names
 	}
@@ -492,7 +492,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 }
 
 // quotaProblem returns the 429 detail when a create or start would exceed the
-// owner's quota, or "" when it fits (ADR-0015).
+// owner's quota, or "" when it fits.
 func quotaProblem(owner store.User, usage store.CountActiveSandboxResourcesRow, gpuCount int32) string {
 	if usage.Sandboxes >= int64(owner.SandboxQuota) {
 		return fmt.Sprintf("sandbox quota is %d", owner.SandboxQuota)
@@ -757,7 +757,7 @@ func (s *Server) handleStartSandbox(w http.ResponseWriter, r *http.Request, p *p
 		return
 	}
 	// Entering pending re-acquires the Volumes: another holder fails
-	// sandbox_volumes_held (ADR-0031).
+	// sandbox_volumes_held.
 	started, err := q.StartSandbox(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeProblem(w, "conflict", "the Sandbox state changed; retry")

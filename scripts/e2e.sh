@@ -54,7 +54,7 @@ wait_for_http() {
 export TMPDIR="${ORRERY_E2E_TMPDIR:-/var/tmp/${COMPOSE_PROJECT}-$$}"
 mkdir -p "$TMPDIR"
 
-# Object store and registry (defaults.md, ADR-0014). The Control Plane reaches
+# Object store and registry (defaults.md). The Control Plane reaches
 # RustFS as http://rustfs:9000 inside Compose; presigned URLs and the tests use
 # the host-mapped http://127.0.0.1:19000. The registry listens on host port
 # 15000 because it signs redirects for the Node-reachable address.
@@ -66,7 +66,7 @@ export ORRERY_S3_ACCESS_KEY="${ORRERY_S3_ACCESS_KEY:-orrery}"
 export ORRERY_S3_SECRET_KEY="${ORRERY_S3_SECRET_KEY:-orrery-secret}"
 export ORRERY_REGISTRY_ADDR="${ORRERY_REGISTRY_ADDR:-127.0.0.1:15000}"
 
-# The node listener always uses TLS (ADR-0014); a throwaway self-signed cert is
+# The node listener always uses TLS; a throwaway self-signed cert is
 # enough for the black-box tests. Backdate it: a remote Node whose clock is a
 # few seconds behind would otherwise reject it as "not yet valid".
 # -not_before needs OpenSSL 3.4; older ones (Ubuntu 24.04, the CI runner) get
@@ -83,7 +83,7 @@ tls_cert -not_before 20200101000000Z || tls_cert
 chmod 644 .e2e/tls/server.key .e2e/tls/server.crt
 export ORRERY_NODE_TLS_DIR="$PWD/.e2e/tls"
 
-# Secrets are encrypted at rest (ADR-0013); the e2e deployment gets a throwaway
+# Secrets are encrypted at rest; the e2e deployment gets a throwaway
 # key, written into the scenario's config.yaml below.
 E2E_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)"
 
@@ -118,7 +118,7 @@ export ORRERY_TEST_SANDBOX_COMMIT_INTERVAL="${ORRERY_TEST_SANDBOX_COMMIT_INTERVA
 export ORRERY_APPS_DOMAIN="${ORRERY_APPS_DOMAIN:-apps.test}"
 # The Agents run on containerd: run this script as root (the Agents start as
 # the test process's user) on a Node with the Agent's own containerd and
-# buildkitd running at their default sockets under /run/orrery (ADR-0028;
+# buildkitd running at their default sockets under /run/orrery (the bundled runtime;
 # scripts/ci-e2e-node.sh sets them up as install.sh does), ctr and buildctl on
 # PATH, and ORRERY_E2E_BUILDKIT=unix:///run/orrery/buildkit/buildkitd.sock for
 # snapshot builds. ORRERY_E2E_CTR replaces `ctr --address <the Agent's
@@ -149,7 +149,7 @@ export ORRERY_REGISTRY_S3_REGIONENDPOINT="${ORRERY_REGISTRY_S3_REGIONENDPOINT:-h
 REGISTRY_AUTH="b3JyZXJ5Om9ycmVyeS1yZWdpc3RyeS1wYXNzd29yZA=="
 export ORRERY_REGISTRY_CREDENTIAL="${ORRERY_REGISTRY_CREDENTIAL:-{\"auths\":{\"127.0.0.1:15000\":{\"auth\":\"${REGISTRY_AUTH}\"},\"${HOST_GATEWAY}:15000\":{\"auth\":\"${REGISTRY_AUTH}\"}}}}"
 
-# Polaris settings are required (ADR-0029), but e2e never runs Polaris: Users
+# Polaris settings are required, but e2e never runs Polaris: Users
 # and Sessions come from orrery-server user-token, and discovery is lazy, so
 # the issuer is never contacted.
 E2E_OIDC_ISSUER_URL="http://polaris.invalid"
@@ -253,7 +253,7 @@ if [ -n "${ORRERY_E2E_CUDA_IMAGE:-}" ]; then
   SNAPSHOTS_YAML+=$'\n'"  - {name: ${ORRERY_E2E_GPU_SNAPSHOT:-cuda}, ref: ${SOURCE_HOST}:5000/e2e-cuda@${CUDA_DIGEST}, default_gpu: true}"
 fi
 
-# The Control Plane runs from config.yaml: the e2e scenario for ADR-0024.
+# The Control Plane runs from config.yaml: the e2e scenario for the deployment config.
 export ORRERY_CONFIG_DIR="$PWD/.e2e/config"
 mkdir -p "$ORRERY_CONFIG_DIR"
 cat > "$ORRERY_CONFIG_DIR/config.yaml" <<EOF

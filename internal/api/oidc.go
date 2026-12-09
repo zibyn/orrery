@@ -75,7 +75,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request, _ *prin
 }
 
 // handleOIDCAccount sends the browser to the Polaris account center, where
-// profile edits live (ADR-0029); client_id brands it for Orrery.
+// profile edits live; client_id brands it for Orrery.
 func (s *Server) handleOIDCAccount(w http.ResponseWriter, r *http.Request, _ *principal) {
 	target := strings.TrimSuffix(s.cfg.OIDC.IssuerURL, "/") + "/account?" +
 		url.Values{"client_id": {s.cfg.OIDC.ClientID}}.Encode()
@@ -83,7 +83,7 @@ func (s *Server) handleOIDCAccount(w http.ResponseWriter, r *http.Request, _ *pr
 }
 
 // handleOIDCCallback verifies Polaris's response, matches or creates the
-// User, and issues a Session (ADR-0029).
+// User, and issues a Session.
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *principal) {
 	flow, ok := takeOIDCState(w, r)
 	if !ok {
@@ -140,7 +140,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *p
 		return
 	}
 	// Admin authority comes only from the access token for the Orrery API
-	// (ADR-0029); one for any other audience fails the login.
+	// one for any other audience fails the login.
 	access, err := accessVerifier.VerifyAccessToken(r.Context(), token.AccessToken)
 	if err != nil || access.Sub != idToken.Subject {
 		s.log.Warn("Polaris access token rejected", "error", err)
@@ -170,7 +170,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *p
 }
 
 // oidcUser matches by (issuer, subject) only, creating the User on a first
-// login, and copies the claims and admin status onto it (ADR-0029).
+// login, and copies the claims and admin status onto it.
 func (s *Server) oidcUser(ctx context.Context, issuer, subject string, claims oidcClaims, isAdmin bool) (store.User, error) {
 	var email *string
 	if claims.Email != "" && claims.EmailVerified {
@@ -385,7 +385,7 @@ func uniqueOIDCName(name, subject string) string {
 }
 
 // handleBackchannelLogout ends the Sessions issued for the Polaris Session a
-// logout token names (ADR-0029). An unknown sid is still a 200: Polaris
+// logout token names. An unknown sid is still a 200: Polaris
 // retries every non-2xx response.
 func (s *Server) handleBackchannelLogout(w http.ResponseWriter, r *http.Request, _ *principal) {
 	ctx := r.Context()

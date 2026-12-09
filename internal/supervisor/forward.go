@@ -13,7 +13,7 @@ import (
 // Forward serves one Sandbox port on a unix socket in the shared run mount.
 // It runs inside the Sandbox, so dialing 127.0.0.1:<port> stays in the
 // Sandbox's network namespace; the Agent on the host just connects to the
-// socket (api.md §6, ADR-0017).
+// socket (api.md §6).
 func Forward(portRaw, socket string) error {
 	port, err := strconv.Atoi(portRaw)
 	if err != nil || port < 1 || port > 65535 {

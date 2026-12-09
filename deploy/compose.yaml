@@ -48,7 +48,7 @@ services:
       rustfs:
         condition: service_healthy
 
-  # The platform OCI registry (ADR-0014). Host networking lets it both reach
+  # The platform OCI registry. Host networking lets it both reach
   # RustFS at 127.0.0.1:19000 and sign redirects for that same Node-reachable
   # address. Nodes pull from 127.0.0.1:15000.
   registry:
@@ -94,7 +94,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
-      # Application settings come from the scenario's config.yaml (ADR-0024);
+      # Application settings come from the scenario's config.yaml;
       # these are the keys that have no config.yaml form plus the purge hook.
       ORRERY_CONFIG_FILE: /config/config.yaml
       ORRERY_API_ADDR: ":8080"

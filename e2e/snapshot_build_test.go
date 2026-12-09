@@ -397,7 +397,7 @@ func registryGet(t *testing.T, host, path, auth, accept string) string {
 
 // TestSnapshotBuildNeedsBuildkit: a containerd Node has no built-in BuildKit,
 // so without --buildkit it reports snapshot_build unsupported (runtime.md §12,
-// ADR-0026).
+// the containerd provider).
 func TestSnapshotBuildNeedsBuildkit(t *testing.T) {
 	admin := adminToken(t)
 	nodeName := fmt.Sprintf("e2e-no-buildkit-node-%d", time.Now().UnixNano())

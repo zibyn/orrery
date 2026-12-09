@@ -1,4 +1,4 @@
--- M4 ticket #88: Snapshot import and platform images (ADR-0012, ADR-0021,
+-- M4 ticket #88: Snapshot import and platform images (the persistence model, the CAS model,
 -- schema.md). A Snapshot with owner_id NULL is a platform Snapshot; the
 -- current-version FK is added after both tables exist.
 

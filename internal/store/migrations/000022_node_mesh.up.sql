@@ -1,4 +1,4 @@
--- #188: the Node Mesh facts from the Node's latest Hello (ADR-0027,
+-- #188: the Node Mesh facts from the Node's latest Hello (the Node Mesh,
 -- schema.md). All three are NULL when that Hello carried no mesh: a Node
 -- without kernel WireGuard, a Local Runtime Node, or an older Agent.
 

@@ -7,15 +7,15 @@
 | 名称 | 默认值 | 谁能改 | 说明 |
 |---|---|---|---|
 | 心跳间隔 | 15 秒 | 常量 | 与 Coder 一致 |
-| 判定 Unreachable | 30 秒 | 常量 | 心跳间隔的 2 倍（ADR-0014） |
+| 判定 Unreachable | 30 秒 | 常量 | 心跳间隔的 2 倍 |
 | Enrollment Packet 有效期 | 1 小时 | 部署 | 对应 GitHub runner 注册令牌的有效期；Coder 和 Daytona 只有长期 key，相当于我们的 Node Token |
-| purge 周期 | 10 分钟 | 常量 | ADR-0014 |
+| purge 周期 | 10 分钟 | 常量 | — |
 | 磁盘水位 | 剩余低于 10% | Node | 低于水位就不接新分配，开始按 LRU 淘汰 Resource 缓存、卷的块缓存、已等于 head 的停止 Sandbox 缓存差异、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像和 BuildKit 缓存（`runtime.md` §11、§16）；对应 kubelet 的 `nodefs.available<10%` |
 | 宿主预留 | 1 CPU + 2 GiB | Node | 从总量里扣掉，不参与分配 |
-| 每 GPU 份额 | 可分配量 × 3/4 ÷ 卡数 | Node | CPU 和内存各算一份；剩下的 1/4 给无 GPU 的 Sandbox（ADR-0015） |
-| containerd socket | `/run/orrery/containerd/containerd.sock` | Node | `--containerd`，Agent 私有的 containerd（ADR-0028，`runtime.md` §9）；改它只用于开发和测试 |
+| 每 GPU 份额 | 可分配量 × 3/4 ÷ 卡数 | Node | CPU 和内存各算一份；剩下的 1/4 给无 GPU 的 Sandbox |
+| containerd socket | `/run/orrery/containerd/containerd.sock` | Node | `--containerd`，Agent 私有的 containerd（`runtime.md` §9）；改它只用于开发和测试 |
 | BuildKit 端点 | `unix:///run/orrery/buildkit/buildkitd.sock` | Node | `--buildkit`，捆绑的 buildkitd（`runtime.md` §12）；`--buildkit=` 关掉 Snapshot 构建 |
-| Sandbox 子网 | `10.213.0.0/24` | Node | `--sandbox-subnet`，containerd Node 的 CNI 地址池（`runtime.md` §13）。多台 Node 必须各用一段、互不重叠，例如都从 `10.213.0.0/16` 里各取一个 `/24`；默认值只适合单 Node。重叠的两台 Node 不会互为 Mesh peer（ADR-0027） |
+| Sandbox 子网 | `10.213.0.0/24` | Node | `--sandbox-subnet`，containerd Node 的 CNI 地址池（`runtime.md` §13）。多台 Node 必须各用一段、互不重叠，例如都从 `10.213.0.0/16` 里各取一个 `/24`；默认值只适合单 Node。重叠的两台 Node 不会互为 Mesh peer |
 | Mesh 端点 | 不设 | Node | `--mesh-endpoint host:port`，其他 Node 能直接访问到的 WireGuard UDP 地址；不设表示这台 Node 只主动发起（`runtime.md` §15） |
 | Mesh 监听端口 | `51820` | Node | `--mesh-port`；设了 `--mesh-endpoint` 时它就是要对其他 Node 开放的 UDP 端口 |
 | Mesh keepalive | 25 秒 | 常量 | 对每个带端点的 peer 发送，维持 NAT 映射 |
@@ -29,14 +29,14 @@
 | 准入期限 | 1 小时 | 部署 | 到期后以 `failed/admission_timeout` 结束 |
 | Idle Stop | 900 秒 | 部署给默认值，请求可覆盖 | `idle_stop`，`0` 表示关闭；与 Daytona 一致 |
 | Resource manifest 读取重试 | 5 次，间隔 1、2、4、8、16 秒 | 常量 | 用尽后 Sandbox 以 `failed/resource_fetch_failed` 结束 |
-| Generation 提交重试 | 间隔从 1 秒起翻倍，封顶 5 分钟，直到成功 | 常量 | 第 3 次失败起挂上 `commit_stalled`；Sandbox 停在 `stopping`（ADR-0031） |
+| Generation 提交重试 | 间隔从 1 秒起翻倍，封顶 5 分钟，直到成功 | 常量 | 第 3 次失败起挂上 `commit_stalled`；Sandbox 停在 `stopping` |
 | 卷的提交间隔 | 60 秒 | 常量 | 有未提交的写入才提交；Sandbox 停止时和 `POST …/commit` 时另提交一次 |
 | Sandbox 文件系统运行中提交间隔 | 5 分钟 | 常量 | stat 表没有变化就跳过，不冻结；有变化时一次冻结最多约 1 秒（30k 个文件），平时几十毫秒（`runtime.md` §16，`docs/research/running-commit-freeze-spike.md`） |
 | 无 reflink 时冻结下复制上限 | 1 GiB | 常量 | 8 路并行复制时约 0.15 秒（页缓存命中）；超过时定期提交跳过这一轮，应请求的提交不受限（`runtime.md` §16，`docs/research/running-commit-freeze-spike.md`） |
 | 卷提交并行处理的文件数 | CPU 数，最多 8 | 常量 | 切块和算 SHA-256 吃 CPU；封顶 8，提交不占满 Node 上 Sandbox 的 CPU（`runtime.md` §17） |
 | 每个 Sandbox 挂载的卷 | 最多 16 个 | 常量 | 创建时超出返回 `400` |
 | MeshPeers / SandboxLinks 重新应用 | 间隔从 1 秒起翻倍，封顶 30 秒，直到成功 | 常量 | Agent 应用一份失败时重试最新一份；新的一份到达或控制流断开即停 |
-| 构建资源上限 | 4 CPU + 8 GiB | 部署 | 构建不计入 User Quota（ADR-0021） |
+| 构建资源上限 | 4 CPU + 8 GiB | 部署 | 构建不计入 User Quota |
 | 构建超时 | 1 小时 | 部署 | 超时以 `failed/timed_out` 结束 |
 
 ## Exec
@@ -59,14 +59,14 @@
 | 非 current、无引用的 ResourceVersion | 30 天 | 部署 | |
 | CAS 对象与未完成上传的 GC 宽限 | 24 小时 | 部署 | 必须长于预签名 URL 的有效期 |
 | 预签名 URL 有效期 | 1 小时 | 常量 | 上传和 Node 拉取都用它 |
-| 单文件上传上限 | 1 TiB | 常量 | ADR-0030；1 TiB 是 262,144 块，条目约 17 MB，在 manifest 大小限制以内 |
-| 块大小 | 4 MiB | 常量 | ADR-0030；不超过它的文件整个是一个对象 |
-| Resource 顺序读预取 | 4 块 | 常量 | ADR-0030；单流冷读预取 1 块只有 228 MiB/s，预取 4 块是 585 MiB/s（`docs/research/resource-lazy-read-spike.md`） |
+| 单文件上传上限 | 1 TiB | 常量 | 1 TiB 是 262,144 块，条目约 17 MB，在 manifest 大小限制以内 |
+| 块大小 | 4 MiB | 常量 | 不超过它的文件整个是一个对象 |
+| Resource 顺序读预取 | 4 块 | 常量 | 单流冷读预取 1 块只有 228 MiB/s，预取 4 块是 585 MiB/s（`docs/research/resource-lazy-read-spike.md`） |
 | Node 并发对象下载 | 200 | 常量 | 与 JuiceFS `--max-downloads` 一致 |
 | Node 并发对象上传 | 20 | 常量 | 发布、Sandbox 和卷的提交共用；与 JuiceFS `--max-uploads` 一致 |
 | 单次对象 GET 超时 / 重试 | 60 秒 / 10 次 | 常量 | 与 JuiceFS `--get-timeout`、`--io-retries` 一致；用尽后读取返回 `EIO` |
 | 每次 `Presign` 的对象数 | 最多 1,000 | 常量 | 响应留在 gRPC 默认的 4 MiB 以内（一个 URL 约 443 字节） |
-| manifest 条目上限 | 1,000,000 | 常量 | ADR-0012 |
+| manifest 条目上限 | 1,000,000 | 常量 | — |
 | upload 会话有效期 | 24 小时 | 常量 | 期内带同一份 manifest 重复提交即续传 |
 
 ## API 与 Gateway
@@ -77,8 +77,8 @@
 | 分页 | 默认 50，上限 200 | 常量 | |
 | Idempotency Key 保留期 | 24 小时 | 常量 | |
 | import 解析 tag 期限 | 20 秒 | 常量 | 源 registry 不响应时返回 `unavailable`；短于 CLI 的 30 秒请求超时 |
-| Gateway 端口票据有效期 | 60 秒 | 常量 | ADR-0017 |
-| 每个 User 的 Secret | 最多 50 个，每个最大 24 KiB | 常量 | ADR-0017 |
+| Gateway 端口票据有效期 | 60 秒 | 常量 | — |
+| 每个 User 的 Secret | 最多 50 个，每个最大 24 KiB | 常量 | — |
 | `links.from` 项数 | 最多 16 项 | 常量 | 创建请求里的 Sandbox Link 来源（`api.md` §3） |
 | `links.ports` 项数 | 最多 16 项 | 常量 | 每一项在来源和目标两边各渲染成 nftables 规则 |
 | `egress.allow` 项数 | 最多 64 项 | 常量 | 创建请求里的 allowlist；每一项在 Node 上渲染成 nftables 规则（`api.md` §3） |
@@ -88,7 +88,7 @@
 | 名称 | 默认值 | 谁能改 | 说明 |
 |---|---|---|---|
 | Session 闲置期限 | 24 小时 | 常量 | 每次使用顺延；与 Coder 浏览器 session 一致 |
-| CLI 登录有效期 | 10 分钟 | 常量 | 与 GitHub device flow 的 15 分钟同量级（ADR-0033） |
+| CLI 登录有效期 | 10 分钟 | 常量 | 与 GitHub device flow 的 15 分钟同量级 |
 | CLI 登录轮询间隔 | 5 秒 | 常量 | RFC 8628 的默认值 |
 | 未过期 CLI 登录上限 | 1000 | 常量 | 全部署合计；匿名接口的防刷上限，超过时 `POST /cli-logins` 返回 `429` |
 | 新 User 的默认 Quota | `{gpus: 0, sandboxes: 0}`；`install.sh` 写入 `{gpus: 1, sandboxes: 5}` | 部署 | Polaris 首次登录建号和 `user-token` 建 Machine User 时都用它 |
@@ -141,7 +141,7 @@ Control Plane 的应用配置只有一个文件：`ORRERY_CONFIG_FILE` 指向的
 
 ### `egress`
 
-Egress Rules（ADR-0026）。两个列表，只从文件读取，没有覆盖变量：
+Egress Rules。两个列表，只从文件读取，没有覆盖变量：
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -162,7 +162,7 @@ egress:
     # - 10.0.0.2/32:53
   deny:
     - 169.254.169.254/32   # 云 metadata
-    - 10.213.0.0/16        # Sandbox 子网（与各 Node 的 --sandbox-subnet 一致），Sandbox 之间互不可达；Sandbox Link 不受它约束（ADR-0027）
+    - 10.213.0.0/16        # Sandbox 子网（与各 Node 的 --sandbox-subnet 一致），Sandbox 之间互不可达；Sandbox Link 不受它约束
     - 10.0.0.0/8           # RFC 1918 私有网段：PostgreSQL、对象存储、registry 和 Node 所在内网
     - 172.16.0.0/12
     - 192.168.0.0/16
@@ -179,7 +179,7 @@ egress:
 
 | 键 | 默认 | 覆盖变量 | 说明 |
 |---|---|---|---|
-| `issuer_url` | 无 | `ORRERY_OIDC_ISSUER_URL` | 必填；Polaris 的 issuer（ADR-0029） |
+| `issuer_url` | 无 | `ORRERY_OIDC_ISSUER_URL` | 必填；Polaris 的 issuer |
 | `client_id` | 无 | `ORRERY_OIDC_CLIENT_ID` | 必填；Orrery Web Application 的 client id |
 | `client_secret` | 无 | `ORRERY_OIDC_CLIENT_SECRET` | 必填；直接写在文件里 |
 | `audience` | 无 | `ORRERY_OIDC_AUDIENCE` | 必填；Orrery API 在 Polaris 里的标识，如 `api://orrery`，即登录拿到的 access token 的 `aud` |
@@ -209,7 +209,7 @@ egress:
 
 ### `platform_snapshots`
 
-列表，每项 `{name, ref, default, default_gpu}`。`ref` 形如 `…@sha256:…`，`name` 是 registry 里的 `platform/<name>`。Control Plane 启动时导入其中还没导入的条目；导入失败不影响启动，只让用到它的 Sandbox 创建失败。平台 Snapshot 所有 User 可读，API 不能增删（ADR-0021）。`default: true` 最多一项，多于一项启动失败；它是不带 `snapshot` 的 `runtime: container` 创建请求的默认值；没有默认项时该请求返回错误，`runtime: local` 不用 Snapshot。`default_gpu: true` 同样最多一项，多于一项启动失败；`gpu.count > 0` 且不带 `snapshot` 的创建请求用它，没有这一项时退回 `default`。名字描述镜像内容（如 `ubuntu-24.04`），是否默认只看这两个标志。空列表表示没有平台 Snapshot。
+列表，每项 `{name, ref, default, default_gpu}`。`ref` 形如 `…@sha256:…`，`name` 是 registry 里的 `platform/<name>`。Control Plane 启动时导入其中还没导入的条目；导入失败不影响启动，只让用到它的 Sandbox 创建失败。平台 Snapshot 所有 User 可读，API 不能增删。`default: true` 最多一项，多于一项启动失败；它是不带 `snapshot` 的 `runtime: container` 创建请求的默认值；没有默认项时该请求返回错误，`runtime: local` 不用 Snapshot。`default_gpu: true` 同样最多一项，多于一项启动失败；`gpu.count > 0` 且不带 `snapshot` 的创建请求用它，没有这一项时退回 `default`。名字描述镜像内容（如 `ubuntu-24.04`），是否默认只看这两个标志。空列表表示没有平台 Snapshot。
 
 `install.sh server` 首次安装写两项，都按 digest 固定到该版本发布的 Orrery 沙箱镜像（`deploy/sandbox/Dockerfile`）：`ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox`，Ubuntu 24.04 加 bash、git、openssh-client、curl、jq、ripgrep、build-essential、python3、uv、nodejs 等工具，`default: true`）和 `cuda-12.8-ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox-cuda`，同样的工具层，基于 `nvidia/cuda:12.8.1-runtime-ubuntu24.04`，仅 amd64，`default_gpu: true`）。digest 在安装时向 ghcr 查询，查不到则安装失败。
 

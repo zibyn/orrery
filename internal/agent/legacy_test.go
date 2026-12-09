@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// writeLegacy lays out what an Agent before ADR-0031 left: the directory and
+// writeLegacy lays out what an Agent before Volumes left: the directory and
 // the Sandbox's record of it.
 func writeLegacy(t *testing.T, dataRoot string, sandbox uuid.UUID, mode string) string {
 	t.Helper()
@@ -34,7 +34,7 @@ func writeLegacy(t *testing.T, dataRoot string, sandbox uuid.UUID, mode string) 
 	return dirID
 }
 
-// ADR-0031 "Migration": a Sandbox's own directory is merged into its
+// Volumes "Migration": a Sandbox's own directory is merged into its
 // filesystem at its next Create; a read-only mount and a directory that is
 // now one of its Volumes are not.
 func TestTakeLegacySandboxDir(t *testing.T) {

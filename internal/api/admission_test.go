@@ -120,7 +120,7 @@ func TestAdmissionExhausted(t *testing.T) {
 		{"every Node is too small", []store.Node{small}, request, nil, true},
 		{"unreported Capabilities are not proof", []store.Node{reconnected}, request, nil, false},
 		{
-			"the Node a Sandbox last ran on does not bind it (ADR-0031)",
+			"the Node a Sandbox last ran on does not bind it",
 			[]store.Node{small, big},
 			store.Sandbox{Cpu: 4, Memory: 8 << 30, NodeID: &small.ID},
 			nil,
@@ -270,7 +270,7 @@ func TestAdmissionExhaustedGPU(t *testing.T) {
 	}
 }
 
-// orderPlacementNodes implements ADR-0015's placement policy among feasible
+// orderPlacementNodes implements the scheduling model's placement policy among feasible
 // Nodes: GPU requests pack onto the Node with the fewest free cards of the
 // requested model, GPU-less requests prefer Nodes without cards, and ties
 // break by created_at and then id. The fixtures are store.Node values; no
@@ -423,7 +423,7 @@ func capabilitySnapshot(t *testing.T, provider string, values map[string]string)
 	return raw
 }
 
-// api.md §3 / ADR-0009: a container request only goes to a container Node, a
+// api.md §3 / the Runtime Provider contract: a container request only goes to a container Node, a
 // local request only to a Local Node. Build rows are filtered elsewhere.
 func TestRuntimeMatching(t *testing.T) {
 	docker := capabilitySnapshot(t, "docker", nil)
@@ -435,7 +435,7 @@ func TestRuntimeMatching(t *testing.T) {
 		runtime string
 		want    bool
 	}{
-		// The removed Providers (ADR-0026) take nothing.
+		// The removed Providers  take nothing.
 		{docker, "", false},
 		{docker, "container", false},
 		{docker, "local", false},
@@ -456,7 +456,7 @@ func TestRuntimeMatching(t *testing.T) {
 	}
 }
 
-// ADR-0009's single exception: Local GPU visibility may be best_effort.
+// the Runtime Provider contract's single exception: Local GPU visibility may be best_effort.
 func TestGPUVisibilityAccepted(t *testing.T) {
 	for _, tt := range []struct {
 		runtime string

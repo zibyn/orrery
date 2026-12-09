@@ -35,7 +35,7 @@ type polarisWebhookEvent struct {
 }
 
 // handlePolarisWebhook applies a Polaris User event to the Polaris-linked
-// User it names (ADR-0029). Polaris retries any non-2xx, so everything Orrery
+// User it names. Polaris retries any non-2xx, so everything Orrery
 // will never act on (unknown sub or type, a stale event) is acknowledged.
 func (s *Server) handlePolarisWebhook(w http.ResponseWriter, r *http.Request, _ *principal) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))

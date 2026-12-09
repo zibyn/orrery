@@ -7,7 +7,7 @@ import (
 )
 
 // An Agent below the minor that names the Sandbox in the PTY path still gets
-// the path it serves (ADR-0014: the Control Plane upgrades first).
+// the path it serves (the operations model: the Control Plane upgrades first).
 func TestPTYAgentPathFollowsAgentMinor(t *testing.T) {
 	sandbox, exec := uuid.New(), uuid.NewString()
 	old, current := "/execs/"+exec+"/pty", "/sandboxes/"+sandbox.String()+"/execs/"+exec+"/pty"

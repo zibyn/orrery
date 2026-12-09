@@ -31,7 +31,7 @@ func testKeyring(t *testing.T) *keyring.Keyring {
 }
 
 // PUT /secrets/{name} rejects reserved names and oversized values before it
-// touches the database (ADR-0017).
+// touches the database.
 func TestPutSecretRejections(t *testing.T) {
 	s := &Server{cfg: Config{EncryptionKeys: testKeyring(t)}}
 	for _, name := range []string{"LD_PRELOAD", "ORRERY_SANDBOX_TOKEN", "PATH", "HOME"} {
@@ -108,7 +108,7 @@ func TestSecretQuota(t *testing.T) {
 }
 
 // The keys of a Sandbox's secrets mapping follow the Secret name rules
-// (ADR-0017): reserved prefixes and malformed environment names are refused.
+// reserved prefixes and malformed environment names are refused.
 func TestSecretEnvNameValidation(t *testing.T) {
 	for _, name := range []string{"TOKEN", "GITHUB_TOKEN", "GIT_TOKEN", "MY_PATH", "API_KEY"} {
 		if code, _ := secretEnvNameProblem(name); code != "" {

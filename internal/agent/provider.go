@@ -13,14 +13,14 @@ import (
 )
 
 // Runtime Provider names reported in Capabilities (node-protocol.md). One Node
-// has exactly one Provider, chosen by Agent configuration (ADR-0014).
+// has exactly one Provider, chosen by Agent configuration.
 const (
 	ProviderContainerd = "containerd"
 	ProviderLocal      = "local"
 )
 
 // runtimeDriver is the part of the Runtime Provider contract that genuinely
-// differs between Providers (ADR-0009): lifecycle, Exec launch, the
+// differs between Providers: lifecycle, Exec launch, the
 // registration self-check, and Runtime liveness. Host-path work (Supervisor
 // records, files, publish, resources, tunnels) is
 // identical for every Provider and stays on Runtime, so the seam is these

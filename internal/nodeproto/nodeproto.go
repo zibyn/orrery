@@ -7,14 +7,14 @@ import "encoding/json"
 
 // Protocol version of this implementation. The Control Plane upgrades first,
 // so an older Agent minor is accepted and an Agent from a newer minor is
-// refused (ADR-0014).
+// refused.
 const (
 	Major uint32 = 1
 	Minor uint32 = 8
 )
 
 // Capability names are the Runtime Provider facts a Node self-checks
-// (ADR-0009). Values are "enforced", "best_effort" or "unsupported".
+// Values are "enforced", "best_effort" or "unsupported".
 const (
 	ValueEnforced    = "enforced"
 	ValueBestEffort  = "best_effort"
@@ -35,10 +35,10 @@ const (
 	CapResourceMount = "resource_mount"
 	// CapSnapshotBuild is the Runtime's ability to run a Snapshot build on the
 	// host build API. It is optional: Local Runtime reports it unsupported and
-	// the Scheduler filters build rows to Nodes that enforce it (ADR-0021).
+	// the Scheduler filters build rows to Nodes that enforce it.
 	CapSnapshotBuild = "snapshot_build"
 	// CapKernelIsolation is enforced only by a runsc containerd Node
-	// (ADR-0026).
+	//
 	CapKernelIsolation = "kernel_isolation"
 	// CapEgressPolicy is enforced only after the registration egress
 	// self-check passes (runtime.md §13).
@@ -49,7 +49,7 @@ const (
 )
 
 // Required lists the capabilities a container Runtime must enforce before the
-// Scheduler places work there (ADR-0009).
+// Scheduler places work there.
 var Required = []string{
 	CapProcessMountNamespace,
 	CapCPUMemoryPIDLimits,
@@ -60,7 +60,7 @@ var Required = []string{
 // RequiredFor is the capability set a Node's Provider must enforce. Local
 // Runtime reports process/mount namespace unsupported by design, and a caller
 // accepts that by requesting runtime: local, so that one capability is not
-// required of it (ADR-0009). Everything else still is.
+// required of it. Everything else still is.
 func RequiredFor(provider string) []string {
 	if provider == "local" {
 		return []string{CapCPUMemoryPIDLimits, CapWorkdirWritable, CapExecSupervisor}

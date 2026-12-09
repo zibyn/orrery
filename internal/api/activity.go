@@ -9,7 +9,7 @@ import (
 
 // activityTracker counts live data-plane connections per Sandbox and remembers
 // the last touch, so an Idle Stop never stops a Sandbox that is being used and
-// a request shorter than one sweep still resets its clock (ADR-0015).
+// a request shorter than one sweep still resets its clock.
 type activityTracker struct {
 	mu   sync.Mutex
 	live map[uuid.UUID]int

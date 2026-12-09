@@ -76,7 +76,7 @@ func TestOIDCStateWithoutCookieIsRejected(t *testing.T) {
 }
 
 // The console's profile link: the Polaris account center, branded for Orrery's
-// Application (Polaris management-api.md, ADR-0029).
+// Application (Polaris management-api.md).
 func TestOIDCAccountRedirectsToPolarisAccountCenter(t *testing.T) {
 	s := &Server{cfg: Config{OIDC: OIDCConfig{IssuerURL: "https://id.example.com/", ClientID: "orrery web"}}}
 	w := httptest.NewRecorder()

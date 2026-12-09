@@ -94,7 +94,7 @@ func readPage[T any, C any](s *Server, w http.ResponseWriter, r *http.Request, w
 
 // createIdempotent inserts a row that carries an Idempotency Key. A concurrent
 // request may win a unique index first; its row is then returned with
-// replayed=true (ADR-0017). A nil key never replays.
+// replayed=true. A nil key never replays.
 func createIdempotent[T any](key *string,
 	lookup func() (T, error), insert func() (T, error)) (T, bool, error) {
 	row, err := insert()
@@ -109,7 +109,7 @@ func createIdempotent[T any](key *string,
 }
 
 // replayOr answers an Idempotency-Key replay before the request body is read:
-// ADR-0017 says a repeat returns the existing resource and the body is not
+// the whole-system model says a repeat returns the existing resource and the body is not
 // compared. It reports whether it wrote the response.
 func replayOr[T any](s *Server, w http.ResponseWriter, what string, key *string,
 	lookup func() (T, error), write func(T)) bool {

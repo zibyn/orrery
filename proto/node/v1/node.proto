@@ -15,7 +15,7 @@ service Node {
   // ExecOutput is one stream per Exec: frames up, acknowledgements down.
   rpc ExecOutput(stream OutputBatch) returns (stream OutputAck);
   // Tunnel is a reverse-dialled raw byte stream, opened when Control sends
-  // OpenTunnel (ADR-0018).
+  // OpenTunnel.
   rpc Tunnel(stream TunnelFrame) returns (stream TunnelFrame);
   // Presign issues object store URLs for this Node (node-protocol.md
   // "Presign"). It is authenticated by the Node Token.
@@ -26,7 +26,7 @@ service Node {
   rpc SubmitManifest(stream ManifestChunk) returns (ManifestAck);
   // SubmitGeneration streams the changed entries of a Sandbox's filesystem or
   // a Volume and opens an upload; the reply lists the objects still missing
-  // (node-protocol.md "Generation 提交", ADR-0031).
+  // (node-protocol.md "Generation 提交", Volumes).
   rpc SubmitGeneration(stream GenerationChunk) returns (GenerationAck);
   // CommitGeneration verifies an upload's manifest and objects and advances
   // the head Generation in one transaction.
@@ -80,7 +80,7 @@ message ManifestEntry {
   bool executable = 5;
   string target = 6;
   // Block digests of a file over 4 MiB, in order; its sha256 is then empty
-  // and computed by the Control Plane (ADR-0030).
+  // and computed by the Control Plane.
   repeated string blocks = 7;
 }
 
@@ -121,7 +121,7 @@ message RedeemResponse {
 }
 
 message AgentMessage {
-  // Removed by ADR-0031.
+  // Removed by Volumes.
   reserved 5;
   oneof message {
     Hello hello = 1;
@@ -145,7 +145,7 @@ message Hello {
   Mesh mesh = 5;
 }
 
-// Mesh is this Node's place in the Node Mesh (ADR-0027).
+// Mesh is this Node's place in the Node Mesh.
 message Mesh {
   // Base64 WireGuard public key.
   string public_key = 1;
@@ -257,7 +257,7 @@ message BuildObserved {
 }
 
 message ControlMessage {
-  // Removed by ADR-0031.
+  // Removed by Volumes.
   reserved 2, 3, 9;
   oneof message {
     HelloAck hello_ack = 1;
@@ -390,9 +390,9 @@ message CreateSandbox {
   // name@sha256:... pinned image digest.
   string image_digest = 4;
   Limits limits = 5;
-  // Removed by ADR-0031.
+  // Removed by Volumes.
   reserved 6;
-  // Whole cards, named by their platform UUID (ADR-0015). The Agent attaches
+  // Whole cards, named by their platform UUID. The Agent attaches
   // them with CDI and fails a readback that does not show them (runtime.md §9).
   repeated string gpu_uuids = 7;
   // Resource versions to fetch into the Node cache and mount read-only at
@@ -484,7 +484,7 @@ message StartExec {
   int64 timeout_seconds = 9;
   int64 log_cap = 10;
   bytes stdin = 11;
-  // Set for a PTY Exec; its output travels only over the tunnel (ADR-0017).
+  // Set for a PTY Exec; its output travels only over the tunnel.
   PtySpec pty = 12;
   // PTY idle reap after the last Attachment detaches (defaults.md, 300 s).
   int64 pty_idle_seconds = 13;
@@ -524,7 +524,7 @@ message OutputAck {
 
 message HelloAck {
   bool accepted = 1;
-  // Docker config.json auth document for the platform registry (ADR-0014);
+  // Docker config.json auth document for the platform registry;
   // empty when the deployment has no registry.
   string registry_credential = 2;
   // The deployment's Egress Rules, passed through as written (defaults.md

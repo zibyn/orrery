@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turns a GitHub Actions Ubuntu runner into the e2e suite's containerd Node
-# the way install.sh sets up a Node (ADR-0028): the node package's runtimes,
+# the way install.sh sets up a Node: the node package's runtimes,
 # fetched as the release job does (scripts/fetch-runtimes.sh), run as
 # orrery-containerd and orrery-buildkitd with install.sh's own configs and
 # units. The runner's containerd and Docker are left alone. The

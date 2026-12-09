@@ -17,10 +17,10 @@ import (
 const purgeInterval = 10 * time.Minute
 
 // gcBatch bounds every sweep query so one tick's transactions and object
-// deletions stay short; a backlog drains over several ticks (ADR-0012).
+// deletions stay short; a backlog drains over several ticks.
 const gcBatch = 100
 
-// purgeLockID guards the purge across replicas (ADR-0017).
+// purgeLockID guards the purge across replicas.
 const purgeLockID = 724002
 
 // errPurgeLocked reports that another replica holds the purge lock. The batch
@@ -28,7 +28,7 @@ const purgeLockID = 724002
 var errPurgeLocked = errors.New("purge: another replica holds the lock")
 
 // resourceVersionRetention is the decision input for ResourceVersion expiry
-// (ADR-0012): a version lives while it is current or a Sandbox still names
+// a version lives while it is current or a Sandbox still names
 // it, and a pending publish is in flight rather than stale.
 type resourceVersionRetention struct {
 	State      string
@@ -47,7 +47,7 @@ func resourceVersionExpired(now time.Time, ttl time.Duration, r resourceVersionR
 	return r.CreatedAt.Before(now.Add(-ttl))
 }
 
-// casObjectKey is the owner-scoped CAS address (ADR-0021). References must be
+// casObjectKey is the owner-scoped CAS address. References must be
 // matched per owner: knowing a hash must not protect another owner's object.
 type casObjectKey struct {
 	owner  uuid.UUID
@@ -66,7 +66,7 @@ func casSweepable(now time.Time, grace time.Duration, key casObjectKey, createdA
 // purgeExpired removes every row whose retention has passed: Idempotency Keys
 // (api.md §1), used or expired Enrollment Packets, expired API Tokens and
 // terminal admission requests, plus Execution Logs and Audit Records at the
-// deployment retentions (ADR-0017). Deletes are bounded, so a backlog drains
+// deployment retentions. Deletes are bounded, so a backlog drains
 // over several ticks.
 func (s *Server) purgeExpired(ctx context.Context) {
 	interval := s.cfg.PurgeInterval
@@ -137,7 +137,7 @@ func (s *Server) purgeExpiredRows(ctx context.Context) {
 	}
 }
 
-// purgeGC runs the ADR-0012 sweeps. Every step owns its short transactions and
+// purgeGC runs the the persistence model sweeps. Every step owns its short transactions and
 // deletes external objects before rows, so a slow S3 or registry request never
 // pins a database transaction or the purge lock (issue #121). A failed step
 // does not block the others; the next tick retries it.
@@ -295,7 +295,7 @@ func (s *Server) purgeResourceVersions(ctx context.Context, now time.Time) error
 }
 
 // purgeCASObjects removes unreferenced objects past the grace window, object
-// first and then the row (ADR-0021). The owner-scoped reference query is what
+// first and then the row. The owner-scoped reference query is what
 // keeps one owner's version from protecting another owner's identical hash.
 func (s *Server) purgeCASObjects(ctx context.Context, now time.Time) error {
 	if s.cfg.CASGrace <= 0 || s.objects == nil {
@@ -446,7 +446,7 @@ func snapshotVersionCleanable(state string) bool {
 
 // purgeSnapshotTombstones removes each version of a deleted Snapshot once the
 // last Sandbox reference is gone: the registry manifest first, then the row,
-// and finally the Snapshot. Blob GC stays an operator procedure (ADR-0014).
+// and finally the Snapshot. Blob GC stays an operator procedure.
 func (s *Server) purgeSnapshotTombstones(ctx context.Context) error {
 	if s.cfg.RegistryPushAddr == "" {
 		return nil

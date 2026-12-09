@@ -23,7 +23,7 @@ import (
 )
 
 // fakePolaris is an in-process Polaris OP: discovery, JWKS and /token. The
-// Polaris SDK's own fake OP is test-only and cannot be imported (ADR-0029).
+// Polaris SDK's own fake OP is test-only and cannot be imported.
 type fakePolaris struct {
 	*httptest.Server
 	ClientID, Audience string

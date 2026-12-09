@@ -241,7 +241,7 @@ func (s *Server) audit(ctx context.Context, p *principal, action, targetType, ta
 }
 
 // auditAs inserts after the mutation commits. A failed insert is logged and
-// never fails the request (ADR-0016).
+// never fails the request.
 func (s *Server) auditAs(ctx context.Context, actorUserID, actorTokenID *uuid.UUID, action, targetType, targetID string, detail any) {
 	raw, err := json.Marshal(detail)
 	if err != nil || string(raw) == "null" {

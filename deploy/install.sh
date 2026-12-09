@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Installs or upgrades a Orrery host from a GitHub release (ADR-0023).
+# Installs or upgrades a Orrery host from a GitHub release.
 # Fetch it from the release tag (or from main for a bootstrap) and run it as
 # root; --version defaults to the newest release. docs/deploy.md has the full
 # walkthrough. Re-run with a newer --version to upgrade, Control Plane first,
-# then Nodes (ADR-0014).
+# then Nodes.
 set -euo pipefail
 
 REPO=zibyn/orrery
@@ -26,7 +26,7 @@ usage:
 
 --version defaults to the newest published release. To upgrade, rerun
 the same command. The --oidc-* flags are required on first install
-(ADR-0029); the two secrets may come from ORRERY_OIDC_CLIENT_SECRET and
+; the two secrets may come from ORRERY_OIDC_CLIENT_SECRET and
 ORRERY_OIDC_WEBHOOK_SECRET instead, which keeps them out of ps and history.
 EOF
   exit 2
@@ -66,7 +66,7 @@ split_url() {
 # yaml_str prints $1 as a single-quoted YAML scalar.
 yaml_str() { local q="'"; printf "'%s'" "${1//$q/$q$q}"; }
 
-# oidc_block prints the config.yaml oidc section (ADR-0029, defaults.md).
+# oidc_block prints the config.yaml oidc section (defaults.md).
 oidc_block() {
   printf 'oidc:\n'
   printf '  issuer_url: %s\n' "$(yaml_str "$1")"
@@ -78,7 +78,7 @@ oidc_block() {
 
 # sandbox_ref IMAGE VERSION prints ghcr.io/OWNER/IMAGE@sha256:… for the
 # release's tag (CI tags vX.Y.Z, as compose pulls). platform_snapshots is
-# digest-only (ADR-0012), so the tag is resolved now, never at Sandbox create.
+# digest-only, so the tag is resolved now, never at Sandbox create.
 sandbox_ref() {
   local repo="${REPO%%/*}/$1" tag="$2" token digest
   local accept="application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json"
@@ -194,7 +194,7 @@ server() {
       --oidc-client-secret) oidc_client_secret="$2"; shift 2 ;;
       --oidc-audience) oidc_audience="$2"; shift 2 ;;
       --oidc-webhook-secret) oidc_webhook_secret="$2"; shift 2 ;;
-      --auto-update | --no-auto-update) die "auto-update was removed (ADR-0028); upgrade by rerunning install.sh" ;;
+      --auto-update | --no-auto-update) die "auto-update was removed; upgrade by rerunning install.sh";;
       *) usage ;;
     esac
   done
@@ -246,7 +246,7 @@ server() {
   # Pull before stopping anything, so the outage is only the restart.
   ORRERY_VERSION="$version" docker compose pull --quiet
 
-  # ADR-0014 upgrade: stop the Control Plane, back up PostgreSQL, start the
+  # the operations model upgrade: stop the Control Plane, back up PostgreSQL, start the
   # new version.
   if [ -n "$previous" ] && [ "$previous" != "$version" ]; then
     local dump
@@ -353,7 +353,7 @@ first_install() {
 
   mkdir -p config tls ca registry nginx
   # One certificate covers the API and the object store; Agents and containers
-  # see the same public entry (ADR-0023).
+  # see the same public entry.
   if [ "$tls" = "cert" ]; then
     install -m 0644 "$cert" tls/server.crt
     install -m 0600 "$key" tls/server.key
@@ -413,7 +413,7 @@ storage:
   delete:
     enabled: true
 http:
-  # Plain HTTP on loopback; nginx is the public TLS entry (ADR-0023).
+  # Plain HTTP on loopback; nginx is the public TLS entry.
   addr: 127.0.0.1:15000
   secret: $(rand)
 auth:
@@ -432,7 +432,7 @@ EOF
   rm -f "$tmp"
   chmod 0644 nginx/orrery.conf
 
-  # The Control Plane application settings live here (ADR-0024). The server
+  # The Control Plane application settings live here. The server
   # container runs as uid 10001 and reads the directory read-only.
   cat > config/config.yaml <<EOF
 # Deployment configuration (docs/spec/defaults.md). Edit this file and run
@@ -472,7 +472,7 @@ quotas:
   default_gpu: 1
   default_sandbox: 5
 
-# Polaris, the only login (ADR-0029, docs/deploy.md).
+# Polaris, the only login (docs/deploy.md).
 $oidc
 
 # Platform Snapshots, by digest (defaults.md): Orrery's sandbox images for
@@ -486,11 +486,11 @@ EOF
 
   # Compose interpolation only; application settings are in config/config.yaml.
   cat > .env <<EOF
-# Written once by install.sh (ADR-0023, ADR-0024); these values are read by
+# Written once by install.sh; these values are read by
 # Compose and install.sh before the server starts. Application settings live
 # in config/config.yaml.
 ORRERY_VERSION=$version
-# The server reads its application settings from this file (ADR-0024).
+# The server reads its application settings from this file.
 ORRERY_CONFIG_FILE=/config/config.yaml
 ORRERY_PUBLIC_HOST=$host
 ORRERY_PUBLIC_PORT=$port
@@ -507,7 +507,7 @@ EOF
 }
 
 # remove_updater removes the auto-updater an older install.sh --auto-update
-# left behind (ADR-0023, removed by ADR-0028). It runs last: an old updater
+# left behind (removed by the bundled runtime). It runs last: an old updater
 # running this script stops itself only after the upgrade succeeded.
 remove_updater() {
   case "$1" in
@@ -575,7 +575,7 @@ Next steps:
 EOF
 }
 
-# The Node's runtime bundle (ADR-0028). The functions from here to node()
+# The Node's runtime bundle. The functions from here to node()
 # only print or copy files, so a script can source install.sh and reuse them
 # without installing a Node (scripts/ci-e2e-node.sh).
 NODE_BIN=/opt/orrery/bin
@@ -596,7 +596,7 @@ NODE_PATH="$NODE_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 # entries: the Agent names runsc and its options on each container.
 containerd_toml() {
   cat <<EOF
-# Written by install.sh on every run; edits are lost (ADR-0028).
+# Written by install.sh on every run; edits are lost.
 version = 3
 root = "$NODE_STATE/containerd"
 state = "$NODE_RUN/containerd/state"
@@ -620,7 +620,7 @@ EOF
 # buildkitd_toml HOST... prints buildkitd's config, trusting the Node's CA
 # for each registry host (the registry and the object store it redirects to).
 buildkitd_toml() {
-  echo "# Written by install.sh on every run; edits are lost (ADR-0028)."
+  echo "# Written by install.sh on every run; edits are lost."
   local h
   for h in "$@"; do
     printf '\n[registry."%s"]\n  ca = ["%s/ca.crt"]\n' "$h" "$NODE_CONF"
@@ -679,7 +679,7 @@ WantedBy=multi-user.target
 EOF
 }
 
-# The lazy Resource mount daemon (ADR-0030, runtime.md §11). An upgrade
+# The lazy Resource mount daemon (runtime.md §11). An upgrade
 # reloads it: ExecReload starts the new binary with --takeover, which takes
 # every /dev/fuse session over from the running one and makes itself the
 # main process (MAINPID, hence NotifyAccess=all), so no mount breaks. A
@@ -726,7 +726,7 @@ ExecStart=$2
 Restart=always
 RestartSec=5
 # Stop signals reach the Agent only, so Exec Supervisors keep running across
-# a restart (ADR-0014); the first SIGTERM exits gracefully.
+# a restart; the first SIGTERM exits gracefully.
 KillMode=process
 
 [Install]
@@ -736,7 +736,7 @@ EOF
 
 # drop_host_daemons WORD... prints the words, space-joined, without
 # --containerd and --buildkit and their values, and says on stderr what it
-# dropped: install.sh has no mode on the host daemons (ADR-0028), but earlier
+# dropped: install.sh has no mode on the host daemons, but earlier
 # docs had operators pass their sockets. --buildkit= stays: it turns Snapshot
 # builds off.
 drop_host_daemons() {
@@ -751,7 +751,7 @@ drop_host_daemons() {
     shift
   done
   [ ${#dropped[@]} -eq 0 ] ||
-    echo "install.sh: dropped ${dropped[*]} from orrery-agent run; the Agent uses its own containerd and buildkitd (ADR-0028)" >&2
+    echo "install.sh: dropped ${dropped[*]} from orrery-agent run; the Agent uses its own containerd and buildkitd" >&2
   printf '%s' "${kept[*]}"
 }
 
@@ -806,13 +806,13 @@ start_unit() {
   if [ "$2" = 1 ]; then systemctl restart "$1"; else systemctl start "$1"; fi
 }
 
-# An Agent before ADR-0028 kept its objects in the host containerd's orrery
+# An Agent before the bundled runtime kept its objects in the host containerd's orrery
 # namespace. install.sh never removes it: that containerd may serve Docker.
 migration_notice() {
   cat <<'EOF'
 
 The host containerd still has the orrery namespace of an earlier Agent, which
-this Agent no longer uses (ADR-0028). install.sh leaves it alone, since that
+this Agent no longer uses. install.sh leaves it alone, since that
 containerd may serve Docker. Once the Node is undrained and ready, remove it:
   c="ctr -a /run/containerd/containerd.sock -n orrery"
   for t in $($c tasks ls -q); do $c tasks delete -f "$t"; done
@@ -848,7 +848,7 @@ node() {
       --trust-registry) trust_registry+=("$2"); shift 2 ;;
       --runtime) runtime="$2"; write_unit=1; shift 2 ;;
       --name) name="$2"; shift 2 ;;
-      --auto-update | --no-auto-update) die "auto-update was removed (ADR-0028); upgrade by rerunning install.sh" ;;
+      --auto-update | --no-auto-update) die "auto-update was removed; upgrade by rerunning install.sh";;
       --) shift; extra=("$@"); write_unit=1; break ;;
       *) usage ;;
     esac
@@ -896,7 +896,7 @@ node() {
   curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
   (cd "$tmp" && grep "  $pkg\$" SHA256SUMS | sha256sum -c --quiet -) || die "$pkg does not match SHA256SUMS"
   tar -C "$tmp" -xzf "$tmp/$pkg"
-  [ -d "$tmp/bin" ] || die "$pkg has no bin/: $version predates ADR-0028; install it with the install.sh from that release"
+  [ -d "$tmp/bin" ] || die "$pkg has no bin/: $version predates the bundled runtime; install it with the install.sh from that release"
   mkdir -p "$bin"
   # The whole bundle, runtimes included; the Agent finds the CLI beside its
   # own executable (runtime.md).

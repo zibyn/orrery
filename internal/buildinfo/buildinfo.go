@@ -4,7 +4,7 @@ package buildinfo
 import "runtime/debug"
 
 // version is set with -X at build time. The Docker build leaves .git out of
-// its context, so its build info has no VCS data to fall back on (ADR-0023).
+// its context, so its build info has no VCS data to fall back on.
 var version string
 
 // Version is the release tag when the build stamped one, otherwise the

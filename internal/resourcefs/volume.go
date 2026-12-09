@@ -36,7 +36,7 @@ import (
 // objects move into the block cache once the Generation is committed. Node
 // IDs, lookup counts and directory cookies are part of the state, and
 // handles carry nothing, so a successor process takes the mount over from a
-// serialized copy (ADR-0030's handover).
+// serialized copy (lazy Resources's handover).
 
 // typeSocket is an inode type beyond the Generation's: sockets work inside a
 // session but are not committed, as the upperdir scanner skips them.

@@ -1,4 +1,4 @@
--- ADR-0033: `orrery login` is a device authorization flow. A row lives from
+-- device-flow login: `orrery login` is a device authorization flow. A row lives from
 -- POST /cli-logins until the CLI collects its token or it expires; only the
 -- device code's hash is kept, and no token exists until the CLI collects it.
 CREATE TABLE cli_logins (

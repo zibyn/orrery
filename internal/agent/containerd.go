@@ -48,7 +48,7 @@ import (
 const containerdNamespace = "orrery"
 
 // containerdDriver is the containerd Runtime Provider under runc (runtime.md
-// §9, ADR-0026). It shares every host-path operation with the Local Runtime.
+// §9, the containerd provider). It shares every host-path operation with the Local Runtime.
 type containerdDriver struct {
 	r      *Runtime
 	client *containerd.Client
@@ -146,7 +146,7 @@ func bindMount(source, destination, mode string) specs.Mount {
 }
 
 // limitOpts sets the three hard limits with the same CPU rounding as the
-// Local Runtime (ADR-0009), in a private cgroup namespace whose cgroupfs is
+// Local Runtime, in a private cgroup namespace whose cgroupfs is
 // mounted read-only: the Supervisor reads memory.events there for oom_killed
 // (runtime.md §4).
 func limitOpts(cpu float64, memory int64) []oci.SpecOpts {
@@ -347,7 +347,7 @@ func (d *containerdDriver) restoreSnapshot(ctx context.Context, id uuid.UUID, na
 
 // prepareWorkdir makes /workspace an ordinary directory of the Sandbox's
 // filesystem, created world-writable when the image and the head lack it
-// (the image's USER is unknown), and merges a directory from before ADR-0031
+// (the image's USER is unknown), and merges a directory from before Volumes
 // into it (legacy.go).
 func (d *containerdDriver) prepareWorkdir(ctx context.Context, id uuid.UUID, name string, volumes []volumeMount) error {
 	mounts, err := d.client.SnapshotService(defaults.DefaultSnapshotter).Mounts(ctx, name)
@@ -379,7 +379,7 @@ func (d *containerdDriver) prepareWorkdir(ctx context.Context, id uuid.UUID, nam
 
 // filesystem is the running container's root as its init process sees it,
 // mounts included; the spec's mounts other than /workspace (a bind only in a
-// container created before ADR-0031) are refused.
+// container created before Volumes) are refused.
 func (d *containerdDriver) filesystem(ctx context.Context, id uuid.UUID) (sandboxFS, error) {
 	c, err := d.client.LoadContainer(ctx, containerName(id))
 	if errdefs.IsNotFound(err) {
@@ -632,7 +632,7 @@ func taskRunning(ctx context.Context, c containerd.Container) (bool, error) {
 }
 
 // execDetached starts args in the Sandbox with no stdio attached: the
-// Supervisor's record, not the exec stream, carries the output (ADR-0009).
+// Supervisor's record, not the exec stream, carries the output.
 func (d *containerdDriver) execDetached(ctx context.Context, sandboxID uuid.UUID, execID string, args ...string) (*specs.Spec, error) {
 	c, err := d.client.LoadContainer(ctx, containerName(sandboxID))
 	if err != nil {

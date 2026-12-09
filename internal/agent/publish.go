@@ -70,7 +70,6 @@ func (r *Runtime) publishDir(ctx context.Context, dir, versionID, publishPath st
 // walkManifest builds the manifest rooted at publishPath inside root.
 // Symlinks are recorded and never followed, empty directories and
 // the executable bit survive, and devices/FIFOs/sockets are rejected
-// (ADR-0012).
 func walkManifest(root *os.Root, publishPath string) (manifest.Manifest, map[string]manifest.Source, error) {
 	base, err := localPath(publishPath)
 	if err != nil {
@@ -130,7 +129,7 @@ func (r *Runtime) submitManifest(ctx context.Context, versionID string, m manife
 
 // uploadPublishObjects PUTs the missing CAS objects through Presign,
 // castransfer.MaxUploads at a time; the first failure cancels the rest. The
-// checksum header is the one the URL was signed with (ADR-0021).
+// checksum header is the one the URL was signed with.
 func (r *Runtime) uploadPublishObjects(ctx context.Context, root *os.Root, missing []string, files map[string]manifest.Source) error {
 	for _, digest := range missing {
 		if _, ok := files[digest]; !ok {

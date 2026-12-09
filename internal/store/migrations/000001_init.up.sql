@@ -48,7 +48,7 @@ CREATE TABLE audit_records (
     id              bigserial PRIMARY KEY,
     at              timestamptz NOT NULL DEFAULT now(),
     -- Deliberately not foreign keys: revoking a token deletes its row, and an
-    -- Audit Record must survive the thing it names (ADR-0016).
+    -- Audit Record must survive the thing it names.
     actor_user_id   uuid,
     actor_token_id  uuid,
     action          text NOT NULL,

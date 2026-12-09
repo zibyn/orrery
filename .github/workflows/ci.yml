@@ -1,4 +1,4 @@
-# CI gate, images and releases (ADR-0023). Pull requests run the checks and
+# CI gate, images and releases. Pull requests run the checks and
 # the Compose e2e suite once; a push to main or a v* tag only publishes (:main,
 # or :vX.Y.Z, :latest and the GitHub Release), since the merged PR already
 # passed the gate (#179). There is no scheduled run; workflow_dispatch runs
@@ -30,7 +30,7 @@ concurrency:
 permissions:
   contents: read
 
-# The bundled runtimes (ADR-0028): the release job packs them and
+# The bundled runtimes: the release job packs them and
 # scripts/ci-e2e-node.sh runs the e2e Node on them. Renovate bumps the
 # versions (renovate.json); a bump must update both arches' sha256 in the
 # same PR.
@@ -138,7 +138,7 @@ jobs:
           python-version: "3.12"
       - run: pip install httpx
       # The runner is the e2e containerd Node: the Agent's own containerd and
-      # buildkitd, set up as install.sh does (ADR-0028); the runner's
+      # buildkitd, set up as install.sh does; the runner's
       # containerd is left alone. It runs before the second Docker daemon starts.
       - run: ./scripts/ci-e2e-node.sh
       # The Compose stack builds on Docker 29 (containerd image store), whose
@@ -232,7 +232,7 @@ jobs:
       contents: write
     steps:
       # Go stamps the tag into each binary's build info, which is the version
-      # the Agent reports in its handshake (ADR-0014); that needs the tag.
+      # the Agent reports in its handshake; that needs the tag.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0

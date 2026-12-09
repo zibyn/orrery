@@ -119,7 +119,7 @@ func TestGPUQueueAndDeadline(t *testing.T) {
 	cards := requireGPUs(t, node)
 
 	// The queue is bounded by capacity, not by quota: the waiting request must
-	// hold a quota slot while it waits (ADR-0015).
+	// hold a quota slot while it waits.
 	setGPUQuota(t, admin, int32(cards)+1, int32(cards)+2)
 
 	holder := createSandbox(t, admin, gpuSandboxBody(t, node, cards))

@@ -288,7 +288,7 @@ func buildManifest(root string) (manifest.Manifest, map[string]manifest.Source, 
 }
 
 // putObject sends one CAS object, a whole file or one block of it, through a
-// presigned URL. The store verifies x-amz-checksum-sha256 (ADR-0021).
+// presigned URL. The store verifies x-amz-checksum-sha256.
 func (c *Client) putObject(ctx context.Context, url string, source manifest.Source, digest string) error {
 	f, err := os.Open(source.Path)
 	if err != nil {

@@ -37,7 +37,7 @@ const (
 	DefaultStatePath  = "/var/lib/orrery-agent/identity.json"
 	// DefaultContainerdSock and DefaultSandboxSubnet are the containerd
 	// Provider's defaults (runtime.md §9, defaults.md). The socket is the
-	// Agent's own containerd that install.sh runs (ADR-0028).
+	// Agent's own containerd that install.sh runs.
 	DefaultContainerdSock = "/run/orrery/containerd/containerd.sock"
 	// DefaultBuildkitAddr is the buildkitd install.sh runs (runtime.md §12).
 	DefaultBuildkitAddr  = "unix:///run/orrery/buildkit/buildkitd.sock"
@@ -162,7 +162,7 @@ type RunOptions struct {
 	// Isolation is the containerd Node's Isolation Runtime, runc or runsc
 	// (runtime.md §9); empty elsewhere.
 	Isolation string
-	// Runtime is the Node's one Runtime Provider (ADR-0014, ADR-0026):
+	// Runtime is the Node's one Runtime Provider:
 	// containerd or local.
 	Runtime string
 	// LocalUser is the unprivileged user every Local Runtime Exec runs as
@@ -193,7 +193,7 @@ type RunOptions struct {
 	mesh *mesh
 }
 
-// resolveRuntime picks the one Runtime Provider this Node runs (ADR-0014).
+// resolveRuntime picks the one Runtime Provider this Node runs.
 func resolveRuntime(name string) (string, error) {
 	switch name {
 	case "", ProviderContainerd:
@@ -205,7 +205,7 @@ func resolveRuntime(name string) (string, error) {
 	}
 }
 
-// Isolation Runtimes a containerd Node runs every Sandbox under (ADR-0026).
+// Isolation Runtimes a containerd Node runs every Sandbox under.
 const (
 	IsolationRunc  = "runc"
 	IsolationRunsc = "runsc"
@@ -232,7 +232,7 @@ func resolveIsolation(provider, isolation string) (string, error) {
 
 // Run keeps one Control stream alive, probing capabilities once per
 // connection. NOT_FOUND/UNAUTHENTICATED clears local identity; anything else
-// keeps it and backs off (ADR-0010's asymmetric rule).
+// keeps it and backs off (the identity boundary's asymmetric rule).
 func Run(ctx context.Context, opts RunOptions) error {
 	provider, err := resolveRuntime(opts.Runtime)
 	if err != nil {

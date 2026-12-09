@@ -10,7 +10,7 @@ CREATE TABLE enrollment_packets (
 
 CREATE INDEX enrollment_packets_created_at ON enrollment_packets (created_at);
 
--- Unreachable is derived from last_seen_at on read, never stored (ADR-0014).
+-- Unreachable is derived from last_seen_at on read, never stored.
 CREATE TABLE nodes (
     id              uuid PRIMARY KEY,
     name            text NOT NULL UNIQUE,

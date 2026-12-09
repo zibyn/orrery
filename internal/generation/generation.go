@@ -1,9 +1,9 @@
 // Package generation defines the Generation manifest: the immutable committed
-// state of a Sandbox's filesystem or of a Volume (ADR-0031). It extends the
-// Resource manifest (internal/manifest, ADR-0012) with full mode, owner,
+// state of a Sandbox's filesystem or of a Volume. It extends the
+// Resource manifest (internal/manifest) with full mode, owner,
 // mtime, extended attributes, hard links, FIFOs, and the overlay whiteouts and
 // opaque directories a diff uses to delete from its SnapshotVersion. Content
-// uses ADR-0030's layout: one CAS object up to 4 MiB, 4 MiB blocks beyond.
+// uses lazy Resources's layout: one CAS object up to 4 MiB, 4 MiB blocks beyond.
 package generation
 
 import (

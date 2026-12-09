@@ -44,7 +44,7 @@ type Runtime struct {
 	nodeID string
 	// provider is the Node's single Runtime Provider (node-protocol.md).
 	provider string
-	// driver is the Provider-specific half of the Runtime contract (ADR-0009):
+	// driver is the Provider-specific half of the Runtime contract:
 	// container lifecycle/Exec/self-check for containerd, systemd for Local.
 	// Host-path work (records, files, publish, resources, tunnels)
 	// stays on Runtime and is shared.
@@ -283,7 +283,7 @@ func (r *Runtime) prepareSandboxHost(id uuid.UUID, cmd *createSandboxSpec) (runD
 // pushed again, running ones resume from stored_seq, and an Exec whose
 // Supervisor or Runtime died gets a runtime_lost exit. A Sandbox whose
 // Runtime is gone is reported so the Control Plane stops it and releases its
-// resources (ADR-0017).
+// resources.
 func (r *Runtime) reconcileRecords(ctx context.Context, report func(sandboxID string, generation int64)) {
 	entries, err := os.ReadDir(filepath.Join(r.dataRoot, "sandboxes"))
 	if err != nil {

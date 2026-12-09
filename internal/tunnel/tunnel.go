@@ -1,5 +1,5 @@
 // Package tunnel turns a Tunnel gRPC stream into a net.Conn: raw bytes in both
-// directions, the reverse-dialled half of ADR-0018.
+// directions, the reverse-dialled half of the tunnel model.
 package tunnel
 
 import (

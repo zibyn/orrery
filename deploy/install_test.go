@@ -2,7 +2,7 @@ package deploy
 
 // Tests for the Node half of install.sh that need no root: the generated
 // runtime configs and systemd units, and the binary change detection that
-// decides which runtime unit restarts (ADR-0028).
+// decides which runtime unit restarts.
 
 import (
 	"os"
@@ -133,7 +133,7 @@ func TestBuildkitdUnit(t *testing.T) {
 
 // The upgrade path reloads, never restarts, orrery-resourcefs: ExecReload
 // takes the mounts over and the successor becomes the main process
-// (ADR-0030).
+//
 func TestResourceFSUnit(t *testing.T) {
 	wantLines(t, "orrery-resourcefs.service", sh(t, "resourcefs_unit"),
 		"Type=notify",
@@ -253,7 +253,7 @@ func TestWriteIfChangedFailureStops(t *testing.T) {
 	}
 }
 
-// Old deploy.md had operators pass the host's sockets; ADR-0028 leaves
+// Old deploy.md had operators pass the host's sockets; the bundled runtime leaves
 // install.sh no mode on the host daemons, so a rerun drops them. --buildkit=
 // stays: it turns Snapshot builds off.
 func TestDropHostDaemons(t *testing.T) {
@@ -303,7 +303,7 @@ func TestOIDCBlock(t *testing.T) {
 }
 
 // A fresh server install pins both sandbox images by the digest ghcr reports
-// for the release (#235; platform_snapshots is digest-only, ADR-0012).
+// for the release (#235; platform_snapshots is digest-only).
 func TestPlatformSnapshotsBlock(t *testing.T) {
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	got := sh(t, `
@@ -414,13 +414,13 @@ func (n *fakeNode) log() string {
 	return string(b)
 }
 
-// An archive from before ADR-0028 has no bin/: install.sh would install
+// An archive from before the bundled runtime has no bin/: install.sh would install
 // nothing, restart the old binaries and record the new version.
 func TestNodeRefusesArchiveWithoutBin(t *testing.T) {
 	n := newFakeNode(t)
 	n.release("v0.9.0", map[string]string{"orrery-agent": "old"})
 	out, err := n.run("--version", "v0.9.0", "--runtime", "local")
-	if err == nil || !strings.Contains(out, "ADR-0028") {
+	if err == nil || !strings.Contains(out, "predates the bundled runtime") {
 		t.Fatalf("an archive without bin/ did not stop the install: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(n.d, "conf", "version")); !os.IsNotExist(err) {

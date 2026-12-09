@@ -1,15 +1,15 @@
 # 部署指南
 
-决策见 ADR-0023，升级顺序和备份责任见 ADR-0014，部署配置见 ADR-0024，所有配置项见 `docs/spec/defaults.md`。
+决策、升级顺序和备份责任、部署配置见 `docs/spec/`，所有配置项见 `docs/spec/defaults.md`。
 
-部署是 pull 式：在服务器上从 release tag 取 `deploy/install.sh` 执行，GitHub 不持有服务器凭据。`--version` 可选，缺省时从 GitHub 的最新 release 解析出确切 tag，脚本只从该 tag 下载，不会跟随分支。不提供自动更新（ADR-0028），升级就是重跑 `install.sh`。
+部署是 pull 式：在服务器上从 release tag 取 `deploy/install.sh` 执行，GitHub 不持有服务器凭据。`--version` 可选，缺省时从 GitHub 的最新 release 解析出确切 tag，脚本只从该 tag 下载，不会跟随分支。不提供自动更新，升级就是重跑 `install.sh`。
 
 ## 前置条件
 
 脚本只检查、不安装：
 
 - Control Plane 主机：root、Docker 与 compose 插件、`openssl`、`curl`、`flock`（util-linux）。
-- Node：root、systemd、`curl`、`tar`、`sha256sum`、`flock`、`cmp`，cgroup v2。containerd、runc、buildkitd 和 runsc 都在 node 包里，不用另装（ADR-0028），见下文“containerd Node 的准备”。
+- Node：root、systemd、`curl`、`tar`、`sha256sum`、`flock`、`cmp`，cgroup v2。containerd、runc、buildkitd 和 runsc 都在 node 包里，不用另装，见下文“containerd Node 的准备”。
 - 能访问 `github.com`、`raw.githubusercontent.com` 和 `ghcr.io`。
 - 两个域名解析到 Control Plane 主机：公开入口（如 `cp.example.com`）和对象存储（默认 `s3.cp.example.com`）。对象存储需要独立域名，因为 presigned URL 的 SigV4 签的是 `Host` 和完整路径，不能挂在子路径下。
 
@@ -91,11 +91,11 @@ curl -fsSL https://raw.githubusercontent.com/zibyn/orrery/main/deploy/install.sh
 
 ### 自动更新已移除
 
-ADR-0028 移除了自动更新（取代 ADR-0023 的 `--auto-update`）。升级就是运维重跑 `install.sh`；现在传 `--auto-update` 或 `--no-auto-update` 会报错。旧版本留下的更新器（Control Plane 的 Compose 项目 `orrery-updater`、Node 的 `orrery-update.service`）在下一次成功运行 `install.sh` 后自动删除。
+自动更新已移除（取代早先的 `--auto-update`）。升级就是运维重跑 `install.sh`；现在传 `--auto-update` 或 `--no-auto-update` 会报错。旧版本留下的更新器（Control Plane 的 Compose 项目 `orrery-updater`、Node 的 `orrery-update.service`）在下一次成功运行 `install.sh` 后自动删除。
 
 ### Polaris
 
-Polaris 是唯一的登录方式（ADR-0029），`config.yaml` 的 `oidc` 段必填，缺了 Control Plane 不启动。在 Polaris 控制台里按顺序建：
+Polaris 是唯一的登录方式，`config.yaml` 的 `oidc` 段必填，缺了 Control Plane 不启动。在 Polaris 控制台里按顺序建：
 
 1. **API**：标识 `api://orrery`（即 `oidc.audience`），在它下面加 Permission `orrery:admin`。
 2. **Role**：例如「Orrery 管理员」，挂在这个 API 上，包含 `orrery:admin`。持有它的人下次登录时成为 Orrery admin；收回后经 Webhook 立即失去 admin。
@@ -157,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/zibyn/orrery/main/deploy/install.sh
 
 ### containerd Node 的准备
 
-containerd、buildkitd 和 runsc 不用运维准备：脚本把包里的运行时装到 `/opt/orrery/bin/`，并起四个 systemd 服务（ADR-0028、ADR-0030）：
+containerd、buildkitd 和 runsc 不用运维准备：脚本把包里的运行时装到 `/opt/orrery/bin/`，并起四个 systemd 服务：
 
 - `orrery-containerd`：Agent 私有的 containerd，socket `/run/orrery/containerd/containerd.sock`，root `/var/lib/orrery-agent/containerd`，配置 `/etc/orrery-agent/containerd.toml`。它不读宿主的 `/etc/containerd/conf.d`、不开 NRI 和 CRI，所以可以和宿主上的 Docker 及其 containerd 并存，互不影响。
 - `orrery-buildkitd`：Snapshot 构建用，socket `/run/orrery/buildkit/buildkitd.sock`，配置 `/etc/orrery-agent/buildkitd.toml`。`--runtime local` 的 Node 也装它（构建与 Runtime 无关），但不装 `orrery-containerd`。
@@ -171,14 +171,14 @@ containerd、buildkitd 和 runsc 不用运维准备：脚本把包里的运行�
 宿主仍要准备：
 
 - **Sandbox 网络**不需要 CNI 插件、`nft` 或 `ip`：Agent 自己经 netlink 建网和下发 nftables 规则。每个 Sandbox 一个 netns，挂在 Agent 自建的网桥 `orrery0` 上，地址取自 `--sandbox-subnet`（默认 `10.213.0.0/24`）。多台 Node 的子网不能重叠，Egress Rules 靠它们区分 Sandbox。宿主防火墙要放行 `orrery0` 的转发：例如 Docker 把 FORWARD 默认策略设成 drop，Sandbox 就出不了网，可以 `iptables -I DOCKER-USER -i orrery0 -j ACCEPT` 并放行 `-o orrery0` 的 `RELATED,ESTABLISHED`。
-- **Node Mesh**（跨 Node 的 Sandbox Link，ADR-0027）：内核要带 WireGuard（Linux 5.6+ 主线自带，`modprobe wireguard` 能加载即可），不需要 `wireguard-tools`。没有时脚本只警告，Agent 照常运行，但这台 Node 不加入 Mesh。至少一方要用 `-- --mesh-endpoint host:port` 给出其他 Node 能直接访问的地址，并在防火墙放行 `--mesh-port`（默认 `51820`）的 UDP；两台都没有端点的 Node 之间没有通路（`defaults.md`）。
+- **Node Mesh**（跨 Node 的 Sandbox Link）：内核要带 WireGuard（Linux 5.6+ 主线自带，`modprobe wireguard` 能加载即可），不需要 `wireguard-tools`。没有时脚本只警告，Agent 照常运行，但这台 Node 不加入 Mesh。至少一方要用 `-- --mesh-endpoint host:port` 给出其他 Node 能直接访问的地址，并在防火墙放行 `--mesh-port`（默认 `51820`）的 UDP；两台都没有端点的 Node 之间没有通路（`defaults.md`）。
 - **gVisor**（可选，`-- --isolation runsc`）：runsc 已捆绑；data root 不能在 tmpfs 上。runsc Node 不挂 GPU。
 - **GPU**（可选）：NVIDIA 驱动和 NVIDIA Container Toolkit 生成的 CDI spec（`nvidia-ctk cdi generate`）仍在宿主上，只在 runc Node 上生效。
 - **探针镜像**：私有 containerd 的镜像存储一开始是空的，Agent 自检要拉 `docker.io/library/alpine:3.22`。拉不到 Docker Hub 的 Node 停在 `unavailable`，直到导入这个镜像并重启 Agent（Agent 只在连上 Control Plane 时跑自检），例如 `docker save docker.io/library/alpine:3.22 | ctr -a /run/orrery/containerd/containerd.sock -n orrery images import -` 再 `systemctl restart orrery-agent`（`ctr` 不在包里，用宿主上 containerd 2.x 的）。
 
 ### 从宿主 containerd 迁移
 
-ADR-0028 之前的 Agent 用宿主 containerd 的 `orrery` namespace。迁移是一次性切换：
+早先的 Agent 用宿主 containerd 的 `orrery` namespace。迁移是一次性切换：
 
 1. drain 这台 Node，等它上面的 Sandbox 停下。
 2. 用新版本重跑 install.sh（同一条命令）。以前按本文加的 `-- --containerd ...`、`-- --buildkit unix:///run/buildkit/buildkitd.sock` 可以留着：脚本从参数和保留的 `ExecStart` 里去掉它们并打印去掉了什么，Agent 改连捆绑的 containerd 和 buildkitd。Node 保留 identity，不重新注册。镜像在私有 containerd 里重新拉；stopped 的 Sandbox 下次启动时在私有 containerd 里重新 `Create`，Workspace 还在宿主上。
@@ -192,7 +192,7 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
 
 ## 升级与回滚
 
-先 Control Plane，后 Node（ADR-0014）。升级就是重跑同一条命令（版本省略即最新 release）：
+先 Control Plane，后 Node。升级就是重跑同一条命令（版本省略即最新 release）：
 
 - Control Plane：先拉新镜像，再停 server、`pg_dump` 到 `/var/lib/orrery-server/backups/<时间>-<旧版本>.sql.gz`，然后启动新版本。迁移是单向的，脚本拒绝降级；回滚就是恢复备份：
 
@@ -206,9 +206,9 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
 
 - Node：下载、校验、替换二进制后重启 `orrery-agent`，`orrery-containerd`、`orrery-buildkitd` 只在变了时重启，`orrery-resourcefs` 只在变了时交接（`reload`，不重启，见上）；不带 `--runtime` 或 `--` 参数时保留 Agent 现有的启动参数。允许装旧版本，Control Plane 会把它标为 `outdated`。
 
-从自带用户系统切到 Polaris（ADR-0029）的那次升级前，先按 `docs/polaris-migration.md` 把现有 User 迁到 Polaris。去掉密码的那个版本在还有登录用的 User 没关联到所配置的 Polaris issuer 时拒绝迁移数据库，并列出这些 User。
+从自带用户系统切到 Polaris的那次升级前，先按 `docs/polaris-migration.md` 把现有 User 迁到 Polaris。去掉密码的那个版本在还有登录用的 User 没关联到所配置的 Polaris issuer 时拒绝迁移数据库，并列出这些 User。
 
-### 升级到卷与 Generation（ADR-0031）
+### 升级到卷与 Generation
 
 这次升级去掉 Workspace：Sandbox 的整个文件系统在停止时提交成 Generation，可以在任何 Node 上启动；卷放在对象存储里，取代持久 Workspace。`/workspaces` 接口、请求里的 `workspace` 字段、CLI 的 `workspace` 命令和 Workspaces 页面同版本删除，没有过渡期，用到它们的客户端升级后就报错，先改成 `volumes`。
 
@@ -233,7 +233,7 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
 
 对象存储（RustFS 卷 `orrery_rustfs-data`）的备份由部署方负责，脚本只备份 PostgreSQL。
 
-`registry/config.yml` 同样只在首次安装时生成，升级不覆盖；其中开启了 `storage.delete`，purge 靠它删掉已删除 Snapshot 和 SnapshotVersion 的 registry manifest（#151）。只删 manifest，不回收 blob；blob GC 仍是运维流程（ADR-0014）。
+`registry/config.yml` 同样只在首次安装时生成，升级不覆盖；其中开启了 `storage.delete`，purge 靠它删掉已删除 Snapshot 和 SnapshotVersion 的 registry manifest（#151）。只删 manifest，不回收 blob；blob GC 仍是运维流程。
 
 排障：Control Plane 通过公开地址推送 registry（`registry.push_addr` 默认等于 `registry.addr`）。如果容器解析不到公开地址或 NAT 不回环，Platform Snapshot 导入会失败。没有用 `--public-bind` 时（nginx 监听所有接口），可以在 `/etc/orrery/compose.override.yaml` 里给 `server` 加：
 
@@ -266,6 +266,6 @@ rm -rf /opt/orrery /etc/orrery-agent /var/lib/orrery-agent /var/lib/orrery
 
 - 推送镜像 `ghcr.io/zibyn/orrery-server:vX.Y.Z`（与 git tag 相同，release compose 按 `.env` 的 `ORRERY_VERSION` 拉取）和 `:latest`（main 上的每次推送对应 `:main`）。
 - 用同样的 tag 推送沙箱镜像 `ghcr.io/zibyn/orrery-sandbox`（amd64、arm64）和 `ghcr.io/zibyn/orrery-sandbox-cuda`（amd64），来自 `deploy/sandbox/Dockerfile`。
-- 创建 GitHub Release，资产为 `orrery-node_vX.Y.Z_linux_{amd64,arm64}.tar.gz`（`bin/` 下的 Agent、CLI 与捆绑的 containerd、runc、buildkitd、runsc，ADR-0028）、`orrery_vX.Y.Z_darwin_{amd64,arm64}.tar.gz`（CLI）和 `SHA256SUMS`。带 `-` 的 tag（如 `v1.2.0-rc.1`）标记为 prerelease，`releases/latest` 会跳过它。
+- 创建 GitHub Release，资产为 `orrery-node_vX.Y.Z_linux_{amd64,arm64}.tar.gz`（`bin/` 下的 Agent、CLI 与捆绑的 containerd、runc、buildkitd、runsc）、`orrery_vX.Y.Z_darwin_{amd64,arm64}.tar.gz`（CLI）和 `SHA256SUMS`。带 `-` 的 tag（如 `v1.2.0-rc.1`）标记为 prerelease，`releases/latest` 会跳过它。
 
 GHCR 包首次推送后默认是私有的，需要在 GitHub 的 package 设置里手动改为 public 一次，服务器才能免登录拉取。

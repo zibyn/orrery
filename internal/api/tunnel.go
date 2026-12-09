@@ -23,7 +23,7 @@ import (
 const tunnelDialTimeout = 10 * time.Second
 
 // tunnelRegistry matches an Agent's Tunnel dial to the request that is waiting
-// for it. The pending entry is scoped to one Node (ADR-0018).
+// for it. The pending entry is scoped to one Node.
 type tunnelRegistry struct {
 	mu    sync.Mutex
 	items map[string]*pendingTunnel
@@ -127,7 +127,7 @@ func (s *Server) handleExecPTY(w http.ResponseWriter, r *http.Request, p *princi
 		writeProblem(w, "unavailable", "the Sandbox's Node is not connected")
 		return
 	}
-	// A PTY attachment is data-plane activity (ADR-0015).
+	// A PTY attachment is data-plane activity.
 	s.activity.begin(e.SandboxID)
 	defer s.activity.end(e.SandboxID)
 	conn, ok := s.openTunnel(w, r, *row.SandboxNodeID, agentHTTPTarget())
@@ -144,7 +144,7 @@ const ptySandboxPathMinor = 7
 
 // ptyAgentPath is the Agent's PTY route. From ptySandboxPathMinor on it names
 // the Exec's Sandbox, whose run directory alone holds the record; an older
-// Agent only serves /execs/{id}/pty (ADR-0014).
+// Agent only serves /execs/{id}/pty.
 func ptyAgentPath(agentMinor *int32, sandboxID uuid.UUID, execID string) string {
 	if agentMinor == nil || *agentMinor < ptySandboxPathMinor {
 		return "/execs/" + execID + "/pty"
@@ -273,7 +273,7 @@ func appCookies(values []string) string {
 	return strings.Join(kept, "; ")
 }
 
-// proxyPTY forwards the upgrade request and then copies raw bytes (ADR-0018).
+// proxyPTY forwards the upgrade request and then copies raw bytes.
 func proxyPTY(w http.ResponseWriter, r *http.Request, tunnelConn net.Conn, agentPath string) {
 	forward := forwardedRequest(r, false)
 	forward.URL.Path = agentPath

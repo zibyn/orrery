@@ -267,7 +267,7 @@ func (r *Runtime) evictOnce(ctx context.Context, watermark float64) {
 }
 
 // evictionCandidates lists what may be reclaimed. Images are restricted to the
-// platform registry this Node is credentialed for (ADR-0021: Nodes pull only
+// platform registry this Node is credentialed for (the CAS model: Nodes pull only
 // from it), so unrelated images in the namespace are not the Node's to
 // evict.
 func (r *Runtime) evictionCandidates(ctx context.Context, imagePins map[string]bool) []evictionCandidate {

@@ -1,4 +1,4 @@
--- ADR-0031 (#277): Volumes are named directories in object storage, bound to
+-- Volumes (#277): Volumes are named directories in object storage, bound to
 -- no Node, committed as Generations of kind tree, and held by one Sandbox at
 -- a time.
 

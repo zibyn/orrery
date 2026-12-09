@@ -53,7 +53,7 @@ func (f nodeFit) watermark() float64 {
 }
 
 // gpuReserved is the CPU and memory the Node's cards reserve: the GPU pool.
-// The rest of the allocatable amount is the GPU-less pool (ADR-0015).
+// The rest of the allocatable amount is the GPU-less pool.
 func (f nodeFit) gpuReserved() (cpu, memory float64) {
 	return float64(f.gpuTotal) * f.cpuPerGPU, float64(f.gpuTotal) * f.memoryPerGPU
 }
@@ -79,7 +79,7 @@ func (f nodeFit) admitsGPU(cpu float64, memory int64, count int32) bool {
 }
 
 // admitsNonGPU keeps GPU-less Sandboxes out of the shares reserved for the
-// cards, so they cannot strand an idle GPU (ADR-0015). On a Node without GPUs
+// cards, so they cannot strand an idle GPU. On a Node without GPUs
 // the whole allocatable amount is theirs.
 func (f nodeFit) admitsNonGPU(cpu float64, memory int64) bool {
 	if !f.admits(cpu, memory) {
@@ -113,9 +113,9 @@ func takeGPUs(free []store.Gpu, count int32, model *string) ([]string, bool) {
 }
 
 // runtimeMatches reports whether a Node's Provider can run a Sandbox's
-// requested Runtime (api.md §3, ADR-0009). A container request goes to a
+// requested Runtime (api.md §3). A container request goes to a
 // containerd Node; a local request only to a Local Node. An outdated Agent
-// still reporting the removed docker or podman gets nothing (ADR-0026).
+// still reporting the removed docker or podman gets nothing.
 func runtimeMatches(capabilities json.RawMessage, runtime string) bool {
 	provider := nodeproto.RuntimeProvider(capabilities)
 	if runtime == "local" {
@@ -124,7 +124,7 @@ func runtimeMatches(capabilities json.RawMessage, runtime string) bool {
 	return provider == "containerd"
 }
 
-// gpuVisibilityAccepted applies ADR-0009's one exception: a local request
+// gpuVisibilityAccepted applies the Runtime Provider contract's one exception: a local request
 // accepts best-effort GPU visibility, because the caller accepted the Local
 // Runtime's low isolation. Everything else and every container request
 // requires `enforced`.
@@ -180,7 +180,7 @@ func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
 // can only go there. gpus is each Node's reported inventory.
 func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID) bool {
 	if sb.Kind == string(SandboxKindBuild) && len(nodes) == 0 {
-		// No Node can enforce snapshot_build (ADR-0021).
+		// No Node can enforce snapshot_build.
 		return true
 	}
 	known, unknown := false, false
@@ -232,7 +232,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 // admit runs the feasible-set FIFO queue inside the sweep transaction, so an
 // admission is atomic with the capacity it observed: requests are considered
 // in (priority, enqueued_at) order and a request that does not fit is skipped
-// rather than blocking later ones (ADR-0015). An error rolls the whole sweep
+// rather than blocking later ones. An error rolls the whole sweep
 // transaction back, so a half-written admission never survives.
 func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 	q := r.s.q.WithTx(tx)
@@ -273,7 +273,7 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 		}
 		var pinned *uuid.UUID
 		if sb.Kind != string(SandboxKindBuild) {
-			// A directory from before ADR-0031 is merged on its Node, so the
+			// A directory from before Volumes is merged on its Node, so the
 			// Sandbox starts there until then (migration 000035).
 			// shortcut: the first of several Nodes wins and the others'
 			// directories wait; split them if a Sandbox ever has two.
@@ -313,7 +313,7 @@ type placementNode struct {
 }
 
 // freeGPUs counts free cards of the requested model; an empty model counts
-// every free card (ADR-0015).
+// every free card.
 func freeGPUs(free []store.Gpu, model *string) int {
 	if model == nil || *model == "" {
 		return len(free)
@@ -327,11 +327,11 @@ func freeGPUs(free []store.Gpu, model *string) int {
 	return n
 }
 
-// orderPlacementNodes sorts feasible Nodes in place (ADR-0015): a Link target
-// goes first to a Node of its sources (ADR-0027); a GPU request
+// orderPlacementNodes sorts feasible Nodes in place: a Link target
+// goes first to a Node of its sources; a GPU request
 // is packed onto the Node left with the fewest free cards of the requested
 // model; a GPU-less request prefers Nodes without cards; then the Node the
-// Sandbox last ran on, whose cached diff saves a restore (ADR-0031). Ties
+// Sandbox last ran on, whose cached diff saves a restore. Ties
 // break by created_at and then id, so placement is deterministic. The policy
 // is not configurable.
 func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
@@ -357,8 +357,8 @@ func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
 	})
 }
 
-// tryAdmit places a Sandbox on the best feasible Node (ADR-0015). The Node it
-// last ran on is only a preference (ADR-0031); a pinned one goes only to
+// tryAdmit places a Sandbox on the best feasible Node. The Node it
+// last ran on is only a preference; a pinned one goes only to
 // pinned. A GPU Sandbox claims whole cards; their primary key keeps the cards
 // exclusive.
 func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, nodes []store.Node, now time.Time) (bool, error) {
@@ -390,7 +390,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 			continue
 		}
 		if isBuild {
-			// Builds run on the host build API only (ADR-0021), independent of
+			// Builds run on the host build API only, independent of
 			// the Node's Runtime.
 			if !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSnapshotBuild) {
 				continue

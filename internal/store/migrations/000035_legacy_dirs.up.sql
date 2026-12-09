@@ -1,4 +1,4 @@
--- #279, ADR-0031 "Migration": Workspaces go. Their Node-local directories
+-- #279, Volumes "Migration": Workspaces go. Their Node-local directories
 -- (<data-root>/workspaces/<id> on node_id) become what replaces them:
 --   * an ephemeral one, its Sandbox's /workspace;
 --   * a persistent one, a Volume with its ID, mounted at /workspace by the

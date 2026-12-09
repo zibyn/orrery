@@ -32,7 +32,7 @@ import (
 )
 
 // Snapshot builds run through BuildKit's Go client against a BuildKit endpoint
-// (ADR-0021, runtime.md §12): the standalone buildkitd named by --buildkit.
+// (runtime.md §12): the standalone buildkitd named by --buildkit.
 // Named contexts are session LocalMounts, base is a named
 // docker-image context, Secrets come from the session's secrets provider, and
 // push credentials from its auth provider. Output is written to the build

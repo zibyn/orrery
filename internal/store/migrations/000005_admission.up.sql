@@ -1,4 +1,4 @@
--- M1 ticket #56: admission queue and User Quota (ADR-0015).
+-- M1 ticket #56: admission queue and User Quota.
 
 -- One row per Sandbox waiting for admission. An open row (ended_at IS NULL)
 -- is the quota hold: the Sandbox it belongs to counts as active until it is

@@ -13,7 +13,7 @@ import (
 // TestNodeUnreachableLost is the "node-unreachable-lost" scenario (#39, #95):
 // an unreachable Node is only unavailable and keeps its Sandbox and compute; an
 // admin's declaration then stops the Sandbox with node_lost and changes_lost
-// and releases the compute (ADR-0031). A reachable Node is refused, and the
+// and releases the compute. A reachable Node is refused, and the
 // declared-lost Agent's old identity is rejected and cleared.
 func TestNodeUnreachableLost(t *testing.T) {
 	admin := adminToken(t)

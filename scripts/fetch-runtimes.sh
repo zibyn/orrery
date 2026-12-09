@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fetch-runtimes.sh ARCH DEST [CLI_DEST] downloads the runtimes the node
-# package bundles (ADR-0028) for linux/ARCH, at the versions and sha256 in
+# package bundles  for linux/ARCH, at the versions and sha256 in
 # ci.yml's workflow env, and puts them in DEST as install.sh copies them to
 # /opt/orrery/bin/: flat, plus runsc's gvisor-bin/. CLI_DEST, when given,
 # also gets ctr and buildctl from the same releases; the package has neither.

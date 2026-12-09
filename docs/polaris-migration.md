@@ -1,6 +1,6 @@
 # 迁移到 Polaris
 
-已有部署切换到 Polaris（ADR-0029）前，用 `orrery-polaris-migrate` 把现有 User 关联到 Polaris User，这样没人要重设密码，每个人的 Sandbox、Resource、Secret 都还在。脚本一次性、可重跑，不属于 server。
+已有部署切换到 Polaris前，用 `orrery-polaris-migrate` 把现有 User 关联到 Polaris User，这样没人要重设密码，每个人的 Sandbox、Resource、Secret 都还在。脚本一次性、可重跑，不属于 server。
 
 **顺序不能乱**：脚本必须在 Orrery 配置切到 Polaris、新版本 server 启动之前跑完、报告里没有 `failed`。先切配置的话，人们首次登录会被建成新的空 User。
 

@@ -18,7 +18,7 @@ import (
 )
 
 // Snapshot builds (api.md §3 "build", node-protocol.md "构建", runtime.md §12,
-// ADR-0021). A build is an asynchronous job on a Node: this file validates the
+// the CAS model). A build is an asynchronous job on a Node: this file validates the
 // request, creates the internal kind=build Sandbox row, derives the
 // BuildSnapshot command, and applies the Agent's BuildObserved.
 
@@ -73,7 +73,7 @@ func parseContextRef(ref string) (string, *string) {
 
 // validateBuildDockerfile rejects every external image reference that is not
 // digest-pinned, so a build can only pull through the platform registry or a
-// named context (ADR-0021). Stage aliases and numeric stage references are
+// named context. Stage aliases and numeric stage references are
 // resolved as BuildKit would.
 func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool) error {
 	stages := map[string]bool{}
@@ -324,7 +324,7 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		return
 	}
 	// Builds are system-priority work and hold an Allocation like any other
-	// admitted Sandbox (ADR-0021).
+	// admitted Sandbox.
 	if _, err := q.CreateAdmissionRequest(ctx, store.CreateAdmissionRequestParams{
 		ID: admissionID, SandboxID: sandboxID, Priority: "system", DeadlineAt: timestamptzPtr(&deadline),
 	}); err != nil {

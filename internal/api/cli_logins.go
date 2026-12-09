@@ -14,7 +14,7 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// CLI login is a device authorization flow (ADR-0033, defaults.md).
+// CLI login is a device authorization flow (defaults.md).
 const (
 	cliLoginTTL        = 10 * time.Minute
 	cliLoginInterval   = 5 * time.Second

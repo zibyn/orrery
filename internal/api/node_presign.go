@@ -47,7 +47,7 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 	}
 
 	// Authorize the whole batch before signing anything. The owner comes from
-	// the reference row: CAS keys are owner-scoped (ADR-0021).
+	// the reference row: CAS keys are owner-scoped.
 	owners := make([]uuid.UUID, 0, len(req.GetSha256()))
 	for _, digest := range req.GetSha256() {
 		var owner uuid.UUID
@@ -164,7 +164,7 @@ func (s *Server) authorizeGeneration(ctx context.Context, node store.Node, rawID
 // reference tables: only objects of a Sandbox allocated to this Node (and that
 // Sandbox's ResourceVersions) may be signed for GET, and only objects missing
 // from a publish running on this Node may be signed for PUT. Each returns the
-// CAS owner whose key the URL addresses (ADR-0021: keys are owner-scoped, and
+// CAS owner whose key the URL addresses (the CAS model: keys are owner-scoped, and
 // a Node is not a User).
 
 // authorizeSandboxObject reports whether sha256 is stored in a ResourceVersion
@@ -248,7 +248,7 @@ func (s *Server) markObjectsMissing(ctx context.Context, sha256 string, refs []s
 // pending Sandbox publish or open Generation upload assigned to this Node
 // (node-protocol.md "Generation 提交") and is still missing from
 // the store (node-protocol.md "Presign"). It returns the Resource owner whose
-// CAS key the URL addresses (ADR-0021: keys are owner-scoped).
+// CAS key the URL addresses (the CAS model: keys are owner-scoped).
 func (s *Server) authorizePublishObject(ctx context.Context, node store.Node, sha256 string) (uuid.UUID, bool, error) {
 	if s.objects == nil {
 		return uuid.Nil, false, nil

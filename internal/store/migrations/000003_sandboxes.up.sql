@@ -1,4 +1,4 @@
--- M1 ticket #50: GPU-less Sandbox lifecycle (ADR-0017, ADR-0018).
+-- M1 ticket #50: GPU-less Sandbox lifecycle.
 
 ALTER TABLE nodes
     ADD COLUMN reserved_cpu double precision NOT NULL DEFAULT 0,

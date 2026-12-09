@@ -21,7 +21,7 @@ type linkedSandbox struct {
 	} `json:"links"`
 }
 
-// TestSandboxLinks is #192's single-Node scenario (ADR-0027): a linked source
+// TestSandboxLinks is #192's single-Node scenario: a linked source
 // in Egress Mode none reaches the target's linked port and nothing else, an
 // unlinked open Sandbox does not reach it, and after a restart the target's
 // address changes and the Link follows it.

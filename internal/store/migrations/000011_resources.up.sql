@@ -1,5 +1,5 @@
 -- M4 ticket #85: Resources, upload sessions, owner-scoped CAS and the
--- manifests that address ResourceVersions (ADR-0012, ADR-0021, schema.md).
+-- manifests that address ResourceVersions (schema.md).
 
 CREATE TABLE resources (
     id                 uuid PRIMARY KEY,

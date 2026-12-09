@@ -20,7 +20,7 @@ const noGenerationFence int64 = 0
 
 // commandRunner applies Control commands. Commands are idempotent and the
 // generation is the fence: a command older than the last one seen for that
-// resource is rejected (ADR-0015). Slow commands run off the receive loop and
+// resource is rejected. Slow commands run off the receive loop and
 // serialize per resource (runtime.md §9).
 type commandRunner struct {
 	ctx  context.Context

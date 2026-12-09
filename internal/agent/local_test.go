@@ -108,7 +108,7 @@ func TestLocalExecArgs(t *testing.T) {
 	}
 }
 
-// ADR-0009: GPU visibility is enforced by closing the device policy to exactly
+// the Runtime Provider contract: GPU visibility is enforced by closing the device policy to exactly
 // the allocated cards plus the NVIDIA control nodes (runtime.md §10).
 func TestLocalGPUProperties(t *testing.T) {
 	props, err := localGPUProperties([]string{"GPU-aaaa"}, map[string]int{"GPU-aaaa": 0})
@@ -206,7 +206,7 @@ func TestFindSliceDir(t *testing.T) {
 	}
 }
 
-// ADR-0009's Local posture: namespaces unsupported, CPU/memory/PID via the
+// the Runtime Provider contract's Local posture: namespaces unsupported, CPU/memory/PID via the
 // slice, host cwd writable, Resources unsupported, GPU enforced or
 // best_effort. Only a verified self-check reports enforced.
 func TestLocalCapabilities(t *testing.T) {

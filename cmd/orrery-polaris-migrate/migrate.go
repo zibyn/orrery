@@ -45,7 +45,7 @@ type user struct {
 	isAdmin                bool
 }
 
-// run links every live User to a Polaris User (ADR-0029). It only ever reads
+// run links every live User to a Polaris User. It only ever reads
 // the pre-switch schema, and writes only oidc_issuer and oidc_subject.
 // Raw SQL, not sqlc: login_type and password_hash are gone from the current
 // schema (migration 000029), so the generated queries cannot name them.

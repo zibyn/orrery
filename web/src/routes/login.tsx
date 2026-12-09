@@ -16,7 +16,7 @@ export const Route = createFileRoute('/login')({
   component: LoginPage,
 })
 
-// Polaris is the only way in (ADR-0029).
+// Polaris is the only way in.
 function LoginPage() {
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { return: returnTo } = Route.useSearch()

@@ -16,7 +16,7 @@ import (
 // writes visible through the Volume file API while it runs, the stop commits
 // the rest, and a second Sandbox mounting the Volume reads all of it. It is
 // also the "write-attachment-conflict" acceptance scenario (#39 M1 item 14,
-// #59, #220, ADR-0031): at most one Sandbox holds a Volume, stopping the
+// #59, #220, Volumes): at most one Sandbox holds a Volume, stopping the
 // holder releases it, and a stopped former holder cannot start while another
 // holds it. One scenario, so both share one Node.
 func TestVolumeWritesSurviveTheHolder(t *testing.T) {

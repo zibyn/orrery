@@ -18,7 +18,7 @@ type capacityPool struct {
 	Allocated float64 `json:"allocated"`
 }
 
-// capacityPools splits CPU or memory the way admission does (ADR-0015): the
+// capacityPools splits CPU or memory the way admission does: the
 // GPU pool is what the cards reserve, the general pool the rest. GPUPool is
 // nil on a Node without cards.
 type capacityPools struct {
@@ -75,7 +75,7 @@ func capacityFor(node store.Node, used store.NodePlacementRow) capacityNode {
 
 // handleGetCapacity is the read-only capacity view (api.md §3): per Node, the
 // GPU models it reports with their totals, and the CPU, memory and disk
-// admission places against (ADR-0015).
+// admission places against.
 func (s *Server) handleGetCapacity(w http.ResponseWriter, r *http.Request, p *principal) {
 	ctx := r.Context()
 	nodes, err := s.q.ListAllNodes(ctx)

@@ -136,7 +136,6 @@ func TestAuditQuery(t *testing.T) {
 
 // loginSession mints a console Session for the machine User called name with
 // orrery-server user-token --session: e2e has no Polaris to log in through
-// (ADR-0029).
 func loginSession(t *testing.T, name string) *http.Cookie {
 	t.Helper()
 	return &http.Cookie{Name: "orrery_session", Value: userToken(t, "--name", name, "--session")}
@@ -236,7 +235,7 @@ func ensureAdmin() (string, error) {
 }
 
 // userToken mints an API Token with orrery-server user-token inside the
-// server container, the only way e2e creates Users (ADR-0029).
+// server container, the only way e2e creates Users.
 func userToken(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := userTokenRaw(args...)

@@ -23,7 +23,7 @@ var reservedSecretPrefixes = []string{"LD_", "ORRERY_"}
 
 // PUT /secrets/{name} creates or overwrites a write-only Secret. The value is
 // encrypted with the deployment keyring, bound to its owner, and never read
-// back (ADR-0013, ADR-0017).
+// back.
 func (s *Server) handlePutSecret(w http.ResponseWriter, r *http.Request, p *principal) {
 	if !s.requireSecrets(w) {
 		return
@@ -58,7 +58,7 @@ func (s *Server) handlePutSecret(w http.ResponseWriter, r *http.Request, p *prin
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.q.WithTx(tx)
 	// The User row lock serializes concurrent creates so the count cannot be
-	// exceeded by two requests that both saw room (ADR-0015).
+	// exceeded by two requests that both saw room.
 	if _, err := q.LockUser(ctx, p.user.ID); err != nil {
 		s.internal(w, "lock User for Secret quota", err)
 		return
@@ -96,7 +96,7 @@ func (s *Server) handlePutSecret(w http.ResponseWriter, r *http.Request, p *prin
 	if existing {
 		action = "secret.update"
 	}
-	// Never the value (ADR-0013).
+	// Never the value.
 	s.audit(ctx, p, action, "secret", name, map[string]any{"size": len(value)})
 	status := http.StatusOK
 	if !existing {

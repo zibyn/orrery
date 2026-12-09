@@ -163,7 +163,7 @@ func TestPolarisWebhookRolesChangeClearsAdmin(t *testing.T) {
 }
 
 // Polaris stamps events to the second and delivers them in any order, so at
-// one second a disable beats an enable whichever arrives first (ADR-0029).
+// one second a disable beats an enable whichever arrives first.
 func TestPolarisWebhookSameSecondDisableBeatsEnable(t *testing.T) {
 	h, op, _ := polarisTestServer(t)
 	at := time.Now().Truncate(time.Second)
@@ -280,7 +280,7 @@ func TestPolarisWebhookDeleteRetryAfterFailure(t *testing.T) {
 }
 
 // Redelivered, reordered and unknown events, unknown subs and machine Users
-// are acknowledged and change nothing (ADR-0029).
+// are acknowledged and change nothing.
 func TestPolarisWebhookIgnoresWhatItWillNeverApply(t *testing.T) {
 	h, op, pool := polarisTestServer(t)
 	sub := "stale-" + uuid.NewString()
