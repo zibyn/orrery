@@ -359,3 +359,72 @@ func TestStreamExecRetriesBrokenStream(t *testing.T) {
 		t.Fatalf("opened %d streams, want 2", opened)
 	}
 }
+
+// The Supervisor writes the record's last frame before `exit`. A frame that
+// lands after a pass reads the output empty must still be delivered, not
+// dropped by the exit check (runtime.md §7).
+func TestDeliverExecKeepsTheFrameWrittenBeforeExit(t *testing.T) {
+	root := t.TempDir()
+	sandboxID, execID := uuid.New(), uuid.New()
+	dir := filepath.Join(sandboxRunPath(root, sandboxID), execID.String())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The output record exists but is empty, so the first pass reads none.
+	if err := os.WriteFile(filepath.Join(dir, "output"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exit, err := json.Marshal(supervisor.Exit{Cause: "exited", FinishedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := make([]byte, supervisor.HeaderSize)
+	header[0] = supervisor.FrameStdout
+	binary.BigEndian.PutUint32(header[1:], uint32(len("last")))
+	written := false
+	afterBatches = func() {
+		if written {
+			return
+		}
+		written = true
+		// The Supervisor writes the last frame, then `exit`.
+		f, err := os.OpenFile(filepath.Join(dir, "output"), os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := f.Write(append(header, "last"...)); err != nil {
+			t.Error(err)
+		}
+		f.Close() //nolint:errcheck // the exit record follows
+		if err := os.WriteFile(filepath.Join(dir, "exit"), exit, 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterBatches = func() {} })
+
+	stream := &fakeExecOutput{ctx: context.Background(), exited: make(chan struct{})}
+	r := newTestRuntime(root, stream)
+	done := make(chan error, 1)
+	go func() { done <- r.deliverExec(context.Background(), sandboxID, execID, dir) }()
+
+	select {
+	case <-stream.exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the exit frame was not delivered")
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("deliverExec: %v", err)
+	}
+	var got string
+	for _, b := range stream.batches {
+		for _, f := range b.Frames {
+			if f.Stream == "stdout" {
+				got += string(f.Data)
+			}
+		}
+	}
+	if got != "last" {
+		t.Fatalf("delivered stdout = %q, want %q", got, "last")
+	}
+}

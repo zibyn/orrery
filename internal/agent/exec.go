@@ -222,6 +222,11 @@ func (r *Runtime) streamExec(ctx context.Context, sandboxID, execID uuid.UUID, d
 	}
 }
 
+// afterBatches, if set, runs after a pass reads the output and before the
+// exit frame is acted on; a test writes the final frame and `exit` in that
+// window.
+var afterBatches = func() {}
+
 // deliverExec is one ExecOutput stream: it returns nil once the exit frame is
 // acknowledged and the record removed.
 func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, dir string) error {
@@ -256,6 +261,12 @@ func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, 
 	}
 
 	for ctx.Err() == nil {
+		// The Supervisor writes the record's last frames before `exit`, so an
+		// exit visible here means every frame is already in the output file:
+		// read them first, and send the exit frame only in a pass that reads
+		// none. Checking exit after the read lets the final frame land in
+		// between and be dropped.
+		exit, ready := readExit(dir)
 		if f != nil {
 			frames, next, err := readBatches(f, seq)
 			if err != nil {
@@ -267,6 +278,7 @@ func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, 
 				return err
 			}
 			seq = next
+			afterBatches()
 			if len(frames) > 0 {
 				if err := stream.Send(&nodev1.OutputBatch{ExecId: execID.String(), Frames: frames}); err != nil {
 					return err
@@ -283,7 +295,6 @@ func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, 
 			}
 		}
 
-		exit, ready := readExit(dir)
 		if ready {
 			exit = r.attributeHostOOM(sandboxID, dir, exit)
 			frame := &nodev1.OutputFrame{Seq: seq, Stream: "exit", Cause: exit.Cause}
