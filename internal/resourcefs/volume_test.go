@@ -510,6 +510,138 @@ func TestVolumeFirstWriteReusesCommittedBlocks(t *testing.T) {
 	}
 }
 
+// The first write to a committed file copies up only the blocks it touches:
+// the untouched blocks keep reading their committed objects, and the local
+// copy holds only the written block.
+func TestVolumeWriteCopiesOnlyTheTouchedBlock(t *testing.T) {
+	v, o := newTestVolume(t)
+	original := pattern(9<<20, 3)
+	modified := slices.Clone(original)
+	modified[5<<20] ^= 0xff
+	block0 := digest(original[:manifest.BlockSize])
+	o.mu.Lock()
+	before := o.gets[block0]
+	o.mu.Unlock()
+
+	v.write("big", 5<<20, string(modified[5<<20:5<<20+1]))
+
+	o.mu.Lock()
+	after := o.gets[block0]
+	o.mu.Unlock()
+	if after != before {
+		t.Fatalf("copy-up fetched block 0 %d times, want the committed block left alone", after-before)
+	}
+	var s syscall.Stat_t
+	if err := syscall.Stat(v.f.dataPath(v.ino("big")), &s); err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(len(original)) / 512; s.Blocks >= want {
+		t.Fatalf("the local copy holds %d blocks, want fewer than %d: only the written block", s.Blocks, want)
+	}
+	for _, c := range []struct {
+		block int
+		want  []byte
+	}{
+		{0, original[:manifest.BlockSize]},
+		{1, modified[manifest.BlockSize : 2*manifest.BlockSize]},
+		{2, original[2*manifest.BlockSize:]},
+	} {
+		if got := v.read("big", c.block*int(manifest.BlockSize), len(c.want)); got != string(c.want) {
+			t.Errorf("block %d reads other bytes", c.block)
+		}
+	}
+}
+
+// A failed write to a whole block leaves the committed bytes readable: the
+// copy-up fills the block before the write, so marking it present cannot lose
+// the base content.
+func TestVolumeFailedWriteKeepsCommittedBlock(t *testing.T) {
+	v, _ := newTestVolume(t)
+	original := pattern(9<<20, 3)
+	ino := v.ino("big")
+	real := writeAt
+	calls := 0
+	writeAt = func(file *os.File, p []byte, off int64) (int, error) {
+		calls++
+		if calls == 2 { // the first call fills block 0 from the committed content
+			return 0, syscall.EIO
+		}
+		return real(file, p, off)
+	}
+	t.Cleanup(func() { writeAt = real })
+
+	if _, st := v.f.Write(nil, &fuse.WriteIn{InHeader: hdr(ino)}, make([]byte, manifest.BlockSize)); st != fuse.EIO {
+		t.Fatalf("write = %v, want EIO", st)
+	}
+	writeAt = real
+	if got := v.read("big", 0, int(manifest.BlockSize)); got != string(original[:manifest.BlockSize]) {
+		t.Fatalf("block 0 lost its committed bytes after the failed write")
+	}
+}
+
+// A sparse copy-up survives a crash: the blocks it left in the committed
+// content still read it, and the next seal reuses them.
+func TestVolumeSparseCopyUpSurvivesReplay(t *testing.T) {
+	v, _ := newTestVolume(t)
+	original := pattern(9<<20, 3)
+	modified := slices.Clone(original)
+	modified[5<<20] ^= 0xff
+	v.write("big", 5<<20, string(modified[5<<20:5<<20+1]))
+	v.fsync("big")
+
+	w := crash(v)
+	for _, c := range []struct {
+		block int
+		want  []byte
+	}{
+		{0, original[:manifest.BlockSize]},
+		{1, modified[manifest.BlockSize : 2*manifest.BlockSize]},
+		{2, original[2*manifest.BlockSize:]},
+	} {
+		if got := w.read("big", c.block*int(manifest.BlockSize), len(c.want)); got != string(c.want) {
+			t.Errorf("block %d reads other bytes after the replay", c.block)
+		}
+	}
+
+	sealed, _ := w.seal()
+	wantBlocks := []string{
+		digest(original[:manifest.BlockSize]),
+		digest(modified[manifest.BlockSize : 2*manifest.BlockSize]),
+		digest(original[2*manifest.BlockSize:]),
+	}
+	if want := []string{wantBlocks[1]}; !reflect.DeepEqual(sealed.Pending, want) {
+		t.Fatalf("pending = %v, want only the written block %v", sealed.Pending, want)
+	}
+	e := entryAt(t, sealed, "big")
+	if !reflect.DeepEqual(e.Blocks, wantBlocks) {
+		t.Fatalf("blocks = %v, want %v", e.Blocks, wantBlocks)
+	}
+	if e.SHA256 != digestOf(modified) {
+		t.Fatalf("sha256 = %s, want %s", e.SHA256, digestOf(modified))
+	}
+}
+
+// A truncate after a sparse write materializes the file first, so the bytes
+// it keeps are the committed ones around the write.
+func TestVolumeTruncateAfterSparseWrite(t *testing.T) {
+	v, _ := newTestVolume(t)
+	original := pattern(9<<20, 3)
+	modified := slices.Clone(original)
+	modified[5<<20] ^= 0xff
+	v.write("big", 5<<20, string(modified[5<<20:5<<20+1]))
+
+	var attr fuse.AttrOut
+	v.check("truncate", v.f.SetAttr(nil, &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{
+		InHeader: hdr(v.ino("big")), Valid: fuse.FATTR_SIZE, Size: 5 << 20}}, &attr))
+	want := modified[:5<<20]
+	if got := v.read("big", 0, len(want)); got != string(want) {
+		t.Fatalf("the truncated file reads other bytes")
+	}
+	if _, lines := v.seal(); !contains(lines, "big file 644  "+digestOf(want)) {
+		t.Fatalf("the sealed tree lacks the truncated content")
+	}
+}
+
 func TestVolumeTruncateAndUnlinkedOpenFile(t *testing.T) {
 	v, _ := newTestVolume(t)
 	ino := v.ino("docs/a.txt") // the kernel's reference, as an open file holds

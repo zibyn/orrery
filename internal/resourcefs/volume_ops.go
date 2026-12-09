@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -200,14 +201,15 @@ const noCopy = -1
 // lockContent takes a file's content lock without the tree lock held:
 // shared for IO, exclusive for a change of its extent. Local content comes
 // with n.file open; keep other than noCopy first copies committed content
-// up, keeping keep bytes. Opening or copying takes the lock exclusively,
-// even when shared was asked for. A change (exclusive, or a copy asked for)
-// to a frozen file waits until it is hashed, hashing it first if no seal
-// worker has begun, so it never queues behind other files. A copy asked for
-// means a write or truncate follows: local content turns dirty in the step
-// that finds it not frozen, before its bytes move, so a seal from then on
-// freezes it and waits rather than recording a clean copy's old digests.
-func (f *volumeFS) lockContent(ino uint64, exclusive bool, keep int64) (*vnode, func(), fuse.Status) {
+// up, keeping keep bytes, sparse for a write that will fill only what it
+// touches. Opening or copying takes the lock exclusively, even when shared
+// was asked for. A change (exclusive, or a copy asked for) to a frozen file
+// waits until it is hashed, hashing it first if no seal worker has begun, so
+// it never queues behind other files. A copy asked for means a write or
+// truncate follows: local content turns dirty in the step that finds it not
+// frozen, before its bytes move, so a seal from then on freezes it and waits
+// rather than recording a clean copy's old digests.
+func (f *volumeFS) lockContent(ino uint64, exclusive bool, keep int64, sparse bool) (*vnode, func(), fuse.Status) {
 	f.treeMu.Lock()
 	n, ok := f.st.Nodes[ino]
 	f.treeMu.Unlock()
@@ -241,7 +243,7 @@ func (f *volumeFS) lockContent(ino uint64, exclusive bool, keep int64) (*vnode, 
 		case (local && n.file != nil) || (!local && keep == noCopy):
 			return n, unlock, fuse.OK
 		case exclusive:
-			if err := f.copyUp(ino, n, keep); err != nil {
+			if err := f.copyUp(ino, n, keep, sparse); err != nil {
 				unlock()
 				f.log.Error("copy a Volume file up", "error", err)
 				return nil, nil, fuse.EIO
@@ -258,18 +260,29 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 	if size > manifest.MaxFileSize {
 		return errno(syscall.EFBIG) // no Generation could hold it
 	}
-	n, unlock, st := f.lockContent(ino, true, size)
+	n, unlock, st := f.lockContent(ino, true, size, false)
 	if !st.Ok() {
 		return st
 	}
 	defer unlock()
+	f.treeMu.Lock()
+	old, base, have := n.Size, n.Base, slices.Clone(n.Have)
+	f.treeMu.Unlock()
+	if base != nil && !haveAllBlocks(have, old) {
+		// The data file is authoritative below the new size: fill the blocks a
+		// sparse copy-up left in the committed content first.
+		if err := f.materializeAll(ino, n); err != nil {
+			f.log.Error("materialize a Volume file for truncate", "error", err)
+			return fuse.EIO
+		}
+	}
 	if err := n.file.Truncate(size); err != nil {
 		f.log.Error("truncate Volume file", "error", err)
 		return fuse.EIO
 	}
 	f.treeMu.Lock()
-	old := n.Size
 	n.Size, n.Mtime = size, now()
+	n.Have = allBlockRanges(size)
 	switch {
 	case size > old:
 		f.wrote(n, old, size)
@@ -292,13 +305,38 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 	return fuse.OK
 }
 
-// localBlocks sets a's st_blocks to its write-cache file's, if it has one,
-// so du sees holes; f.treeMu is not held, as this stats the file.
+// localBlocks sets a's st_blocks to its write-cache file's actual blocks,
+// plus the blocks still read from its committed content (which are data for
+// the file even though the local copy is a hole), so du sees the write cache's
+// holes; f.treeMu is not held, as this stats the file.
 func (f *volumeFS) localBlocks(a *fuse.Attr) {
-	var s syscall.Stat_t
-	if a.Mode&syscall.S_IFMT == syscall.S_IFREG && syscall.Stat(f.dataPath(a.Ino), &s) == nil {
-		a.Blocks = uint64(s.Blocks)
+	if a.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return
 	}
+	f.treeMu.Lock()
+	n, ok := f.st.Nodes[a.Ino]
+	if !ok || !n.Local {
+		f.treeMu.Unlock()
+		return
+	}
+	size, base, have := n.Size, n.Base, slices.Clone(n.Have)
+	f.treeMu.Unlock()
+	var s syscall.Stat_t
+	if syscall.Stat(f.dataPath(a.Ino), &s) != nil {
+		return
+	}
+	blocks := uint64(s.Blocks)
+	if size > 0 {
+		for i := range manifest.BlockCount(size) {
+			if blockDirty(have, i) {
+				continue
+			}
+			if _, ok := baseBlock(base, i, size); ok {
+				blocks += uint64((manifest.BlockLength(size, i) + 511) / 512)
+			}
+		}
+	}
+	a.Blocks = blocks
 }
 
 func (f *volumeFS) GetAttr(_ <-chan struct{}, in *fuse.GetAttrIn, out *fuse.AttrOut) fuse.Status {
@@ -765,12 +803,12 @@ func (f *volumeFS) Open(_ <-chan struct{}, in *fuse.OpenIn, _ *fuse.OpenOut) fus
 }
 
 func (f *volumeFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.ReadResult, fuse.Status) {
-	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
+	n, unlock, st := f.lockContent(in.NodeId, false, noCopy, false)
 	if !st.Ok() {
 		return nil, st
 	}
 	f.treeMu.Lock()
-	local, size, entry := n.Local, n.Size, contentEntry(n)
+	local, size, entry, base, have := n.Local, n.Size, contentEntry(n), n.Base, slices.Clone(n.Have)
 	f.treeMu.Unlock()
 	off := int64(in.Offset)
 	end := min(off+int64(in.Size), size)
@@ -781,8 +819,32 @@ func (f *volumeFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.R
 	dest = dest[:end-off]
 	if local {
 		defer unlock()
-		got, _ := n.file.ReadAt(dest, off)
-		clear(dest[got:]) // a hole past the data file's end
+		for pos := off; pos < end; {
+			i := int(pos / manifest.BlockSize)
+			blockStart := int64(i) * manifest.BlockSize
+			chunk := min(end-pos, blockStart+manifest.BlockSize-pos)
+			got := dest[pos-off : pos-off+chunk]
+			switch {
+			case blockDirty(have, i):
+				read, _ := n.file.ReadAt(got, pos)
+				clear(got[read:]) // a hole past the data file's end
+			default:
+				digest, ok := baseBlock(base, i, size)
+				if !ok {
+					clear(got) // a hole with no committed content
+					break
+				}
+				length := manifest.BlockLength(size, i)
+				one := manifest.Entry{Size: &length, SHA256: digest}
+				read, err := f.readCommitted(one, pos-blockStart, got)
+				if err != nil {
+					f.log.Error("read Volume block", "error", err)
+					return nil, fuse.EIO
+				}
+				clear(got[read:])
+			}
+			pos += chunk
+		}
 		return fuse.ReadResultData(dest), fuse.OK
 	}
 	unlock() // committed objects never change
@@ -795,18 +857,20 @@ func (f *volumeFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.R
 }
 
 // Lseek answers SEEK_DATA and SEEK_HOLE, the only whences the kernel sends:
-// a written file's from its write-cache file, any other file is all data.
+// a written file's from its write-cache file, any other file is all data. A
+// sparse copy of committed content fills it first, since its holes read the
+// committed bytes and are data.
 func (f *volumeFS) Lseek(_ <-chan struct{}, in *fuse.LseekIn, out *fuse.LseekOut) fuse.Status {
 	if in.Whence != unix.SEEK_DATA && in.Whence != unix.SEEK_HOLE {
 		return fuse.EINVAL
 	}
-	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
+	n, unlock, st := f.lockContent(in.NodeId, false, noCopy, false)
 	if !st.Ok() {
 		return st
 	}
 	defer unlock()
 	f.treeMu.Lock()
-	local, size := n.Local, n.Size
+	local, size, base, have := n.Local, n.Size, n.Base, slices.Clone(n.Have)
 	f.treeMu.Unlock()
 	off := int64(in.Offset)
 	if off >= size {
@@ -817,6 +881,12 @@ func (f *volumeFS) Lseek(_ <-chan struct{}, in *fuse.LseekIn, out *fuse.LseekOut
 		pos = off
 	}
 	if local {
+		if base != nil && !haveAllBlocks(have, size) {
+			if err := f.materializeAll(in.NodeId, n); err != nil {
+				f.log.Error("materialize a Volume file for lseek", "error", err)
+				return fuse.EIO
+			}
+		}
 		got, err := unix.Seek(int(n.file.Fd()), off, int(in.Whence))
 		switch {
 		case err == unix.ENXIO: // off is past the write-cache file's end: a hole up to size
@@ -845,11 +915,18 @@ func (f *volumeFS) Write(_ <-chan struct{}, in *fuse.WriteIn, data []byte) (uint
 		return 0, errno(syscall.EFBIG)
 	}
 	data = data[:min(int64(len(data)), manifest.MaxFileSize-int64(in.Offset))]
-	n, unlock, st := f.lockContent(in.NodeId, false, math.MaxInt64)
+	n, unlock, st := f.lockContent(in.NodeId, false, math.MaxInt64, true)
 	if !st.Ok() {
 		return 0, st
 	}
 	defer unlock()
+	// A sparse copy-up leaves the untouched blocks in the committed content;
+	// fill the blocks this write touches before writing.
+	start, end := int64(in.Offset), int64(in.Offset)+int64(len(data))
+	if err := f.materialize(in.NodeId, n, start, end); err != nil {
+		f.log.Error("materialize a Volume file for write", "error", err)
+		return 0, fuse.EIO
+	}
 	written, err := writeAt(n.file, data, int64(in.Offset))
 	if err != nil {
 		return uint32(written), fuse.ToStatus(err)
@@ -907,11 +984,23 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 	if in.Offset+in.Length > uint64(manifest.MaxFileSize) {
 		return errno(syscall.EFBIG)
 	}
-	n, unlock, st := f.lockContent(in.NodeId, true, math.MaxInt64)
+	n, unlock, st := f.lockContent(in.NodeId, true, math.MaxInt64, false)
 	if !st.Ok() {
 		return st
 	}
 	defer unlock()
+	f.treeMu.Lock()
+	size, base, have := n.Size, n.Base, slices.Clone(n.Have)
+	f.treeMu.Unlock()
+	if base != nil && !haveAllBlocks(have, size) {
+		// The operation runs on the data file, so its blocks must be there:
+		// a hole a sparse copy-up left would otherwise lose the committed bytes
+		// around a punched or zeroed range.
+		if err := f.materializeAll(in.NodeId, n); err != nil {
+			f.log.Error("materialize a Volume file for fallocate", "error", err)
+			return fuse.EIO
+		}
+	}
 	fd, off, length := int(n.file.Fd()), int64(in.Offset), int64(in.Length)
 	err := unix.Fallocate(fd, in.Mode, off, length)
 	if errors.Is(err, unix.EOPNOTSUPP) && in.Mode&zero != 0 {
@@ -928,6 +1017,7 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 	if in.Mode&keep == 0 {
 		n.Size = max(n.Size, off+length)
 	}
+	n.Have = allBlockRanges(n.Size)
 	n.Mtime = now()
 	f.wrote(n, off, off+length)
 	mtime := n.Mtime
@@ -958,7 +1048,7 @@ func setFileMtime(file *os.File, mtime int64) error {
 // (runtime.md §17). A regular file's size and mtime live in the write-cache
 // file, so no attribute record is appended.
 func (f *volumeFS) Fsync(_ <-chan struct{}, in *fuse.FsyncIn) fuse.Status {
-	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
+	n, unlock, st := f.lockContent(in.NodeId, false, noCopy, false)
 	if !st.Ok() {
 		return st
 	}

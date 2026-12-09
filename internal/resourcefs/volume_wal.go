@@ -49,7 +49,10 @@ type walName struct {
 }
 
 // walNode is an inode's metadata after a change. Size is set only by a
-// truncate or fallocate: a write's size is the write-cache file's.
+// truncate or fallocate: a write's size is the write-cache file's. Have and
+// Dirty are the blocks the write cache holds and those changed since the last
+// seal: extents report a write's allocation after a crash, and a truncate or
+// fallocate's logged ranges report the zero/hole blocks extents cannot.
 type walNode struct {
 	Ino    uint64            `json:"ino"`
 	Type   string            `json:"type,omitempty"`
@@ -62,6 +65,8 @@ type walNode struct {
 	Target string            `json:"target,omitempty"`
 	Nlink  uint32            `json:"nlink"`
 	Size   *int64            `json:"size,omitempty"`
+	Have   []blockRange      `json:"have,omitempty"`
+	Dirty  []blockRange      `json:"dirty,omitempty"`
 }
 
 // walCommit is a commit's progress: an upload about to be sent, or (Done)
@@ -217,7 +222,8 @@ func (f *volumeFS) node(ino uint64) walNode {
 		}
 	}
 	return walNode{Ino: ino, Type: n.Type, Mode: n.Mode, UID: n.UID, GID: n.GID, Mtime: n.Mtime, Ctime: n.Ctime,
-		Xattrs: n.Xattrs, Target: n.Target, Nlink: n.Nlink}
+		Xattrs: n.Xattrs, Target: n.Target, Nlink: n.Nlink,
+		Have: slices.Clone(n.Have), Dirty: slices.Clone(n.Dirty)}
 }
 
 // logChange logs one tree change, whole: each name set (Ino 0 removes it),
@@ -536,6 +542,7 @@ func apply(st *volumeState, r walRecord, sized, mtimed map[uint64]int64) {
 		}
 		n.Type, n.Mode, n.UID, n.GID, n.Mtime, n.Ctime = m.Type, m.Mode, m.UID, m.GID, m.Mtime, m.Ctime
 		n.Xattrs, n.Target, n.Nlink = m.Xattrs, m.Target, m.Nlink
+		n.Have, n.Dirty = m.Have, m.Dirty
 		if m.Size != nil {
 			sized[m.Ino] = *m.Size
 		}
@@ -579,14 +586,38 @@ func (f *volumeFS) adoptFiles(sized, mtimed map[uint64]int64) error {
 			os.Remove(filepath.Join(f.dir, "data", e.Name())) //nolint:errcheck // an orphan
 			continue
 		}
-		info, err := e.Info()
+		file, err := os.Open(filepath.Join(f.dir, "data", e.Name()))
 		if err != nil {
 			return err
 		}
+		info, err := file.Stat()
+		if err != nil {
+			file.Close() //nolint:errcheck // reporting the stat error
+			return err
+		}
+		// The checkpoint's content is the base for changes after it; a file
+		// made since the checkpoint has no digest.
+		base := contentEntry(n)
+		extents, holey := fileExtents(file, info.Size())
+		file.Close() //nolint:errcheck // read-only
 		hasData[ino] = true
-		// The data file is the whole content: no base or dirty range survives.
+		if holey {
+			n.Have = unionRanges(n.Have, extents)
+			// Writes are not logged: what the file allocates was written since
+			// the seal, and logged truncate/fallocate ranges add the zeros and
+			// holes extents cannot report.
+			n.Dirty = unionRanges(n.Dirty, extents)
+			if base.SHA256 != "" || len(base.Blocks) > 0 {
+				n.Base = &base
+			} else {
+				n.Base = nil
+			}
+		} else {
+			// The filesystem cannot report holes: take the data file as whole.
+			n.Base, n.Have = nil, allBlockRanges(info.Size())
+			n.Dirty = allBlockRanges(info.Size())
+		}
 		n.Local, n.SHA256, n.Blocks = true, "", nil
-		n.Base, n.Dirty = nil, nil
 		// The write-cache file is the content, so its size wins: a logged
 		// truncate or fallocate size can be stale after later writes.
 		n.Size = info.Size()
