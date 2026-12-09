@@ -715,7 +715,15 @@ func (s *server) sandboxPublish(ctx context.Context, _ *sdk.CallToolRequest, in 
 	}
 	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
 	if err != nil {
-		return fail(err)
+		// The version already exists; a transient poll failure must not make
+		// the agent publish again and create a second version. Return the
+		// pending version so the caller keeps its id and can resume polling
+		// resource_version. A canceled call means the client is gone, so
+		// report that instead of a false success.
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return okResult(created)
 	}
 	return okResult(version)
 }
@@ -739,7 +747,13 @@ func (s *server) volumePublish(ctx context.Context, _ *sdk.CallToolRequest, in v
 	}
 	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
 	if err != nil {
-		return fail(err)
+		// See sandboxPublish: keep the created version id across a transient
+		// poll failure so a retry does not create a second version, but do
+		// not report success once the client is gone.
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return okResult(created)
 	}
 	return okResult(version)
 }
