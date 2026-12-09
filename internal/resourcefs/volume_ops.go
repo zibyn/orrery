@@ -227,7 +227,7 @@ func (f *volumeFS) lockContent(ino uint64, exclusive bool, keep int64) (*vnode, 
 		f.treeMu.Lock()
 		alive, local, frozen := f.st.Nodes[ino] == n, n.Local, n.frozen
 		if alive && local && frozen == nil && keep != noCopy {
-			n.SHA256, n.Blocks = "", nil
+			f.dirtyContent(n)
 		}
 		f.treeMu.Unlock()
 		switch {
@@ -268,8 +268,18 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 		return fuse.EIO
 	}
 	f.treeMu.Lock()
+	old := n.Size
 	n.Size, n.Mtime = size, now()
-	f.wrote(n)
+	switch {
+	case size > old:
+		f.wrote(n, old, size)
+	case size < old && size%manifest.BlockSize != 0:
+		// The last block's length changes: hash it.
+		f.wrote(n, size, min(old, size+manifest.BlockSize))
+	default:
+		// Every remaining block is full and unchanged; no block is dirtied.
+		f.wrote(n, size, size)
+	}
 	mtime := n.Mtime
 	f.logSize(ino)
 	f.treeMu.Unlock()
@@ -848,7 +858,7 @@ func (f *volumeFS) Write(_ <-chan struct{}, in *fuse.WriteIn, data []byte) (uint
 	defer f.treeMu.Unlock()
 	n.Size = max(n.Size, int64(in.Offset)+int64(written))
 	n.Mtime = now()
-	f.wrote(n)
+	f.wrote(n, int64(in.Offset), int64(in.Offset)+int64(written))
 	return uint32(written), fuse.OK
 }
 
@@ -919,7 +929,7 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 		n.Size = max(n.Size, off+length)
 	}
 	n.Mtime = now()
-	f.wrote(n)
+	f.wrote(n, off, off+length)
 	mtime := n.Mtime
 	f.logSize(in.NodeId)
 	f.treeMu.Unlock()

@@ -584,7 +584,9 @@ func (f *volumeFS) adoptFiles(sized, mtimed map[uint64]int64) error {
 			return err
 		}
 		hasData[ino] = true
+		// The data file is the whole content: no base or dirty range survives.
 		n.Local, n.SHA256, n.Blocks = true, "", nil
+		n.Base, n.Dirty = nil, nil
 		// The write-cache file is the content, so its size wins: a logged
 		// truncate or fallocate size can be stale after later writes.
 		n.Size = info.Size()

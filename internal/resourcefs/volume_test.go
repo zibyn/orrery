@@ -395,6 +395,121 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+func entryAt(t *testing.T, s Sealed, path string) generation.Entry {
+	t.Helper()
+	if s.Manifest == nil {
+		t.Fatalf("a clean seal has no manifest")
+	}
+	for _, e := range s.Manifest.Entries {
+		if e.Path == path {
+			return e
+		}
+	}
+	t.Fatalf("the seal has no entry for %s", path)
+	return generation.Entry{}
+}
+
+// A seal cuts and hashes only the blocks changed since the last commit; the
+// rest keep their previous digests.
+func TestVolumeSealReusesUnchangedBlocks(t *testing.T) {
+	v, _ := newTestVolume(t)
+	data := pattern(9<<20, 3)
+	v.create("reuse", string(data))
+	s, _ := v.seal()
+	if err := v.f.committed("gen-2", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+
+	modified := slices.Clone(data)
+	modified[8<<20] ^= 0xff
+	v.write("reuse", 8<<20, string(modified[8<<20:8<<20+1]))
+	sealed, _ := v.seal()
+
+	wantBlocks := []string{
+		digest(data[:manifest.BlockSize]),
+		digest(data[manifest.BlockSize : 2*manifest.BlockSize]),
+		digest(modified[8<<20:]),
+	}
+	if want := []string{wantBlocks[2]}; !reflect.DeepEqual(sealed.Pending, want) {
+		t.Fatalf("pending = %v, want only the modified block %v", sealed.Pending, want)
+	}
+	e := entryAt(t, sealed, "reuse")
+	if e.Size == nil || *e.Size != int64(len(data)) {
+		t.Fatalf("entry size = %v, want %d", e.Size, len(data))
+	}
+	if !reflect.DeepEqual(e.Blocks, wantBlocks) {
+		t.Fatalf("blocks = %v, want %v", e.Blocks, wantBlocks)
+	}
+	if e.SHA256 != digestOf(modified) {
+		t.Fatalf("sha256 = %s, want %s", e.SHA256, digestOf(modified))
+	}
+}
+
+// Changed blocks that are not adjacent stay separate: writing a later block
+// first must not make an earlier one join it.
+func TestVolumeSealHashesDisjointChangedBlocks(t *testing.T) {
+	v, _ := newTestVolume(t)
+	data := pattern(9<<20, 3)
+	v.create("reuse", string(data))
+	s, _ := v.seal()
+	if err := v.f.committed("gen-2", s.Seq); err != nil {
+		t.Fatal(err)
+	}
+
+	modified := slices.Clone(data)
+	modified[8<<20] ^= 0xff
+	v.write("reuse", 8<<20, string(modified[8<<20:8<<20+1]))
+	modified[0] ^= 0xff
+	v.write("reuse", 0, string(modified[0:1]))
+	sealed, _ := v.seal()
+
+	wantPending := []string{digest(modified[:manifest.BlockSize]), digest(modified[8<<20:])}
+	slices.Sort(wantPending)
+	if !reflect.DeepEqual(sealed.Pending, wantPending) {
+		t.Fatalf("pending = %v, want the two changed blocks %v", sealed.Pending, wantPending)
+	}
+	e := entryAt(t, sealed, "reuse")
+	wantBlocks := []string{
+		digest(modified[:manifest.BlockSize]),
+		digest(data[manifest.BlockSize : 2*manifest.BlockSize]),
+		digest(modified[8<<20:]),
+	}
+	if !reflect.DeepEqual(e.Blocks, wantBlocks) {
+		t.Fatalf("blocks = %v, want %v", e.Blocks, wantBlocks)
+	}
+	if e.SHA256 != digestOf(modified) {
+		t.Fatalf("sha256 = %s, want %s", e.SHA256, digestOf(modified))
+	}
+}
+
+// The first write to a committed file still copies the whole file up, but its
+// seal reuses every untouched block: only the changed one is hashed and
+// written.
+func TestVolumeFirstWriteReusesCommittedBlocks(t *testing.T) {
+	v, _ := newTestVolume(t)
+	original := pattern(9<<20, 3)
+	modified := slices.Clone(original)
+	modified[5<<20] ^= 0xff
+	v.write("big", 5<<20, string(modified[5<<20:5<<20+1]))
+	sealed, _ := v.seal()
+
+	wantBlocks := []string{
+		digest(original[:manifest.BlockSize]),
+		digest(modified[manifest.BlockSize : 2*manifest.BlockSize]),
+		digest(original[2*manifest.BlockSize:]),
+	}
+	if want := []string{wantBlocks[1]}; !reflect.DeepEqual(sealed.Pending, want) {
+		t.Fatalf("pending = %v, want only the modified block %v", sealed.Pending, want)
+	}
+	e := entryAt(t, sealed, "big")
+	if !reflect.DeepEqual(e.Blocks, wantBlocks) {
+		t.Fatalf("blocks = %v, want %v", e.Blocks, wantBlocks)
+	}
+	if e.SHA256 != digestOf(modified) {
+		t.Fatalf("sha256 = %s, want %s", e.SHA256, digestOf(modified))
+	}
+}
+
 func TestVolumeTruncateAndUnlinkedOpenFile(t *testing.T) {
 	v, _ := newTestVolume(t)
 	ino := v.ino("docs/a.txt") // the kernel's reference, as an open file holds

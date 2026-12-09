@@ -54,7 +54,9 @@ type dirent struct {
 
 // vnode is one inode. A file's content is the committed SHA256/Blocks, or
 // Local (data/<ino>): dirty without digests, a clean copy of them once
-// sealed. A directory's Kids are in cookie order, which is its readdir
+// sealed. Base and Dirty track a dirty interval: Base is the content when it
+// began, Dirty the blocks changed since, so a seal reuses Base's digests for
+// the rest. A directory's Kids are in cookie order, which is its readdir
 // offset order, so removals never shift other entries.
 type vnode struct {
 	Type    string            `json:"type"`
@@ -68,6 +70,8 @@ type vnode struct {
 	Size    int64             `json:"size,omitempty"`
 	SHA256  string            `json:"sha256,omitempty"`
 	Blocks  []string          `json:"blocks,omitempty"`
+	Base    *manifest.Entry   `json:"base,omitempty"`
+	Dirty   []blockRange      `json:"dirty,omitempty"`
 	Local   bool              `json:"local,omitempty"`
 	Nlink   uint32            `json:"nlink"`
 	Lookups uint64            `json:"lookups,omitempty"`
@@ -91,8 +95,62 @@ type vnode struct {
 
 func (n *vnode) isDir() bool { return n.Type == manifest.TypeDir }
 
-// dirty reports content written since the last seal; f.treeMu is held.
-func (n *vnode) dirty() bool { return n.Local && n.SHA256 == "" }
+// blockRange is a span of a file's BlockSize blocks, end exclusive. Its
+// fields are exported so handover.json keeps the ranges.
+type blockRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// addBlockRange adds r to dst, keeping it sorted and merged with adjacent or
+// overlapping ranges.
+func addBlockRange(dst []blockRange, r blockRange) []blockRange {
+	if r.End <= r.Start {
+		return dst
+	}
+	i := sort.Search(len(dst), func(k int) bool { return dst[k].End >= r.Start })
+	if i == len(dst) || dst[i].Start > r.End {
+		return slices.Insert(dst, i, r)
+	}
+	j := i
+	for j < len(dst) && dst[j].Start <= r.End {
+		j++
+	}
+	r.Start = min(r.Start, dst[i].Start)
+	r.End = max(r.End, dst[j-1].End)
+	dst[i] = r
+	return slices.Delete(dst, i+1, j)
+}
+
+// blockDirty reports whether block i is in dst; dst must be sorted and merged.
+func blockDirty(dst []blockRange, i int) bool {
+	k := sort.Search(len(dst), func(k int) bool { return dst[k].End > i })
+	return k < len(dst) && dst[k].Start <= i
+}
+
+// baseBlock returns base's digest for block i of a file of size, when it may
+// be reused: the base block must have the same byte length as the current
+// one. An append that grows the last partial block, or a truncate that
+// shortens it, therefore hashes that block rather than trusting the old
+// digest.
+func baseBlock(base *manifest.Entry, i int, size int64) (string, bool) {
+	if base == nil {
+		return "", false
+	}
+	if base.Blocks != nil {
+		if i < len(base.Blocks) && base.Size != nil && manifest.BlockLength(*base.Size, i) == manifest.BlockLength(size, i) {
+			return base.Blocks[i], true
+		}
+		return "", false
+	}
+	if i == 0 && base.SHA256 != "" && base.Size != nil && *base.Size == manifest.BlockLength(size, 0) {
+		return base.SHA256, true
+	}
+	return "", false
+}
+
+// contentDirty reports content written since the last seal; f.treeMu is held.
+func (n *vnode) contentDirty() bool { return n.Local && n.SHA256 == "" }
 
 func (n *vnode) index() map[string]dirent {
 	if n.names == nil {
@@ -428,6 +486,9 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 	}
 	n.file = file
 	f.treeMu.Lock()
+	if n.SHA256 != "" || len(n.Blocks) > 0 {
+		n.Base = &entry // reuse the committed blocks a later seal finds unchanged
+	}
 	n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, min(limit, *entry.Size)
 	f.treeMu.Unlock()
 	return nil
@@ -505,7 +566,7 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	var clean []sealItem
 	var frozen []*frozenFile
 	for ino, n := range f.st.Nodes {
-		if n.Local && !n.dirty() {
+		if n.Local && !n.contentDirty() {
 			clean = append(clean, sealItem{ino: ino, n: n})
 		}
 	}
@@ -605,9 +666,9 @@ func (f *volumeFS) dropClean(ino uint64, n *vnode) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	f.treeMu.Lock()
-	drop := f.st.Nodes[ino] == n && n.Local && !n.dirty() && n.Nlink > 0
+	drop := f.st.Nodes[ino] == n && n.Local && !n.contentDirty() && n.Nlink > 0
 	if drop {
-		n.Local = false
+		n.Local, n.Base, n.Dirty = false, nil, nil
 	}
 	f.treeMu.Unlock()
 	if drop {
@@ -641,7 +702,7 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile, []uint64) {
 					continue
 				}
 				first[k.Ino] = path
-				if n.dirty() {
+				if n.contentDirty() {
 					n.frozen = &frozenFile{ino: k.Ino, n: n, seq: f.st.Seq}
 					dirty = append(dirty, n.frozen)
 					at = append(at, len(m.Entries))
@@ -684,7 +745,7 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	// of n go on meanwhile.
 	n.mu.Lock()
 	f.treeMu.Lock()
-	size := n.Size
+	size, base, dirty := n.Size, n.Base, slices.Clone(n.Dirty)
 	f.treeMu.Unlock()
 	file, err := f.openLocal(ino, n)
 	if err == nil {
@@ -705,6 +766,14 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	objects := map[string]uint64{}
 	var blocks []string
 	for i := range max(manifest.BlockCount(size), 1) {
+		if !blockDirty(dirty, i) {
+			// Untouched since the interval began: reuse the base digest, with
+			// no read, hash or object.
+			if digest, ok := baseBlock(base, i, size); ok {
+				blocks = append(blocks, digest)
+				continue
+			}
+		}
 		hashing(ino)
 		length := int64(0)
 		if size > 0 {
@@ -712,7 +781,7 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 		}
 		digest, err := f.writeObject(io.NewSectionReader(file, int64(i)*manifest.BlockSize, length))
 		if err != nil {
-			return err
+			return err // n.Base and n.Dirty stay: the next seal retries
 		}
 		objects[digest] = seq
 		blocks = append(blocks, digest)
@@ -727,6 +796,7 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	} else {
 		n.Blocks, n.SHA256 = nil, blocks[0]
 	}
+	n.Base, n.Dirty = nil, nil
 	e.Size, e.SHA256, e.Blocks = &size, n.SHA256, n.Blocks
 	f.treeMu.Unlock()
 	return nil
@@ -815,10 +885,29 @@ func (f *volumeFS) changed(n *vnode) {
 	n.Ctime = now()
 }
 
-// wrote records a change of n's content: a clean copy is dirty again.
-func (f *volumeFS) wrote(n *vnode) {
+// dirtyContent turns a clean copy dirty, keeping the content it had as the
+// base of the interval unless it already has one. f.treeMu is held.
+func (f *volumeFS) dirtyContent(n *vnode) {
+	if n.Base == nil && (n.SHA256 != "" || len(n.Blocks) > 0) {
+		base := contentEntry(n)
+		n.Base = &base
+	}
 	n.SHA256, n.Blocks = "", nil
+}
+
+// wrote records a change of n's content in bytes [start, end): a clean copy
+// is dirty again, and only the blocks in that span must be hashed by the next
+// seal; the rest reuse the base digests. The first change of a clean interval
+// keeps its content as the base.
+func (f *volumeFS) wrote(n *vnode, start, end int64) {
+	f.dirtyContent(n)
 	f.changed(n)
+	if end > start {
+		n.Dirty = addBlockRange(n.Dirty, blockRange{
+			Start: int(start / manifest.BlockSize),
+			End:   int((end + manifest.BlockSize - 1) / manifest.BlockSize),
+		})
+	}
 }
 
 func (f *volumeFS) statfs(out *fuse.StatfsOut) {
