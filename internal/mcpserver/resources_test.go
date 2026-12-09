@@ -100,9 +100,6 @@ func TestResourceVersionGet(t *testing.T) {
 
 func TestResourceUnknownIDIsNotFound(t *testing.T) {
 	api := fakeAPI(t)
-	api.handle("GET", "/api/v1/resources/missing", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "detail": "no such Resource"})
-	})
 	api.handle("GET", "/api/v1/resources/missing/versions", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"code": "not_found", "detail": "no such Resource"})
 	})
@@ -277,6 +274,44 @@ func TestPublishFailedCarriesCause(t *testing.T) {
 	}))
 	if body["state"] != "failed" || body["cause"] != "disk full" {
 		t.Fatalf("result = %#v", body)
+	}
+}
+
+func TestPublishPollFailureKeepsVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		route string
+		args  map[string]any
+	}{
+		{
+			name:  "sandbox",
+			route: "/api/v1/sandboxes/sb-1/publish",
+			args:  map[string]any{"sandbox_id": "sb-1", "path": "out", "resource": "res-1"},
+		},
+		{
+			name:  "volume",
+			route: "/api/v1/volumes/vol-1/publish",
+			args:  map[string]any{"volume_id": "vol-1", "path": "out", "resource": "res-1"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := fakeAPI(t)
+			api.handle("POST", tc.route, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, resourceVersionJSON("ver-1", "res-1", "pending"))
+			})
+			api.handle("GET", "/api/v1/resources/res-1/versions/ver-1", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "unavailable", "detail": "try again"})
+			})
+			cs := connect(t, clientAPI(api))
+			result := callTool(t, cs, tc.name+"_publish", tc.args)
+			if result.IsError {
+				t.Fatalf("result is an error: %#v", result.Content)
+			}
+			body := structured(t, result)
+			if body["id"] != "ver-1" || body["state"] != "pending" {
+				t.Fatalf("result = %#v, want the created pending version", body)
+			}
+		})
 	}
 }
 
