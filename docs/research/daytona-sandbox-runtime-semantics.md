@@ -360,7 +360,7 @@ Daytona 的答案是**四层，且全都是「写入 schema/文档的静态声�
 3. ⭐⭐ **「同一资源的两种交付模式」**：同一个 `/logs` 端点，`?follow=true` + WebSocket 是跟随，不带就是一次快照。Daytona 用了两次（日志、PTY 之外还有 `?follow` 的对称性），`container-sandbox-architecture.md` 在 Agent Sandbox 的 `Start`/`Execute` 上记过第二次。**我们只有流式一条路时，短命令的调用方被迫开一条流。**
 4. ⭐⭐ **版本头协商 + 显式兼容分支，而不是多版本端点。** `X-Daytona-SDK-Version` + `0.27.0/0.103.0/0.161.0/0.167.0` 四个阈值分支 + **无头时按最老行为**。我们要发第二个版本的数据面契约时，这是成本最低的形状。
 5. ⭐⭐ **「字段级的存在性不一致要写进 schema」**：`outboundProxyUrl` / `otelEndpointOverride` *"Only returned on single-sandbox reads — never on list responses."* 我们做 `Capabilities()` 或 DTO 差异时，**「哪个接口不返回哪个字段」应当是规范里的一句话，不是实现里的一个 if。**
-6. ⭐⭐ **「看起来像边界、其实不是」的字段要自曝强度。** `outboundProxyUrl` 的 schema 描述把「只是注入环境变量、进程一清就绕过」写明白了。我们 ADR-0003 边上那些「残余面」就该用这个格式写。
+6. ⭐⭐ **「看起来像边界、其实不是」的字段要自曝强度。** `outboundProxyUrl` 的 schema 描述把「只是注入环境变量、进程一清就绕过」写明白了。我们 the network policy 边上那些「残余面」就该用这个格式写。
 7. ⭐ **`gpuType` 是有序偏好列表**：*"the scheduler tries each in order and pins the sandbox to the first that has capacity"*。比「只接受一个型号」或「型号集合无优先级」都实用，且**不需要新对象**。
 8. ⭐ **单节点 GPU 分配器可以小到「一个标签 + 一把锁 + 一次 `ContainerList`」**（`gpu_allocator.go`，80 行）。关键的两个细节值得照抄：**① 分配必须在 `ContainerCreate` 完成前持锁**（否则并发看不见标签）；**② `exited/dead/removing` 的容器必须视为不占卡**，理由是 *"Docker detaches the CDI device cgroup on exit"*。**这两条正是自己写一遍最容易写错的地方。**
 9. ⭐ **GPU 沙箱切统一片、忽略请求值**（`gpuSandboxCPUCores/MemoryGiB/DiskGiB` 常量），理由是**异构 GPU 机队上「用户可见容量一致」**。单节点上这条理由弱化，但「同型号卡给同规格」的**可预期性**仍然成立，而且实现成本为零。⚠️ 注意他们**丢弃调用方请求**——我们要不要这么强硬是另一回事。

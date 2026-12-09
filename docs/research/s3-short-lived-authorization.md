@@ -4,7 +4,7 @@
 
 调研日期：2026-10-15。所有结论都标注了来源；凡是 rustFS 侧无法从官方文档或可达源码确认的，明确写成「未确认」。
 
-> ⚠️ **2026-10-15 修订（#14 收敛后）**：下文的**形态结论**（STS 三元组交给 Worker）已被取代——**v1 的数据面改用预签名 URL**：每一次对象存取铸一个 URL，租约的 `secret` 就是这个 URL，Worker 侧因此不需要 S3 客户端、也没有"活着的凭据"。于是下文第 1 条理由「预签名 URL 只能表达单个 object 的单个操作」在这个模型里**从缺点变成纪律**（`docs/adr/0001` 的"一次操作一次、用完即撤"）。代价是**每个对象一次控制层往返**；若将来出现整目录搬运的场景，**退回本文的 STS 前缀会话**——那份调研就是现成的升级路。第 2、3 条理由与全部技术事实（rustFS 的 STS 与预签名支持面、版本底线 α.79、CVE-2026-22043、§3 按 prefix 限权）**不变**，STS 仍是"要给沙箱直连时"的保留选项。
+> ⚠️ **2026-10-15 修订（#14 收敛后）**：下文的**形态结论**（STS 三元组交给 Worker）已被取代——**v1 的数据面改用预签名 URL**：每一次对象存取铸一个 URL，租约的 `secret` 就是这个 URL，Worker 侧因此不需要 S3 客户端、也没有"活着的凭据"。于是下文第 1 条理由「预签名 URL 只能表达单个 object 的单个操作」在这个模型里**从缺点变成纪律**（the credentials model 的"一次操作一次、用完即撤"）。代价是**每个对象一次控制层往返**；若将来出现整目录搬运的场景，**退回本文的 STS 前缀会话**——那份调研就是现成的升级路。第 2、3 条理由与全部技术事实（rustFS 的 STS 与预签名支持面、版本底线 α.79、CVE-2026-22043、§3 按 prefix 限权）**不变**，STS 仍是"要给沙箱直连时"的保留选项。
 
 ---
 
@@ -291,4 +291,4 @@ rustFS 官方 policies 文档给的「Read/Write Restricted to a Prefix」就是
 - 阿里云 STS `AssumeRole` API：<https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerole>
 - 阿里云 OSS 预签名（ossutil presign）：<https://www.alibabacloud.com/help/en/oss/developer-reference/presign-generate-presigned-url>
 - 阿里云 OSS V1→V4 签名升级：<https://www.alibabacloud.com/help/en/oss/developer-reference/guidelines-for-upgrading-v1-signatures-to-v4-signatures>
-- 相关 ADR：`/home/zibyn/Projects/orrery-trail/docs/adr/0003-lan-server-and-rustfs-before-launch.md`
+- 相关 ADR：the network policy

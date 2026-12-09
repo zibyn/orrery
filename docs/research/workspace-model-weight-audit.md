@@ -21,11 +21,11 @@
 ## 先读这几条
 
 1. **「独立于沙箱、可被多个沙箱挂载的可写目录实体」不是 orrery 独有的，§1.1 表里八家沙箱厂商有六家有（没有的是 Cloudflare 和 Runloop）。** 这六家是 Vercel Drive、Daytona Volume、Modal Volume、E2B Volume、Blaxel Volume 和 Fly Volume，Kubernetes 的 PersistentVolume 也是这种形态。最接近 orrery 的是两家：**Vercel Drive**（"Only one sandbox at a time can mount a given drive as read-write"，多个只读挂载要走快照，绑定一个 region），以及 **Fly Volume 加 Kubernetes `local` PV**（"Each volume exists on one server"；"Pods that use a PV will only be scheduled to nodes that are selected by the node affinity"，用 `ReadWriteOncePod` 保证单写者）。orrery 的 persistent Workspace 在模型上和它们同构，不算发明（§1）。
-2. **orrery 和所有这些厂商真正不同的地方，是每个 Sandbox 都必须挂一个 Workspace 实体。** 每家厂商都有一份**属于沙箱自己**的文件系统（E2B、Daytona、Vercel 的持久沙箱、Runloop 跨 stop 保留，Cloudflare、Fly 随实例消失），Volume、Drive 只是**可选的附加盘**。orrery 的 Runtime 在 stop 时整个删掉（`docs/adr/0009-runtime-provider-contract.md:22`，`docs/spec/runtime.md:109`），能跨 stop 留下来的只有 Workspace。于是每个 Sandbox 都隐式建一个 ephemeral Workspace 行（`internal/api/sandboxes.go:526-540`），它也会出现在 `GET /workspaces` 和 Workspaces 页面里（`internal/store/queries.sql:621-627` 不按 kind 过滤）。用户在侧边栏看到的「Workspace」，大多数就是 Sandbox 的影子。**「累赘感」主要来自这一点，不是来自 persistent Workspace 这个概念本身**（§2.3）。
+2. **orrery 和所有这些厂商真正不同的地方，是每个 Sandbox 都必须挂一个 Workspace 实体。** 每家厂商都有一份**属于沙箱自己**的文件系统（E2B、Daytona、Vercel 的持久沙箱、Runloop 跨 stop 保留，Cloudflare、Fly 随实例消失），Volume、Drive 只是**可选的附加盘**。orrery 的 Runtime 在 stop 时整个删掉（the Runtime Provider contract，`docs/spec/runtime.md:109`），能跨 stop 留下来的只有 Workspace。于是每个 Sandbox 都隐式建一个 ephemeral Workspace 行（`internal/api/sandboxes.go:526-540`），它也会出现在 `GET /workspaces` 和 Workspaces 页面里（`internal/store/queries.sql:621-627` 不按 kind 过滤）。用户在侧边栏看到的「Workspace」，大多数就是 Sandbox 的影子。**「累赘感」主要来自这一点，不是来自 persistent Workspace 这个概念本身**（§2.3）。
 3. **为一个 `mkdir` 建了一整套状态机。** Workspace 有 6 个状态，provisioning 要走一条独立的 Node 命令（`ProvisionWorkspace` → `WorkspaceObserved`），带 5 次退避、`provisioning_stalled` 条件和 `failed` 终态（`internal/api/node_workspace_retry.go:19-57`，`docs/spec/defaults.md:31`）。Agent 在这条命令里做的事是 `MkdirAll` 加 `Chmod` 加 `chown`（`internal/agent/runtime.go:248-259`）。`CreateSandbox` 在 `prepareSandboxHost` 里又把同一个目录 `MkdirAll` 了一遍（`internal/agent/runtime.go:270-277`），admission 也允许 Workspace 还在 `provisioning` 时就放行 Sandbox（`internal/api/workspaces.go:57-59`）。这一整套可以删，结果不变（§2.1 M2）。
 4. **persistent Workspace 的放置不看它将来要跑什么。** `POST /workspaces` 之后，Reconciler 把它绑到**第一台** ready 且已连接的 Node 上（`internal/api/reconcile.go:486-503`），不看 GPU、容量，也不看 Snapshot 兼容性。之后挂它的 Sandbox 只能去那台（`internal/api/admission.go:192-193`、`:422`），那台不满足就是 `unsatisfiable`。【推断，未实测】在 GPU 和 CPU 混合的集群里，「先建 persistent Workspace，再建 GPU Sandbox」有可能永远排不上。ephemeral Workspace 没有这个问题：它在 Sandbox 被 admission 时才一起绑 Node（`internal/api/admission.go:496-498`）。
 5. **「绑节点」不是 Workspace 单方面的成本：Sandbox 自己也是终身绑节点的。** `sandboxes.node_id` 只在为空时写入（`internal/store/queries.sql:467-470`），代码里没有任何地方清空它，`tryAdmit` 的注释写的就是 "A Sandbox bound to a Node stays there"（`internal/api/admission.go:391-392`）。所以就算把 Workspace 并进 Sandbox，跨节点问题也一点不会变少。反过来，WSS §4.4 列出的 Control Plane 变更只放松了 `workspaces.node_id`，**漏了 `sandboxes.node_id`**：§4.6 要换 Node 恢复，这一列也得改（§3.4）。
-6. **Git 和模型选择无关。** 所有厂商都把 Git 仓库放在沙箱自己的盘或可写卷的**普通目录**里。Vercel 明说 "Cloned repositories … belong on a drive"，E2B 明说 Git 要在本地盘上做（CVT §1.2）。没有一家单独存 `.git`（WCG 先读第 1 条）。orrery 不管仓库（ADR-0013），选项 A、B、C 对 Git 的影响都一样：仓库就是目录里的文件（§1.3、§3）。
+6. **Git 和模型选择无关。** 所有厂商都把 Git 仓库放在沙箱自己的盘或可写卷的**普通目录**里。Vercel 明说 "Cloned repositories … belong on a drive"，E2B 明说 Git 要在本地盘上做（CVT §1.2）。没有一家单独存 `.git`（WCG 先读第 1 条）。orrery 不管仓库，选项 A、B、C 对 Git 的影响都一样：仓库就是目录里的文件（§1.3、§3）。
 7. **「沙箱不运行时能浏览文件」是独立实体这一派的常见能力，orrery 恰好缺了它。** Modal（`modal volume ls/get/put/rm`，参数是卷名，不是容器）和 E2B（Volume 的 SDK 方法 "are meant to be used when the volume is not mounted to any sandbox"）都能不经沙箱读写卷；Vercel 明说做不到（"You currently need to mount a drive into a sandbox to read and write files"）；Daytona 的 Volumes 页没写任何卷级文件 API。所以 #273 补的是独立实体的一项标配能力，不是额外功能（§1.4）。
 8. **推荐 C：「Sandbox 自带盘 + 可选的 persistent Workspace」**，也就是 Vercel 的形态。ephemeral Workspace 从用户可见的实体里拿掉，降级为 Sandbox 的盘。persistent Workspace 保留，它的列表和页面只显示 persistent 的那些，并加上 #273 的只读浏览。provisioning 状态机删掉，persistent Workspace 改成在第一个 Sandbox 被 admission 时才绑 Node。这条路不动数据模型，§4.6 照常能做，也不改 Git。B（彻底取消 Workspace 实体）省下的代码更多，但会丢掉「多个只读挂载」和「换镜像换 GPU 时保留数据」这两个确实存在的用例，除非先补一个「从停止的 Sandbox 改 Snapshot 和资源」的操作（§3）。
 
@@ -50,12 +50,12 @@
 | Coder | stop 时容器删掉，volume 保留（RRW R4） | 没有平台实体；卷是模板里的 Terraform 资源（CVT §1.4） | 由模板决定 | Docker 模板绑宿主（RRW W2） | home 卷 | 文件 API 在 workspace 里的 agent 上（SFG §1.3）【推断：workspace 停止后不能浏览】 |
 | GitHub Codespaces | `/workspaces` 跨 stop **也跨 rebuild**；`/workspaces` 之外的文件 rebuild 时丢（CVT §1.6） | 没有；codespace 就是整个环境 | — | — | `/workspaces` | 不启动 codespace 也能把当前分支导出到远端（WCG §1.1） |
 | Kubernetes（参照） | `emptyDir`："When a Pod is removed from a node for any reason, the data in the `emptyDir` is deleted permanently"（`K8S/reference/storage/volume-types.md` L89-L93） | PersistentVolume："a lifecycle independent of any individual Pod that uses the PV"（`K8S/concepts/storage/persistent-volumes.md` 引言） | `ReadWriteOncePod`："ensure that only one pod across the whole cluster can read that PVC or write to it"；`ReadOnlyMany`（同上 Access Modes） | `local` PV："Pods that use a PV will only be scheduled to nodes that are selected by the node affinity"；"If a node becomes unhealthy, then the `local` volume becomes inaccessible to the Pod … as well as potential data loss"（同上 Node Affinity；`volume-types.md` local 一节） | — | 无文件 API |
-| **orrery** | **不跨**：Stop 删掉 Runtime（`docs/adr/0009-runtime-provider-contract.md:22`）；能跨 stop 的只有 Workspace | **每个 Sandbox 都有一个**：ephemeral 隐式创建，persistent 显式创建（ADR-0018） | 至多一个 rw，可以多个 ro（`internal/store/migrations/000031_drop_attachments.up.sql`） | 一个 Node | Workspace 目录（ADR-0013 不管仓库） | 侧边栏一级入口；文件 API 只在 `/sandboxes/{id}/files` 下，而且要求 `ready`（`docs/spec/api.md:246`）：**不能**（#273 要改） |
+| **orrery** | **不跨**：Stop 删掉 Runtime（the Runtime Provider contract）；能跨 stop 的只有 Workspace | **每个 Sandbox 都有一个**：ephemeral 隐式创建，persistent 显式创建 | 至多一个 rw，可以多个 ro（`internal/store/migrations/000031_drop_attachments.up.sql`） | 一个 Node | Workspace 目录（the Git model 不管仓库） | 侧边栏一级入口；文件 API 只在 `/sandboxes/{id}/files` 下，而且要求 `ready`（`docs/spec/api.md:246`）：**不能**（#273 要改） |
 
 ### 1.2 从表里读出来的结论
 
 - **两派都成立，而且大多数厂商两样都给。** 沙箱自己的 FS 管「这个沙箱的工作现场」，独立卷管「跨沙箱、跨镜像的数据」。Vercel 的文档把分工写得最清楚："Think of a snapshot as the computer you want to start, and a drive as the files you want to work on"，又说 "This lets you reuse the working files with a different starting environment later"（<https://vercel.com/docs/sandbox/concepts/drives>）。这正是 orrery persistent Workspace 的用途。
-- **「终身绑一台物理机」的独立卷有先例，而且是成熟系统的做法**：Fly Volume 和 Kubernetes `local` PV。两家都把「节点坏了数据就可能丢」写进了文档（Fly："tied to that hardware"；Kubernetes："potential data loss"）。Fly 的应对是建议 "Always provision at least two volumes per app"，不做迁移。orrery 的 ADR-0014「Node 丢失由 admin 宣告」与这两家的立场一致。
+- **「终身绑一台物理机」的独立卷有先例，而且是成熟系统的做法**：Fly Volume 和 Kubernetes `local` PV。两家都把「节点坏了数据就可能丢」写进了文档（Fly："tied to that hardware"；Kubernetes："potential data loss"）。Fly 的应对是建议 "Always provision at least two volumes per app"，不做迁移。orrery 的 the operations model「Node 丢失由 admin 宣告」与这两家的立场一致。
 - **单写者规则也有先例**：Vercel 的 "one read-write mount, many read-only mounts via snapshots"，以及 Kubernetes 的 `ReadWriteOncePod`。orrery 的部分唯一索引 `sandboxes_workspace_rw` 是同一条约束。不同之处在于，Vercel 的只读挂载是**时间点快照**（"does not include any writes made to the drive thereafter"），orrery 的 ro 挂载看到的是**活目录**，写者写到一半的文件也看得到。WSS §4.6 已经打算把 ro 挂载改成「恢复某个 Generation 作只读目录」，那样就和 Vercel 一样了。
 - **没有一家把「沙箱自带的盘」也做成一个用户可见的独立实体。** 有卷的厂商，卷都是**可选**的，沙箱不挂卷照样有可写 FS。orrery 的 ephemeral Workspace 恰恰是把「沙箱自带的盘」做成了实体：它有自己的行、状态机、列表项、详情页和删除流程。这一点**没有先例**。【推断：Kubernetes 的 generic ephemeral volume 会为 Pod 生成一个 PVC 对象，算是半个先例；本文没有打开那一页核对，不据此下结论。】
 
@@ -74,7 +74,7 @@
 ### 1.4 一级入口，以及不运行时能不能读文件
 
 - **有独立实体的厂商，实体都有自己的 API 资源**：Vercel `Drive.list/get/delete/fork`、Daytona `POST /api/volumes`、Modal `modal volume …`、E2B `Volume.*`。控制台方面，Daytona 和 Modal 的文档都提到了专门的 Volumes 页面（见 §1.1 表中的引文）。Vercel 和 E2B 的控制台没有核对。所以「Workspace 单独占一个侧边栏入口」本身符合惯例，**前提是那里列的都是用户主动建的卷**。
-- **不经沙箱读文件**：Modal 和 E2B 能；Vercel 文档明说不能；Daytona 没写。ADR-0018 拒绝 host-side 访问时写的理由是 "neither vendor offers it"，这里的 vendor 指 Coder 和 Daytona。放到更大的样本里，这个说法不成立。#273 把读和写分开（只读不经过单写者），这和 E2B 的「卷没挂在任何沙箱上时用 SDK 读写」比起来更保守，可以接受。
+- **不经沙箱读文件**：Modal 和 E2B 能；Vercel 文档明说不能；Daytona 没写。the tunnel model 拒绝 host-side 访问时写的理由是 "neither vendor offers it"，这里的 vendor 指 Coder 和 Daytona。放到更大的样本里，这个说法不成立。#273 把读和写分开（只读不经过单写者），这和 E2B 的「卷没挂在任何沙箱上时用 SDK 读写」比起来更保守，可以接受。
 
 ---
 
@@ -87,19 +87,19 @@
 | # | 机制 | 代码位置 | 解决什么 | 判定 |
 |---|---|---|---|---|
 | M1 | `workspaces` 表：`id, owner_id, kind, sandbox_id, node_id, state, cause, storage_handle, conditions, generation, idempotency_key, deleted_at` | `internal/store/migrations/000003_sandboxes.up.sql:38-55`；`000007`、`000018`、`000026` 加了索引 | 持久化 Workspace 的身份和位置 | **必要**（给 persistent 用）。`storage_handle` 除生成代码外没有任何读写（`grep -rn StorageHandle internal` 只在 `queries.sql.go`、`models.go` 里出现），是**死列，可删** |
-| M2 | provisioning 流程：`ProvisionWorkspace` 命令、`WorkspaceObserved{ready}`、5 次退避、`provisioning_stalled`、`failed/provisioning_failed` | `internal/api/reconcile.go:454-484`；`internal/api/node_workspace_retry.go:19-57`；`internal/api/node_observations.go:162-208`；`internal/agent/command.go:105`；`docs/spec/defaults.md:31`；ADR-0015「Workspace」第 1 条 | 在 Node 上建目录 | **可删**。Agent 只做 `MkdirAll` 加 `Chmod` 加 `chown`（`internal/agent/runtime.go:248-259`），`CreateSandbox` 的 `prepareSandboxHost` 又做一次（`:270-277`），admission 也不等它 ready（`internal/api/workspaces.go:57-59`）。Workspace 改成创建即 `ready`，目录由 `CreateSandbox` 建，就能删掉这一套 |
+| M2 | provisioning 流程：`ProvisionWorkspace` 命令、`WorkspaceObserved{ready}`、5 次退避、`provisioning_stalled`、`failed/provisioning_failed` | `internal/api/reconcile.go:454-484`；`internal/api/node_workspace_retry.go:19-57`；`internal/api/node_observations.go:162-208`；`internal/agent/command.go:105`；`docs/spec/defaults.md:31`；the scheduling model「Workspace」第 1 条 | 在 Node 上建目录 | **可删**。Agent 只做 `MkdirAll` 加 `Chmod` 加 `chown`（`internal/agent/runtime.go:248-259`），`CreateSandbox` 的 `prepareSandboxHost` 又做一次（`:270-277`），admission 也不等它 ready（`internal/api/workspaces.go:57-59`）。Workspace 改成创建即 `ready`，目录由 `CreateSandbox` 建，就能删掉这一套 |
 | M3 | persistent 的提前放置 `placeWorkspace` | `internal/api/reconcile.go:486-503` | 让 `POST /workspaces` 之后就有 `node_id` | **可删，改成懒绑定**：照 ephemeral 的做法，在第一个 Sandbox 被 admission 时再绑（`internal/api/admission.go:496-498` 已经是这段逻辑）。现在的做法不看容量和 GPU（先读第 4 条）。懒绑定的代价：从没挂过的 persistent Workspace 没有 `node_id`，对它 publish 应该返回 `conflict`（目录是空的） |
 | M4 | 删除：`deleting` → `DeleteWorkspace` 命令 → `WorkspaceObserved{gone}` → `deleted`；ephemeral 在 Sandbox 删除时走 `finalizeAction` 分支 | `internal/api/workspaces.go:151-196`；`internal/api/reconcile.go:593-633`；`internal/api/lifecycle.go:113-121` | Node 上 `rm -rf`，确认后才报 deleted（RRW W10） | **必要**。ephemeral 那一支本来就是「Sandbox 删除时清盘」，**并入 Sandbox** |
-| M5 | `abandon`（admin） | `internal/api/workspaces.go:261-299`；ADR-0015「Workspace」第 2 条 | 存活 Node 上删不掉的目录（Coder 的 orphan delete，RRW W10） | **必要**，但很少用到 |
-| M6 | `declare-lost`（admin，单个 Workspace） | `internal/api/workspaces.go:198-259`；`internal/store/queries.sql:1503-1521`；ADR-0017 | 存活 Node 上存储坏了：挂它的 Sandbox 变 `failed/workspace_lost` | **必要**。对 ephemeral 来说，它等于「宣告这个 Sandbox 的盘丢了」，**并入 Sandbox** 也说得通 |
+| M5 | `abandon`（admin） | `internal/api/workspaces.go:261-299`；the scheduling model「Workspace」第 2 条 | 存活 Node 上删不掉的目录（Coder 的 orphan delete，RRW W10） | **必要**，但很少用到 |
+| M6 | `declare-lost`（admin，单个 Workspace） | `internal/api/workspaces.go:198-259`；`internal/store/queries.sql:1503-1521`；the whole-system model | 存活 Node 上存储坏了：挂它的 Sandbox 变 `failed/workspace_lost` | **必要**。对 ephemeral 来说，它等于「宣告这个 Sandbox 的盘丢了」，**并入 Sandbox** 也说得通 |
 | M7 | 单写者：部分唯一索引 `sandboxes_workspace_rw`，加上 stop 和 failed 时把 mode 改成 `ro` | `internal/store/migrations/000031_drop_attachments.up.sql`；`internal/store/queries.sql:444-448`；`internal/api/sandboxes.go:836-838` | 防止两个写者同时改一个 Git 工作树（RRW W5） | **必要**（给 persistent 用）。ephemeral 只会有一个 Sandbox，这条约束对它永远成立。代价只是一条索引，#220 已经把它削到最小 |
 | M8 | 调度约束：Sandbox 只能去 Workspace 所在的 Node；paused Node 允许已绑定的 Workspace 起 Sandbox | `internal/api/admission.go:182-196`、`:323-333`、`:415-422`、`:448` | 本地目录不能跨 Node | **必要**，而且和 Sandbox 自己绑 Node（`internal/store/queries.sql:467-470`）是同一回事。对 ephemeral 来说这条是冗余的：Sandbox 已经绑在那台上 |
 | M9 | Node 生命周期级联：删除 Node 前数非终态 Workspace；Node lost 时 Workspace 变 `lost` 或 `deleted`，pending 的 publish 失败 | `internal/api/nodes.go:215-226`、`:343-346`；`internal/store/queries.sql:1430`、`:1478-1498` | Node 退役和丢失时不留孤儿 | **必要** |
-| M10 | ephemeral 的隐式创建，以及 ADR-0018 的「随 Sandbox 删、不设宽限窗」 | `internal/api/sandboxes.go:521-548`；ADR-0018 | 让 stop/start 保留文件 | **并入 Sandbox**。用户提到的「ephemeral grace window」**已经不存在了**：ADR-0018 删掉了它，代码里也搜不到相关逻辑 |
+| M10 | ephemeral 的隐式创建，以及 the tunnel model 的「随 Sandbox 删、不设宽限窗」 | `internal/api/sandboxes.go:521-548`；the tunnel model | 让 stop/start 保留文件 | **并入 Sandbox**。用户提到的「ephemeral grace window」**已经不存在了**：the tunnel model 删掉了它，代码里也搜不到相关逻辑 |
 | M11 | Workspace 列表包含 ephemeral | `internal/store/queries.sql:621-627`；`web/src/routes/_authed.workspaces.index.tsx` | — | **UX 缺陷**：每个 Sandbox 在 Workspaces 页面里都会再出现一次。只列 persistent 就够了 |
-| M12 | publish：`POST /workspaces/{id}/publish`，不要求运行中的 Sandbox，Agent 直接读宿主目录 | `internal/api/publish.go`（254 行）；`internal/agent/publish.go`（152 行）；`docs/spec/node-protocol.md:70-72` | 把结果从绑节点的目录搬进对象存储（RPC A1；ADR-0014 的退役路径） | **必要**。换模型的话，只需要把路由挂到 Sandbox 下 |
+| M12 | publish：`POST /workspaces/{id}/publish`，不要求运行中的 Sandbox，Agent 直接读宿主目录 | `internal/api/publish.go`（254 行）；`internal/agent/publish.go`（152 行）；`docs/spec/node-protocol.md:70-72` | 把结果从绑节点的目录搬进对象存储（RPC A1；the operations model 的退役路径） | **必要**。换模型的话，只需要把路由挂到 Sandbox 下 |
 | M13 | Agent 侧：`<data-root>/workspaces/<id>`；`<data-root>/sandboxes/<id>/workspace` 引用文件，让文件 API 在 Agent 重启后还能找到目录 | `internal/agent/runtime.go:212-214`；`internal/agent/files.go:113-140`、`:579-616` | Sandbox 到目录的映射 | **必要**，量很小 |
-| M14 | 文件 API 挂在 Sandbox 下，而且要求 `ready` | `internal/api/routes.go:101-109`；`docs/spec/api.md:246`；ADR-0018 | 写必须经过单写者 | 读的部分**应改**，就是 #273 |
+| M14 | 文件 API 挂在 Sandbox 下，而且要求 `ready` | `internal/api/routes.go:101-109`；`docs/spec/api.md:246`；the tunnel model | 写必须经过单写者 | 读的部分**应改**，就是 #273 |
 | M15 | Web：侧边栏一项，列表页和详情页 | `web/src/routes/_authed.tsx:70-75`；`_authed.workspaces.index.tsx`（146 行）；`_authed.workspaces.$id.tsx`（203 行）；`web/messages/zh.json:448` | 管理 persistent | **保留但收窄**：只列 persistent，详情页加只读浏览 |
 | M16 | CLI：只有 `workspace publish/declare-lost/abandon`，**没有** create/list/delete | `internal/cli/workspace.go:12-45`；`internal/cli/cli.go:160-163` | — | 记一笔：CLI 上 persistent Workspace 其实没法建，只能走 Web 或 REST |
 
@@ -125,13 +125,13 @@
 
 | 用例 | 现在靠什么 | 有没有更轻的办法 | 判断 |
 |---|---|---|---|
-| U1 Sandbox stop/start 保留文件 | ephemeral Workspace | 「Sandbox 自带一块跨 stop 的盘」就够了。这就是 ephemeral 的实际语义（ADR-0018），只是不必把它做成实体 | **不需要独立实体** |
-| U2 删掉 Sandbox，数据留着 | persistent | (a) 删除前 publish 成 Resource（M12，已有）；(b) 不删，只 stop（Idle Stop 默认 15 分钟就会停，停着的 Sandbox 不占配额，ADR-0015） | 只为了「留着」，publish 或 stop 足够；要「留着并且以后继续在上面写」，就需要 U3 |
+| U1 Sandbox stop/start 保留文件 | ephemeral Workspace | 「Sandbox 自带一块跨 stop 的盘」就够了。这就是 ephemeral 的实际语义，只是不必把它做成实体 | **不需要独立实体** |
+| U2 删掉 Sandbox，数据留着 | persistent | (a) 删除前 publish 成 Resource（M12，已有）；(b) 不删，只 stop（Idle Stop 默认 15 分钟就会停，停着的 Sandbox 不占配额） | 只为了「留着」，publish 或 stop 足够；要「留着并且以后继续在上面写」，就需要 U3 |
 | U3 换 Snapshot 或换 CPU/GPU 规格，数据接着用 | persistent：新 Sandbox 挂同一个 Workspace | orrery **没有**修改 Sandbox 的路由（`internal/api/routes.go` 里 `/sandboxes/{id}` 只有 GET 和 DELETE），所以今天只能靠 persistent。更轻的办法是给**停止的** Sandbox 加一个「改 Snapshot 和资源」的操作，对应 Codespaces 的 rebuild：`/workspaces` 跨 rebuild 保留（CVT §1.6）。另一种办法是 Resource：publish 之后在新 Sandbox 里拷回来，代价是一次全量拷贝 | **这是 persistent 最硬的理由**。在 GPU 场景下很常见：先用 CPU 准备数据，再换 GPU 跑训练 |
-| U4 一个写者加多个只读者同时看同一个目录 | ro 挂载 | publish 成 Resource，再以只读方式挂载（ADR-0030 懒加载，不需要全量拉取）。语义从「活目录」变成「时间点」，和 Vercel 的 drive snapshot 一样。WSS §4.6 本来也打算把 ro 改成 Generation | **可以替代**，而且替代后的语义更干净（读不到写了一半的文件）。代价：每次想看新内容都要 publish 一次 |
+| U4 一个写者加多个只读者同时看同一个目录 | ro 挂载 | publish 成 Resource，再以只读方式挂载（lazy Resources 懒加载，不需要全量拉取）。语义从「活目录」变成「时间点」，和 Vercel 的 drive snapshot 一样。WSS §4.6 本来也打算把 ro 改成 Generation | **可以替代**，而且替代后的语义更干净（读不到写了一半的文件）。代价：每次想看新内容都要 publish 一次 |
 | U5 一个长期的「项目目录」，被一串短命 Sandbox 轮流写 | persistent 加单写者 | 用 U3 的 rebuild 来轮换 Sandbox 也可以，但「同一个目录、不同 Sandbox 名字和配置并存，交替启动」只有独立实体能直接表达 | Vercel 首页举的正是这个例子（"Agent workspace: store an agent workspace that persists across sandbox runs"）。**合理，保留** |
 | U6 沙箱不运行时浏览、下载、publish | publish 已经不要求 Sandbox；浏览要靠 #273 | 实体在不在都能做：按 Sandbox 的盘做也行 | **与模型无关** |
-| U7 Node 退役时搬走数据 | publish 到 Resource，再恢复（ADR-0014） | 同上 | **与模型无关** |
+| U7 Node 退役时搬走数据 | publish 到 Resource，再恢复 | 同上 | **与模型无关** |
 
 结论：真正需要独立实体的只有 **U3 和 U5**，它们都是 persistent 的用例。U1 是 ephemeral 的全部理由，但它并不需要一个实体。U4 可以用 Resource 替代。
 
@@ -145,7 +145,7 @@
 - **改**：`GET /workspaces` 默认只列 persistent（加一个 `kind` 过滤，或者干脆不返回 ephemeral）；Workspaces 页面只显示 persistent；Sandbox 详情页里的「Workspace」改叫「盘 / 文件」，ephemeral 的不再链接到 Workspace 详情；做 #273。
 - **保留**：其余全部，包括 ephemeral 行（内部）、ro 活挂载和单写者。
 - **迁移代价**：小。不需要数据迁移，只要把卡在 `provisioning` 的行改成 `ready`、`node_id` 为空的 persistent 行保持为空。
-- **与 ADR 冲突**：ADR-0015「Workspace」第 1 条（provisioning 重试）和 `defaults.md:31` 要撤回；ADR-0018 的文件访问（#273 已经计划改）。
+- **与 ADR 冲突**：the scheduling model「Workspace」第 1 条（provisioning 重试）和 `defaults.md:31` 要撤回；the tunnel model 的文件访问（#273 已经计划改）。
 - **§4.6 和 Git**：没有影响。
 
 ### 3.2 B：取消 Workspace 实体，降级为 Sandbox 的持久盘
@@ -153,7 +153,7 @@
 - **删**：`/workspaces` 全部 6 条路由，Workspace 状态机，`kind`，ro 挂载，单写者索引（一个盘只属于一个 Sandbox，不再需要），侧边栏入口和两个页面。
 - **保留**：每个 Sandbox 一块跨 stop 的盘；publish 挪到 `POST /sandboxes/{id}/publish`；declare-lost 和 abandon 挪到 Sandbox 上；Node 级联。
 - **必须新增**（否则 U3 和 U5 就没了）：(a) `POST /sandboxes/{id}/rebuild` 或 `PATCH`：只对 `stopped` 有效，改 `snapshot`、`cpu/memory/gpu`，盘保留；或者 (b) 创建 Sandbox 时带 `disk_from: <stopped sandbox id>`，把盘的归属**转移**过去，旧 Sandbox 随之删除。(a) 更简单，也有 Codespaces rebuild 的先例；(b) 在语义上就是「persistent Workspace 换了个名字」。
-- **迁移代价**：中到大。现存的 persistent Workspace 要映射到某个 Sandbox；被多个 Sandbox 先后挂过的、或者正被 ro 挂着的，没有自然的映射。API 和 SDK 的 `workspace` 字段（`docs/spec/api.md:93`，`sdk/python/orrery/client.py:70`）是破坏性变更。还要改 GLOSSARY「Workspace」，ADR-0012 的 Rejected alternatives（"duplicates the Workspace"），ADR-0014 的退役路径，ADR-0015、0017、0018 和 #220 也都要改。
+- **迁移代价**：中到大。现存的 persistent Workspace 要映射到某个 Sandbox；被多个 Sandbox 先后挂过的、或者正被 ro 挂着的，没有自然的映射。API 和 SDK 的 `workspace` 字段（`docs/spec/api.md:93`，`sdk/python/orrery/client.py:70`）是破坏性变更。还要改 GLOSSARY「Workspace」，the persistence model 的 Rejected alternatives（"duplicates the Workspace"），the operations model 的退役路径，the scheduling model、0017、0018 和 #220 也都要改。
 - **§4.6**：Generation 改成按盘（也就是按 Sandbox）编号，数据模型不变，只是键换了。跨 Node 恢复就是「Sandbox 换 Node」，`sandboxes.node_id` 本来也得放松（先读第 5 条）。
 - **Git**：没有影响。但删除 Sandbox 时，仓库也随之没了，除非先 publish 或 rebuild。
 - **省下的**：约 650 行 Control Plane 代码加 349 行页面，减去新增的 rebuild 约 100–200 行【粗估】。概念面省得最多。
@@ -166,7 +166,7 @@
 - **publish**：给 Sandbox 加一个别名路由 `POST /sandboxes/{id}/publish`，内部转发到它的 Workspace，这样 ephemeral 的用户不必知道 Workspace ID。`/workspaces/{id}/publish` 保留给 persistent。
 - **ro 挂载**：保留，但文档推荐用「publish 加 Resource 挂载」来共享（U4）。等 §4.6 落地时，再把 ro 改成按 Generation 挂。
 - **迁移代价**：小。不迁移数据，API 只做加法；唯一的行为变化是列表不再返回 ephemeral。仓库里调 `GET /workspaces` 的只有 Web 的两处：Workspaces 列表（`web/src/routes/_authed.workspaces.index.tsx:39`）和新建 Sandbox 表单，后者本来就只取 persistent（`_authed.sandboxes.new.tsx:60-72`）；CLI、MCP、SDK 都没调。另有一处要跟着改：Resource 详情页的来源列把 `workspace{id}` 链到 Workspace 详情（`web/src/routes/_authed.resources.$id.tsx:320-332`），ephemeral 来源要改成链到对应的 Sandbox，或者不加链接。
-- **与 ADR 冲突**：GLOSSARY「Workspace」要分出一句「Sandbox 的盘是它的 ephemeral Workspace，不单独列出」；ADR-0018 的「Ephemeral Workspace」一节补一句「不在 Workspace 列表中出现」；ADR-0015 撤回 provisioning 重试。ADR-0012、0014、0017 和 #220 都不动。
+- **与 ADR 冲突**：GLOSSARY「Workspace」要分出一句「Sandbox 的盘是它的 ephemeral Workspace，不单独列出」；the tunnel model 的「Ephemeral Workspace」一节补一句「不在 Workspace 列表中出现」；the scheduling model 撤回 provisioning 重试。the persistence model、0014、0017 和 #220 都不动。
 - **§4.6 和 Git**：没有影响。persistent 改成懒绑定，正好也是 §4.6「`node_id` 降级为缓存亲和 Node」的前一步。
 
 ### 3.4 三个方案都要处理的事
@@ -223,7 +223,7 @@
 
 **orrery 代码与文档（`3b13e0a`）**
 - `GLOSSARY.md:11-13`
-- `docs/adr/0009-runtime-provider-contract.md:22`；`docs/adr/0012-resource-artifact-and-snapshot-persistence.md:12`、`:38`；`docs/adr/0014-control-plane-and-node-operations.md:22-30`；`docs/adr/0015-execution-workspace-and-scheduling-recheck.md:14`、`:31`、`:38-40`；`docs/adr/0017-whole-system-completion.md:18`、`:48`；`docs/adr/0018-api-surface-ephemeral-workspace-and-tunnels.md`
+- the Runtime Provider contract；the persistence model；the operations model；the scheduling model；the whole-system model；the tunnel model
 - `docs/spec/api.md:69-71`、`:93`、`:246`、`:368-372`；`docs/spec/defaults.md:31`；`docs/spec/runtime.md:109`；`docs/spec/node-protocol.md:70-72`
 - `internal/api/routes.go:72-77`、`:88`、`:101-109`；`internal/api/workspaces.go`；`internal/api/node_workspace_retry.go`；`internal/api/reconcile.go:454-503`、`:593-633`；`internal/api/node_observations.go:162-208`；`internal/api/lifecycle.go:113-121`；`internal/api/admission.go:182-196`、`:323-333`、`:391-422`、`:496-498`；`internal/api/sandboxes.go:447-548`、`:836-838`；`internal/api/nodes.go:215-226`、`:343-346`
 - `internal/store/migrations/000003_sandboxes.up.sql:38-66`、`000007_workspaces.up.sql`、`000031_drop_attachments.up.sql`；`internal/store/queries.sql:444-448`、`:467-470`、`:600-666`、`:1430`、`:1478-1527`

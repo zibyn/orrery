@@ -149,15 +149,15 @@ Volume 的提交制见 PVP §1.1。
 ### 4.1 前提（都是仓库里已有的事实）
 
 - 单写者：同一时刻最多一个读写 Sandbox（GLOSSARY「Workspace」），所以活副本只有一份，在一台 Node 上。
-- §4.6：运行时就是本地目录，Generation 是按 stat 扫描得到的增量，数据进 `cas/<owner_id>/sha256/<hex>`（ADR-0021），≤4 MiB 的文件一个对象，更大的文件按 4 MiB 分块（ADR-0030，WSS §4.1 补记）。
-- Workspace 是任意文件树，含 0..N 个 Git 仓库；平台**没有** Repository 资源，也不代为 clone 或 push（ADR-0013）。平台并不知道仓库在哪里。
+- §4.6：运行时就是本地目录，Generation 是按 stat 扫描得到的增量，数据进 `cas/<owner_id>/sha256/<hex>`，≤4 MiB 的文件一个对象，更大的文件按 4 MiB 分块（WSS §4.1 补记）。
+- Workspace 是任意文件树，含 0..N 个 Git 仓库；平台**没有** Repository 资源，也不代为 clone 或 push。平台并不知道仓库在哪里。
 - Agent 的 Files API 在 Sandbox 运行时直接写宿主上的 Workspace 目录（`internal/agent/files.go:133`，WSFS「性能」一节）。
 
 ### 4.2 四种切法逐一评估
 
 | 切法 | 做法 | 在 orrery 里的问题 | 判断 |
 |---|---|---|---|
-| A. `.git` 放持久或共享存储，工作区放本地盘 | 例如 `.git` 放 FUSE/NFS/对象存储，工作区留在本地 | Git 的写操作几乎都落在 `.git` 里：clone 写 pack，checkout 和 status 写 index，commit 写松散对象，refs 用锁文件加 rename。WSFS 测得这些操作在 FUSE 上慢 2.5–16 倍，等于把最慢的部分放到了最慢的存储上。另外平台不知道 `.git` 在哪里，得在 Sandbox 里改 `GIT_DIR` 或用 gitfile，违背 ADR-0013「平台不管仓库」 | **否决** |
+| A. `.git` 放持久或共享存储，工作区放本地盘 | 例如 `.git` 放 FUSE/NFS/对象存储，工作区留在本地 | Git 的写操作几乎都落在 `.git` 里：clone 写 pack，checkout 和 status 写 index，commit 写松散对象，refs 用锁文件加 rename。WSFS 测得这些操作在 FUSE 上慢 2.5–16 倍，等于把最慢的部分放到了最慢的存储上。另外平台不知道 `.git` 在哪里，得在 Sandbox 里改 `GIT_DIR` 或用 gitfile，违背 the Git model「平台不管仓库」 | **否决** |
 | B. 工作区放共享存储，`.git` 放本地 | — | `git status` 要对每个跟踪文件 `lstat`，热路径还是落在共享存储上；`.git` 留在本地又带不走 | **否决** |
 | C. 只持久化 `.git` 加未提交的改动，工作区随时从 Git 重建 | 提交时存 `.git`（或 bundle）加 diff，恢复时 checkout 再打补丁 | (1) Workspace 不只有仓库：未跟踪文件、ignored 文件（`node_modules`、构建产物、`.env`）、仓库之外的文件都要另外保存，最后还是一套整树机制。(2) 三方状态（HEAD、index、工作区）、子模块、LFS、sparse、链接 worktree、hooks、可执行位都要精确重建，任何一处出错都是静默的数据错误。(3) 省下的存储很少：CAS 已经在 Generation 之间和同 owner 的 Workspace 之间按内容去重，干净的跟踪文件每份内容只存一次 | **否决** |
 | D. 存储不分，只在**恢复路径**上利用 `.git` | Generation 仍然是整树（§4.6 不变）；提交时给每个普通文件多记一个 Git blob id（可选字段）；跨 Node 恢复时先恢复所有 `.git` 目录，对 blob id 能在本地对象库找到的文件，用 `git cat-file` 在本地物化，其余文件从 CAS 下载；任何一步失败都回退到从 CAS 下载 | 只是优化，不影响正确性，CAS 永远是权威来源。收益取决于「pack 大小 / 工作区大小」：P0 样本是 33 MiB 对 212 MiB，但**只有一个样本**。代价是在提交时多算一个 SHA-1（或 SHA-256）blob id，并在恢复时解压和解 delta | **暂不做，留作 P3 候选**（见 §4.4 的触发条件） |
@@ -166,7 +166,7 @@ Volume 的提交制见 PVP §1.1。
 
 1. **运行中的 Generation 不收 Git 的锁文件。** §4.6 运行中提交是在 cgroup 冻结时扫描，冻结点可能正好落在某个 Git 命令中间，留下 `index.lock`、`*.lock`。Git 的设计是「写临时文件 → rename」，所以冻结点上的状态相当于一次进程崩溃，是一致的。只有锁文件会残留，恢复后 Git 会拒绝运行（"Another git process seems to be running"）。规则：如果一个目录里同时有 `HEAD` 和 `objects/`，就把它当作 Git 目录，提交时跳过其中的 `*.lock`，效果等于那次 Git 操作在 rename 之前崩溃了。stop 时的提交没有活着的进程，不需要这条规则，但统一处理更简单。这是平台唯一需要「知道哪里是 `.git`」的地方，靠扫描判断，不靠 Repository 元数据。
 2. **恢复要还原 mtime（包括目录的 mtime）、mode、uid/gid，接受 ino 和 ctime 会变。** 这样第一次 `git status` 的代价就是「把跟踪文件重读一遍」（racy-git.adoc#L24-L45）。untracked cache 依赖目录 mtime（git-update-index.adoc#L477-L488），目录 mtime 必须在子项写完之后再设。`safe.directory` 要求属主一致（safe.adoc#L20-L24）。不在 Snapshot 里默认 `core.checkStat=minimal`、`core.trustctime=false`。理由：§4.6 已经判断代价是亚秒级；改用户的 Git 语义是隐式行为，而且 `minimal` 会放过同一秒内、同样大小的改动。只有当实测大仓库的第一次 status 不可接受时，再考虑由 Agent 在恢复后、启动 Sandbox 之前对发现的仓库跑一次 `git update-index --refresh`。这样代价挪到了启动前，语义不变。
-3. **pack 文件天然适合增量提交，`gc` 和全量 repack 是 Generation 体积的主要放大源。** `objects/pack/pack-<hash>.pack` 写出后就不再改，stat 扫描会跳过。但每次全量 repack 都会写一个和仓库一样大的新 pack，旧 pack 被删除，于是 Generation 要上传一个整仓大小的新对象，旧对象等 GC 回收。松散对象是 KB 级小文件，每个都是一个 CAS 对象和一次 PUT；ADR-0030 暂缓了小文件打包，Git 松散对象正是小文件的主要来源。先不改用户配置，只在 Generation 指标里分别统计 `.git/objects` 和其他路径的上传字节数与 PUT 次数，用数据决定要不要做小文件打包，或者在 Snapshot 的系统 gitconfig 里建议 `maintenance.strategy=incremental`。
+3. **pack 文件天然适合增量提交，`gc` 和全量 repack 是 Generation 体积的主要放大源。** `objects/pack/pack-<hash>.pack` 写出后就不再改，stat 扫描会跳过。但每次全量 repack 都会写一个和仓库一样大的新 pack，旧 pack 被删除，于是 Generation 要上传一个整仓大小的新对象，旧对象等 GC 回收。松散对象是 KB 级小文件，每个都是一个 CAS 对象和一次 PUT；lazy Resources 暂缓了小文件打包，Git 松散对象正是小文件的主要来源。先不改用户配置，只在 Generation 指标里分别统计 `.git/objects` 和其他路径的上传字节数与 PUT 次数，用数据决定要不要做小文件打包，或者在 Snapshot 的系统 gitconfig 里建议 `maintenance.strategy=incremental`。
 
 能力文档里要写明的限制（不是新机制）：仓库的 `gitdir:`、alternates、`--shared`/`--reference` 借用的对象库、链接 worktree 的主仓库，都必须在 `/workspace` 之内，否则换 Node 后仓库会损坏或断开（§2 的 `--separate-git-dir`、alternates、worktree 三行）。partial clone 恢复后补取 blob 需要网络和 Git 凭据（SGI A.4）。
 

@@ -24,12 +24,12 @@
 | **#9** Workspace 生命周期 | 热/冷两档、机器绑定、绝不复用 id、回收裁决在控制层 | Agent Sandbox 的 `shutdownPolicy: Delete\|Retain`（默认 Retain）是同一个旋钮（`architecture` §8.10）；Codespaces 干脆不持久化（git 即持久化）、Docker Sandboxes 三种并存 | **保留**——我们是这批里持久化答案最少的 |
 | **#10** Runtime Provider | Worker 进程内 Go interface，五动词 + `Capabilities()`；文件读写不进接口；v1 只认镜像 digest | CRI 的 RuntimeService 37 个 RPC **零个文件操作**（`file-transfer` §发现 7）——文件面不属于运行时接口，我们是多数派 | **保留接口**；`local` 后端见 §3.3 |
 | **#11** 调度器 | 控制层内同步纯函数、不排队、不抢占、占用由控制层记账 | Agent Sandbox 用 K8s 调度 + WarmPool；Modal 已把集中调度改掉（`prior-art` §1.3） | **保留**——我们的比两家都小 |
-| **#12 / #13** Broker 与 Git Provider | 授权 / 租约两域对象；铸造面与注入面拆开；Worker 代码里不出现 provider 名 | **Argo 是正面先例**：凭据只挂 init/wait/supervisor 容器，主容器没有；反面是 DevPod/Tekton/OpenHands/`sandboxd` 四家（`architecture` §8.5、⚠️8） | **保留**，并把正反两面写进 ADR-0001（§4） |
+| **#12 / #13** Broker 与 Git Provider | 授权 / 租约两域对象；铸造面与注入面拆开；Worker 代码里不出现 provider 名 | **Argo 是正面先例**：凭据只挂 init/wait/supervisor 容器，主容器没有；反面是 DevPod/Tekton/OpenHands/`sandboxd` 四家（`architecture` §8.5、⚠️8） | **保留**，并把正反两面写进 the credentials model（§4） |
 | **#14 + #5** 平台存储 | 一次存取一个预签名 URL；中转区无主、按前缀切 | 中转区之所以存在是**拓扑决定的**：Worker 只拨出、不可被连入 ⇒ 字节必须落在 Worker 能去取的地方（rustFS 已经是那个地方） | **保留**——这不是多余的一层，是「沙箱不可被连入」的直接代价 |
 | **#15** 能力面 | CLI ⊇ MCP；无复合工具、无文件面工具（要文件＝文件面三动词） | Agent Sandbox 的 `sandboxd` 把文件面与命令面切成**两个协议端口**并写死了理由；OpenHands「读写在命令通道上 / 批量搬运独立」；Tekton 的 Workspace 与 Result 本就是两个对象（`architecture` §8.3） | **保留**——三处独立确认「两个面」，我们站在多数派 |
-| **#16** 出网边界 | 默认开、三档、私有无条件拒、控制层地址无条件减去、零监听端口 | 默认开是行业默认（14 家里只有两家默认关）；`@allow` 排在 `@deny` 之后是**反先例**但更严（`network-policy` §先读 2） | **保留**；两处补表态（§4）。**2026-10-16 复议：加一层「出网开口」**（ADR-0003、GLOSSARY） |
+| **#16** 出网边界 | 默认开、三档、私有无条件拒、控制层地址无条件减去、零监听端口 | 默认开是行业默认（14 家里只有两家默认关）；`@allow` 排在 `@deny` 之后是**反先例**但更严（`network-policy` §先读 2） | **保留**；两处补表态（§4）。**2026-10-16 复议：加一层「出网开口」**（GLOSSARY） |
 | **#17 / #18** 对外 API | 手写 OpenAPI 单一真源；长轮询；problem+json；两类 Bearer | 未逐家对照（本批未覆盖对外 API 形态） | **保留**；无新证据 |
-| **#19** Worker 升级 | 闸门是协议代际；控制层必须说得出口窗口内每一代；不排空、收养 | **先例里没有一家讲过 agent 怎么装/升/灰/退**（`prior-art` 结论，本批仍未找到） | **已简化：单代 + 停机升级**（§3.1，落 ADR-0005） |
+| **#19** Worker 升级 | 闸门是协议代际；控制层必须说得出口窗口内每一代；不排空、收养 | **先例里没有一家讲过 agent 怎么装/升/灰/退**（`prior-art` 结论，本批仍未找到） | **已简化：单代 + 停机升级**（§3.1，落 the protocol generation model） |
 | **#20 / #25** 文件面 | 按路径四动词；元数据走流、字节走对象存储；上传两阶段 + 完成调用 | Docker Sandboxes 只有 `sbx cp` 一个动词（无列目录、无完成信号）；Agent Sandbox 有四个 HTTP 方法但**也没有完成信号**（`architecture` §8.4） | **保留**——第四动词是「字节不经控制层」的直接代价，不是多余 |
 | **#23** 中转区 | 无主前缀、时间驱动回收、单一保留期、不记账 | Argo 的 `ArtifactGCStrategy` 默认 `Never`（不删）——差别是**中转区是平台自有的无主前缀，不是用户产物仓**（`architecture` ⚠️6） | **保留**，把差别写出来（§4） |
 | **#24 / #26** 出网规则集 | 两条 `policy drop` + 四集合 + 只做计数器 + 无条件重装 | 没有一家产品是「容器 netns 内自建规则集」（`network-policy` §先读 4）；但「控制层下发策略、节点侧编译」与 E2B/Daytona 同形 | **保留**——已真机实测（#26） |
@@ -46,11 +46,11 @@
 
 ## 3. 三处「比厂商大」的逐个表态与裁定
 
-**裁定（2026-10-16）**：§3.1 **砍成单代 + 停机升级**（不是我原先推荐的「加法演进纪律」）；§3.2 **按推荐删掉续传**；§3.3 **反向**——`local` 提为一等的真实后端。三处都已落（§3.1 → ADR-0005，§3.2 → `#8` 追补，§3.3 → ADR-0003 的 `local` 一条 + `#10` 追补）。
+**裁定（2026-10-16）**：§3.1 **砍成单代 + 停机升级**（不是我原先推荐的「加法演进纪律」）；§3.2 **按推荐删掉续传**；§3.3 **反向**——`local` 提为一等的真实后端。三处都已落（§3.1 → the protocol generation model，§3.2 → `#8` 追补，§3.3 → the network policy 的 `local` 一条 + `#10` 追补）。
 
 ### 3.1 #19 协议代际窗口 —— 裁定：砍成单代 + 停机升级
 
-**落地**：控制层只说自己的那一代，`StreamWelcome.protocol_version` 的闸门、`INCOMPATIBLE`（不自清、拒接活、60s 慢速重试、大声）全部保留；**「全机队最低可接受代际」这个旋钮取消**（单代之下没有可动的东西）。`protocol_generation` 变了就在**同一个停机窗口内两侧一起换**；代际之内，滚动 Worker（`SIGTERM → 换二进制 → 拉起 → 收养`）与控制层自身重启照旧不打断任务。ADR-0005 已就地改。
+**落地**：控制层只说自己的那一代，`StreamWelcome.protocol_version` 的闸门、`INCOMPATIBLE`（不自清、拒接活、60s 慢速重试、大声）全部保留；**「全机队最低可接受代际」这个旋钮取消**（单代之下没有可动的东西）。`protocol_generation` 变了就在**同一个停机窗口内两侧一起换**；代际之内，滚动 Worker（`SIGTERM → 换二进制 → 拉起 → 收养`）与控制层自身重启照旧不打断任务。the protocol generation model 已就地改。
 
 **与被否掉的「加法演进纪律」相比**：那一版保留不停机、代价是协议评审上要守一句「这是加法吗」；这一版连那句守门也不要，代价是换代际时必须停机。裁定理由是内网单控制层、机队小，停机窗口是可接受的运维动作——而**减掉的日常成本是实打实的**（原案要求控制层常备第二套消息处理）。
 
@@ -86,8 +86,8 @@
 **裁定理由（用户给的，比我的推理更贴现场）**：部分现有机器上再次调用 docker 比较难，任务必须在那种机器上真跑起来；因此 `local` **不是**「让接口看起来像接口」的参考实现，也**不许降级成进程内 fake**——它要真实支持。
 
 **由此改写的两处**：
-- ADR-0003 里那条「`local` 必然 `unsupported`、`required.egress` 硬失败」从一句脚注升级为**一个必须被调用方知道的部署事实**：那台机器上 `egress` 只能按 `best_effort` 提，边界在那里不存在，谁来用这台机器是一个信任判断。ADR-0003 已就地补。
-- 「隔离等级是后端上报的事实」（ADR-0003 的承重句）在 `local` 上是最低档：没有容器边界、`Capabilities()` 必须如实报——`#10` 的三值上报机制本来就是为这种后端写的，此处是它的第一个真实用例。
+- the network policy 里那条「`local` 必然 `unsupported`、`required.egress` 硬失败」从一句脚注升级为**一个必须被调用方知道的部署事实**：那台机器上 `egress` 只能按 `best_effort` 提，边界在那里不存在，谁来用这台机器是一个信任判断。the network policy 已就地补。
+- 「隔离等级是后端上报的事实」（the network policy 的承重句）在 `local` 上是最低档：没有容器边界、`Capabilities()` 必须如实报——`#10` 的三值上报机制本来就是为这种后端写的，此处是它的第一个真实用例。
 
 **未定，需要一次表态**：`local` 上「什么是沙箱」要写死。至少三条待定：① 命令以谁的身份、在哪个 cwd 跑（宿主直接跑？`unshare` 一个 mount/net ns？）；② `egress` 在 `local` 上到底做不做得了（`unshare -n` 只够 `none`，`public` 要重造容器网络）；③ Workspace 目录在 `local` 上与宿主其它用户的隔离（容器档靠一 Workspace 一 uid/0700，宿主上要另说）。这一条进规格的「沙箱侧」一节。
 
@@ -101,24 +101,24 @@
 
 ## 4. 已落的追补（便宜、不需要重新裁决）
 
-**已按裁定落进 ADR 与规格**：ADR-0001 / 0002 / 0003 / 0006 / 0007 就地改；无 ADR 归属的两批（Task 消息三条、shim 四条硬约束）落 `#7` / `#17` 的评论。
+**已按裁定落进 ADR 与规格**：the credentials model / 0002 / 0003 / 0006 / 0007 就地改；无 ADR 归属的两批（Task 消息三条、shim 四条硬约束）落 `#7` / `#17` 的评论。
 
-### ADR-0001（凭据只交付给可信侧）
+### the credentials model（凭据只交付给可信侧）
 
 - **Argo 的正面先例**：凭据只挂 init/wait/supervisor 容器，主容器没有（`architecture` §5.1、§8.5）。论证从「我们这么想」升级成「有正反两面一手材料」。
 - **反面清单**（四家四个形式，同一个取舍）：DevPod *"forward git credentials to a remote machine"*、Tekton `git-clone` 的 `basic-auth`/`ssh-directory` 工作区、OpenHands 把 `OH_SESSION_API_KEYS_0` 写进容器环境、`sandboxd` 在沙箱内校验 bearer token（`architecture` ⚠️8）。
 
-### ADR-0003（出网边界）
+### the network policy（出网边界）
 
-- **`@deny` 是基座、别家的 `deny` 是补丁**：E2B 原文 "allow rules always take precedence over deny rules"、Vercel 拿 `subnets.allow: 10.0.0.0/8` 当 private network access 的正常用法、Daytona 的 IP 列表无私有段约束（`network-policy` §缺口 6）。**把这条写成一句可被引用的对比**，否则将来有人拿 E2B 要求对齐。**（2026-10-16 复议）**：对它的回答不是翻转次序，而是加一层**出网开口**——厂商那边「`allow` 能开私有段」这件功能，我们用一份**平台侧录入、可随策略下发**的名单承接；调用方仍然只能请求，能不能开由名单裁决（理由：调用方是不可信侧，上下文里带不可信仓库内容）。见 ADR-0003 与 `GLOSSARY.md` 的「出网开口」。
-- **活连接轴要表态**：Modal 会掐掉不再允许的已建立连接，Cilium 明确不掐；我们的 `ct state established,related accept` 事实上选了 Cilium 那侧，但 #24 与 ADR-0003 都没写成决定（`network-policy` §推论 6）。
+- **`@deny` 是基座、别家的 `deny` 是补丁**：E2B 原文 "allow rules always take precedence over deny rules"、Vercel 拿 `subnets.allow: 10.0.0.0/8` 当 private network access 的正常用法、Daytona 的 IP 列表无私有段约束（`network-policy` §缺口 6）。**把这条写成一句可被引用的对比**，否则将来有人拿 E2B 要求对齐。**（2026-10-16 复议）**：对它的回答不是翻转次序，而是加一层**出网开口**——厂商那边「`allow` 能开私有段」这件功能，我们用一份**平台侧录入、可随策略下发**的名单承接；调用方仍然只能请求，能不能开由名单裁决（理由：调用方是不可信侧，上下文里带不可信仓库内容）。见 the network policy 与 `GLOSSARY.md` 的「出网开口」。
+- **活连接轴要表态**：Modal 会掐掉不再允许的已建立连接，Cilium 明确不掐；我们的 `ct state established,related accept` 事实上选了 Cilium 那侧，但 #24 与 the network policy 都没写成决定（`network-policy` §推论 6）。
 - **Considered Options 补两条默认值**：Agent Sandbox 的 `NetworkPolicySpec` 空列表 = ingress/egress 双 Default Deny；Docker Sandboxes 初始化后白名单制且推荐 `balanced` 中间档（`architecture` ⚠️4）。
 - **Claude Code devcontainer 为了在容器里装防火墙必须给 `NET_ADMIN`+`NET_RAW`**——「容器保持默认能力集」的反面对照，也是我们选「Worker 在宿主侧 `nsenter` 装规则」的正面理由（`architecture` §8.8）。进 Consequences。
 - **DNS 是唯一没有策略面的出网通道**：Vercel「`subnets.allow` leaves DNS unrestricted… code can use those lookups to send data over DNS」、Modal「DNS traffic is allowed without restriction except when all outbound traffic is blocked」、Cloudflare 关网时 DNS 仍是唯一例外（`network-policy` §缺口 7、§推论 3）。#26 的「上游显式指公网」在 `public` 档下等价于 DNS 随便用——**作为已知残余面进规格**，将来要收紧按 Cloudflare 的形态（指定解析器）走。
-- **gVisor 不带来出网收边**：官方文档通篇没有网络策略，只有 `--network` 三档、实验性 `--network-proxy-path`（且明说 "The external peer is responsible for any egress filtering"）与 TBF 限速（`network-policy` §缺口 14）。ADR-0003 把「将来换 gVisor」当出路时，边界要重算。
+- **gVisor 不带来出网收边**：官方文档通篇没有网络策略，只有 `--network` 三档、实验性 `--network-proxy-path`（且明说 "The external peer is responsible for any egress filtering"）与 TBF 限速（`network-policy` §缺口 14）。the network policy 把「将来换 gVisor」当出路时，边界要重算。
 - **被拦的连接从沙箱内看起来仍可能成功**（E2B 原文）——不是我们的实现缺陷，是这一类强制点的共性；v1 只做计数器站得住，**但要在 Skill 里说出来**，否则 agent 会把「装不上包」误判成网络抖动（`network-policy` §推论 2）。
 
-### ADR-0006 / ADR-0008（文件面与落地侧）
+### the file API model / the file transfer model（文件面与落地侧）
 
 - **照抄 moby 这一代**：整条解包链走 `os.Root`（openat2 语义）+ `filepath.IsLocal` 拒绝，**不在用户态改写路径**；containerd 那一代是 `strings.HasPrefix` + 越界时静默 clamp 到 root，**不要抄**（`file-transfer` §发现 1）。
 - **规格级禁令：本系统任何一处都不用 strip-then-compare。** 它就是那批 CVE 的共同根因（GNU tar `safer_name_suffix` 剥离而非拒绝、node-tar 只剥一层 path root、kubectl cp 的 `stripPathShortcuts`+`isRelative` 修了六轮）（`file-transfer` §发现 2、§CVE 清单）。
@@ -126,7 +126,7 @@
 - **`os.Root` 没有 `CreateTemp`**，`rename` 的原子性只在同一挂载点内成立 ⇒ 临时名自己编、临时文件与目标同目录（`file-transfer` §发现 5）。
 - **新缺口：树内崩溃残留的临时文件没有扫帚**（中转区有保留期，树里没有）（`file-transfer` §发现 5）。
 - **Agent Sandbox 的 `/v1/files` 有一份可直接对着实现的语义清单**，逐条过一遍我们的四动词：`GET`/`HEAD`/`PUT`/`DELETE`、原子写（temp + rename）、自动建父目录、非空目录 `DELETE` 回 **409**、越界回 **403**（不是 404）、`symlink-aware sanitization`、**无跨请求事务、无 CAS，协调责任在调用方**（`architecture` §8.4）。
-- 印证（不需要改）：CRI 零文件 RPC（`file-transfer` §发现 7）；预签名 URL 可重复使用、无法撤销，下载已开始的传输不受过期影响（`file-transfer` §发现 8，撑住 ADR-0007/0008 的地基）。
+- 印证（不需要改）：CRI 零文件 RPC（`file-transfer` §发现 7）；预签名 URL 可重复使用、无法撤销，下载已开始的传输不受过期影响（`file-transfer` §发现 8，撑住 the retention model/0008 的地基）。
 
 ### Task 消息与能力通道（#7 / #17）
 
@@ -152,7 +152,7 @@
 
 - **shim 怎么进镜像**：remote helper 的查找路径（规范只写"自动调用 `git remote-<transport>`"，**没写**按 `PATH` 还是 `GIT_EXEC_PATH` 找）——差一步一手依据，需要一个探针（`sandbox-git-integration.md`）。
 - **日志与水位线的存储形态与保留期**：本批没有可借的厂商对照；与 §3.2 的简化建议互为前提（简化了续传，落哪、留多久仍然要定）。
-- **gVisor 那条出路要重算**（§4 ADR-0003 最后一条）。
+- **gVisor 那条出路要重算**（§4 the network policy 最后一条）。
 
 ---
 
@@ -163,7 +163,7 @@
 | §1、§2 | 四份新调研的横向对照小节（`architecture` §7、§8、⚠️ 汇总；`network-policy` §字段对照表；`file-transfer` §CVE 清单；`git` 接缝对照） |
 | §3.1 | `prior-art` §19 + 本批未找到先例 |
 | §3.2 | `prior-art` §1.1；`architecture` §7（日志不在任何厂商对象模型里） |
-| §4 ADR-0001/0003 | `architecture` §5.1/§8.5/§8.8/⚠️4/⚠️8；`network-policy` §缺口 6/7/14、§推论 2/3/6 |
-| §4 ADR-0006/0008 | `file-transfer` §发现 1/2/4/5/7/8、§CVE 清单；`architecture` §8.4 |
+| §4 the credentials model/0003 | `architecture` §5.1/§8.5/§8.8/⚠️4/⚠️8；`network-policy` §缺口 6/7/14、§推论 2/3/6 |
+| §4 the file API model/0008 | `file-transfer` §发现 1/2/4/5/7/8、§CVE 清单；`architecture` §8.4 |
 | §4 Task/通道 | `architecture` §8.2；`sandbox-git-integration.md`（remote helper 规范节 + 实测节） |
 | §4 域模型 | `architecture` §8.6/§8.7/§8.9/§8.11、⚠️1/⚠️6 |

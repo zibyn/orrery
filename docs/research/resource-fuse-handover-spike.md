@@ -1,6 +1,6 @@
-# ADR-0030 spike 2：升级时交接 `/dev/fuse` 会话
+# lazy Resources spike 2：升级时交接 `/dev/fuse` 会话
 
-日期 **2026-11-13**。对应 ADR-0030 Q21 的第二个 spike：`orrery-resourcefs` 升级时，新进程能否接过正在服务的 FUSE 会话，并保证 Sandbox 里的读取既不报错、也不卡住。
+日期 **2026-11-13**。对应 lazy Resources Q21 的第二个 spike：`orrery-resourcefs` 升级时，新进程能否接过正在服务的 FUSE 会话，并保证 Sandbox 里的读取既不报错、也不卡住。
 
 ## 上游 go-fuse 为什么不行
 
@@ -53,7 +53,7 @@ JuiceFS v1.2 起支持平滑升级，但它的文档没有说明内部机制（`
 ## 结论
 
 1. **通过**：交接期间 Sandbox 没有报错，读取也没有卡住，交接前后读到的内容一致。
-2. **实现上的前提**（写进 ADR-0030）：
+2. **实现上的前提**（写进 lazy Resources）：
    - 守护进程用 `fuse.RawFileSystem`，nodeid 由 manifest 决定，句柄没有状态；
    - 维护一份 go-fuse 补丁：要么向上游提 PR，要么 fork；
    - 交接协议以本 spike 为准。
@@ -64,7 +64,7 @@ JuiceFS v1.2 起支持平滑升级，但它的文档没有说明内部机制（`
 
 ## 未测
 
-- 一个守护进程同时服务多个挂载（ADR-0030 是每个 Node 一个守护进程、每个版本一个挂载），每个挂载各自交接。
+- 一个守护进程同时服务多个挂载（lazy Resources 是每个 Node 一个守护进程、每个版本一个挂载），每个挂载各自交接。
 - 新进程在交接中途崩溃。
 - runsc 下的交接。
 - manifest 达到 100 万条目时新进程的启动时间。这段时间旧进程仍在服务，所以只影响升级耗时，不会造成卡顿。

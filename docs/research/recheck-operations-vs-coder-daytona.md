@@ -1,6 +1,6 @@
-# 重查 #38（控制层与 Node 运维，ADR-0014）：对照 Coder 与 Daytona
+# 重查 #38（控制层与 Node 运维）：对照 Coder 与 Daytona
 
-调研日期 **2026-10-17**。只用一手来源（官方文档、钉死 commit 的源码）；厂商原文保留英文。没找到一手理由的标【推断】。以工作区里的 ADR-0014（含 Exec Supervisor、Node 退役、分流三处今日修订）与 ADR-0015 为准。身份、mTLS、出网由另一份 #37 重查负责，本文只在必要处点到为止。
+调研日期 **2026-10-17**。只用一手来源（官方文档、钉死 commit 的源码）；厂商原文保留英文。没找到一手理由的标【推断】。以工作区里的 the operations model（含 Exec Supervisor、Node 退役、分流三处今日修订）与 the scheduling model 为准。身份、mTLS、出网由另一份 #37 重查负责，本文只在必要处点到为止。
 
 | 项目 | tag | commit |
 |---|---|---|
@@ -15,18 +15,18 @@
 
 ## 先读这几条
 
-1. **周期任务的锁要换成事务级 advisory lock（应修改）。** ADR-0014 写的是 `pg_try_advisory_lock`，这是会话级锁。Coder 的单例任务全部走 `pg_try_advisory_xact_lock`，SQL 注释写明 *"This must be called from within a transaction. The lock will be automatically released when the transaction ends."*（`C/coderd/database/queries/lock.sql#L8-L13`）。会话级锁绑在连接池里的某条连接上，任务 panic 或忘了 unlock，这条连接就一直持有锁，这个任务从此再也跑不起来。我们的迁移已经用 `pg_advisory_xact_lock`，周期任务应该和它一致。
-2. **MinIO 上游已归档，规格里别把它写成依赖（应修改）。** `minio/minio` 仓库已 archived，README 第一行是 *"THIS REPOSITORY IS NO LONGER MAINTAINED."*（`https://github.com/minio/minio`，`archived: true`）。Daytona 有一张开着的 issue 讨论替换（daytonaio/daytona#4617），维护者回复 *"Minio is only a development dependency for us"*。ADR-0012 和 ADR-0014 都直接写了 MinIO。应改成「S3 兼容对象存储」，MinIO 只作为一个可选实现。ADR-0012 里「是否校验 `x-amz-checksum-sha256`」那条待测项，也要换到实际选定的存储上去测。
+1. **周期任务的锁要换成事务级 advisory lock（应修改）。** the operations model 写的是 `pg_try_advisory_lock`，这是会话级锁。Coder 的单例任务全部走 `pg_try_advisory_xact_lock`，SQL 注释写明 *"This must be called from within a transaction. The lock will be automatically released when the transaction ends."*（`C/coderd/database/queries/lock.sql#L8-L13`）。会话级锁绑在连接池里的某条连接上，任务 panic 或忘了 unlock，这条连接就一直持有锁，这个任务从此再也跑不起来。我们的迁移已经用 `pg_advisory_xact_lock`，周期任务应该和它一致。
+2. **MinIO 上游已归档，规格里别把它写成依赖（应修改）。** `minio/minio` 仓库已 archived，README 第一行是 *"THIS REPOSITORY IS NO LONGER MAINTAINED."*（`https://github.com/minio/minio`，`archived: true`）。Daytona 有一张开着的 issue 讨论替换（daytonaio/daytona#4617），维护者回复 *"Minio is only a development dependency for us"*。the persistence model 和 the operations model 都直接写了 MinIO。应改成「S3 兼容对象存储」，MinIO 只作为一个可选实现。the persistence model 里「是否校验 `x-amz-checksum-sha256`」那条待测项，也要换到实际选定的存储上去测。
 3. **Agent 的 minor 比控制层新时要拒绝（应修改）。** Coder 的 `apiversion.Validate` 遇到 major 相同、对方 minor 更高时直接报错：*"server is at version %d.%d, behind requested minor version %s"*（`C/apiversion/apiversion.go#L49-L63`）。agent 和 provisioner daemon 握手都走这个函数（`C/coderd/workspaceagentsrpc.go#L52`、`C/enterprise/coderd/provisionerdaemons.go#L257`）。我们写的是「同一 major 内任何 minor 偏差都接受」，同时又要求「先升控制层」。只有拒绝更新的 minor，这条顺序才真正被执行。
 4. **两家都防住了而我们没防：Docker 挂了但 Agent 还活着（应修改）。** Daytona 的 runner 每次心跳都带 `serviceHealth`，只要有一项不健康就把 runner 置为 `UNRESPONSIVE`，放置时只挑 `READY` 的 runner（`DT/apps/api/src/sandbox/services/runner.service.ts#L475-L488`、`#L297-L301`）。我们的心跳只刷新 `last_seen_at`。Runtime 已经死了，Agent 还在心跳，Scheduler 会继续往这个 Node 上放。应规定：Runtime 健康状况随心跳上报，不健康的 Runtime 像 Unreachable 一样停止接收新放置。
-5. **部署件数不算多。** 我们有五件：控制层、Agent、PostgreSQL、S3 存储、registry。Coder 最少两件（coderd 和 PG，PG 甚至能由 coderd 自己拉起），Daytona 的 compose 核心是九件。多出来的 S3 和 registry 是 ADR-0012 的 Resource/Snapshot 功能需要的，Coder 没有这些功能，Daytona 有，而且 Daytona 也是「distribution + S3」这个形状。**PostgreSQL 存执行日志**这件事，Coder 是正例（加了上限，也删数据），Daytona 根本不往 PG 存日志，但也没有出事的反例。Coder 的教训是 *"PostgreSQL typically isn't technically fantastic at holding these types of event-based data indefinitely"*（coder/coder#20743），所以要配默认保留期，不能默认永久。
+5. **部署件数不算多。** 我们有五件：控制层、Agent、PostgreSQL、S3 存储、registry。Coder 最少两件（coderd 和 PG，PG 甚至能由 coderd 自己拉起），Daytona 的 compose 核心是九件。多出来的 S3 和 registry 是 the persistence model 的 Resource/Snapshot 功能需要的，Coder 没有这些功能，Daytona 有，而且 Daytona 也是「distribution + S3」这个形状。**PostgreSQL 存执行日志**这件事，Coder 是正例（加了上限，也删数据），Daytona 根本不往 PG 存日志，但也没有出事的反例。Coder 的教训是 *"PostgreSQL typically isn't technically fantastic at holding these types of event-based data indefinitely"*（coder/coder#20743），所以要配默认保留期，不能默认永久。
 6. **可以少一个监听面：`api` 和 `gateway` 合并（应简化）。** 两者都用 API Token 认证。Coder 的 REST、PTY WebSocket 和 agent 连接共用一个 `--http-address`（`C/codersdk/deployment.go#L1790-L1792`）。`node` 和 `enroll` 要不要合并属于 TLS 配置问题，交给 #37。
 
 ---
 
 ## 逐条对照表
 
-| # | ADR-0014 裁决 | Coder | Daytona | 判定 |
+| # | the operations model 裁决 | Coder | Daytona | 判定 |
 |---|---|---|---|---|
 | 1 | **单进程**：REST、Tool API、Gateway 编进一个二进制；无权威状态；多副本只作为升级路 | 一个 `coderd`，内置 3 个 provisioner daemon（`C/codersdk/deployment.go#L3270-L3276`）；HA 是 premium 功能（既有调研 §1a） | API 是 NestJS 单进程，*"The snapshot builder and sandbox manager run as internal processes within the API"*（`DT/apps/docs/src/content/docs/en/architecture.mdx#L37`）；proxy、ssh-gateway 是独立进程；多副本靠 Redis 锁 | **保留**：三家都是「一个 API 进程 + PG」。Daytona 拆出 proxy 是为了按主机名路由预览，我们没有这个需求 |
 | 2 | **不引作业队列**：意图表即队列，`NOTIFY` 唤醒加轮询兜底；周期任务各自 `pg_try_advisory_lock` | provisioner 作业用 `SKIP LOCKED`，jobreaper 回收（既有调研 §1b）。单例任务用**事务级** `pg_try_advisory_xact_lock`（`C/coderd/database/queries/lock.sql#L8-L13`）。PG pubsub 有 watchdog，*"time without receiving a heartbeat ... before we consider the watchdog to have timed out"*，5 分钟没收到就让 server 退出（`C/coderd/database/pubsub/watchdog.go#L17-L22`、`C/cli/server.go#L1393-L1394`） | 有一张 `job` 表，按 runner 投递：写 PG 后在事务外 `LPUSH` 到 Redis，*"If transaction rolls back, notification is harmless (runner will poll and find nothing)"*；runner 用 `BRPOP` 长轮询，DB 认领兜底（`DT/apps/api/src/sandbox/services/job.service.ts#L88-L90`、`#L122-L140`）；每分钟一个 cron 按类型把超时作业判 FAILED（30–120 分钟，`#L28-L34`、`#L403`）。单例 cron 用 Redis `SET NX EX` 带 TTL 的锁（`DT/apps/api/src/sandbox/common/redis-lock.provider.ts#L26`） | 意图表与 NOTIFY 加轮询：**保留**（比 Daytona 少一个 Redis；Coder 的 watchdog 说明 LISTEN 会悄无声息地断，所以轮询兜底**不能省**）。锁的函数：**应修改**为 `pg_try_advisory_xact_lock`，原因见「先读」第 1 条 |
@@ -50,7 +50,7 @@
 
 ### §2 / 「先读」1：事务级锁
 
-Coder 的 dbpurge 和 dbrollup 都是 `InTx` 包住 `tx.TryAcquireLock(...)`（`C/coderd/database/dbrollup/dbrollup.go#L93-L109`、既有调研 §1a）。用 xact 锁有三个好处：锁的生命周期就是事务；不依赖连接池把同一条连接还给你；进程崩了，PG 会话结束时自动释放。ADR-0014 里的 Reconciler sweep、purge、GC sweep 都应写 `pg_try_advisory_xact_lock`。只有一种情况需要会话级锁：一轮工作必须跨多个事务（比如分批删除，每批单独提交）。那时要在一条专用连接上拿锁，并且写明这一点。【推断】purge 分批删时就属于这种情况。Coder 的做法是整轮放在一个事务里，每张表 `LIMIT` 一批，下一轮再继续（`C/coderd/database/dbpurge/dbpurge.go#L193-L320`），这样仍然可以用 xact。
+Coder 的 dbpurge 和 dbrollup 都是 `InTx` 包住 `tx.TryAcquireLock(...)`（`C/coderd/database/dbrollup/dbrollup.go#L93-L109`、既有调研 §1a）。用 xact 锁有三个好处：锁的生命周期就是事务；不依赖连接池把同一条连接还给你；进程崩了，PG 会话结束时自动释放。the operations model 里的 Reconciler sweep、purge、GC sweep 都应写 `pg_try_advisory_xact_lock`。只有一种情况需要会话级锁：一轮工作必须跨多个事务（比如分批删除，每批单独提交）。那时要在一条专用连接上拿锁，并且写明这一点。【推断】purge 分批删时就属于这种情况。Coder 的做法是整轮放在一个事务里，每张表 `LIMIT` 一批，下一轮再继续（`C/coderd/database/dbpurge/dbpurge.go#L193-L320`），这样仍然可以用 xact。
 
 ### §5 / 「先读」4：Runtime 健康
 
@@ -58,7 +58,7 @@ Daytona 的写法：*"Runner ... services reported unhealthy"* → `updateData.s
 
 ### §8：删除 Node 的护栏
 
-ADR-0014 的 Liveness 段写着 *"`lost` is an explicit `admin` act (declare the Node lost, or delete it)"*。也就是说，删除本身就等于宣告 lost。Daytona 把这两件事分开了：删除要求 `unschedulable`，并且没有未归档、未销毁的沙箱，否则报错（`runner.service.ts#L401-L410`）。【推断】Daytona 这样做，是为了防止 admin 误删一个还挂着数据的 runner。建议：`DELETE /nodes/{id}` 要求 Node 已 paused、且没有非终态的 Workspace，否则返回冲突错误，并提示先「宣告 lost」。宣告 lost 仍然是唯一一个能把 Workspace 判死的动作。
+the operations model 的 Liveness 段写着 *"`lost` is an explicit `admin` act (declare the Node lost, or delete it)"*。也就是说，删除本身就等于宣告 lost。Daytona 把这两件事分开了：删除要求 `unschedulable`，并且没有未归档、未销毁的沙箱，否则报错（`runner.service.ts#L401-L410`）。【推断】Daytona 这样做，是为了防止 admin 误删一个还挂着数据的 runner。建议：`DELETE /nodes/{id}` 要求 Node 已 paused、且没有非终态的 Workspace，否则返回冲突错误，并提示先「宣告 lost」。宣告 lost 仍然是唯一一个能把 Workspace 判死的动作。
 
 ### §9 / 「先读」3：minor 方向
 
@@ -73,11 +73,11 @@ Coder `Validate` 的注释举了例子：*"given majors {1, 2} and minor 2 ... 2
 
 ### §13：`api` 与 `gateway`
 
-ADR-0014 拆开这两个面，理由是认证不同。但表里两者都写着 *API Token*。两者都要加进出网的减法集，分开也没有给减法集带来任何好处。Coder 把 REST 和 PTY WebSocket（`/api/v2/workspaceagents/{id}/pty`）放在同一个 listener 上。【推断】拆开唯一可能的好处是以后可以单独扩容 Gateway，而这正是 ADR 已经否决的多副本方向。合并成一个 `api` 面之后：五个监听面变四个，配置少一项，减法集少一个地址。
+the operations model 拆开这两个面，理由是认证不同。但表里两者都写着 *API Token*。两者都要加进出网的减法集，分开也没有给减法集带来任何好处。Coder 把 REST 和 PTY WebSocket（`/api/v2/workspaceagents/{id}/pty`）放在同一个 listener 上。【推断】拆开唯一可能的好处是以后可以单独扩容 Gateway，而这正是 ADR 已经否决的多副本方向。合并成一个 `api` 面之后：五个监听面变四个，配置少一项，减法集少一个地址。
 
 ### §14：`redirect.disable`
 
-既有调研给出的理由是 *"不想暴露 MinIO 就 `redirect: disable: true`"*。但按 ADR-0012，Node Agent 本来就要从对象存储拉 Resource，用的是预签名 URL，所以 Node 到 S3 的网络本来就是通的，关掉 redirect 什么也藏不住。代价却很实在：每一层镜像的字节都要经过 registry 进程中转，而 GPU 镜像动辄几十 GB。Daytona 没有设置这一项，用的是 distribution 默认的 307 重定向。未找到 Daytona 的一手理由。【推断】用默认值，是为了让 runner 直接从对象存储拉 blob，不让 registry 成为吞吐瓶颈。前提是：redirect 生成的预签名 URL 的主机名，必须是 Node 能访问到的地址（`redirectendpoint` 可以单独配置，见既有调研 §5）。
+既有调研给出的理由是 *"不想暴露 MinIO 就 `redirect: disable: true`"*。但按 the persistence model，Node Agent 本来就要从对象存储拉 Resource，用的是预签名 URL，所以 Node 到 S3 的网络本来就是通的，关掉 redirect 什么也藏不住。代价却很实在：每一层镜像的字节都要经过 registry 进程中转，而 GPU 镜像动辄几十 GB。Daytona 没有设置这一项，用的是 distribution 默认的 307 重定向。未找到 Daytona 的一手理由。【推断】用默认值，是为了让 runner 直接从对象存储拉 blob，不让 registry 成为吞吐瓶颈。前提是：redirect 生成的预签名 URL 的主机名，必须是 Node 能访问到的地址（`redirectendpoint` 可以单独配置，见既有调研 §5）。
 
 ---
 

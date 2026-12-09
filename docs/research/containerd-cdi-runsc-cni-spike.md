@@ -1,6 +1,6 @@
 # containerd 2.x 的 CDI、runsc 的 cgroup 回读、runsc + CNI netns：三条前提的实测（spike #161 / spec #160）
 
-只回答 `#161` 的三个问题，不重新论证 ADR-0026 的设计。每条结论都给出处与在 `xzai-a800-8` 上跑出来的输出。
+只回答 `#161` 的三个问题，不重新论证 the containerd provider 的设计。每条结论都给出处与在 `xzai-a800-8` 上跑出来的输出。
 
 **可信度分档**：
 - **【源码读出】** 源码文件 + 行号（containerd `v2.2.1`，tag 对象 `b4360bae`，提交 `dea7da592f5d`；gVisor `release-20261026.0`）。
@@ -19,7 +19,7 @@
 | 3b | 宿主进程 setns 进记录下来的 netns 路径，能否访问 Sandbox 里的端口（Tunnel 的做法） | **否（runsc 下）**；runc 下是 | runsc 启动后这个 netns 里只剩 `lo` 和一个没有地址的 `eth0`，没有路由（`Network is unreachable`）。客户机的 `127.0.0.1` 在 Sentry 网络栈里，宿主内核的 netns 碰不到。可行的路径是：仓库现有的 Supervisor 转发器走运行目录挂载上的 UDS（runsc 需要 `host-uds=create`），或者 `runsc port-forward --stream`（§3.3）。 |
 | 3c | 宿主侧 veth 上的 nftables 能否过滤 runsc Sandbox 的出网 | **是** | runsc 的包照常走 veth 出去。用 `bridge` family 表、`iifname "<host veth>"` 匹配，`input` 钩子管发往宿主的流量，`forward` 钩子管 Sandbox 之间的流量；`ct state established,related` 在 5.15 的 bridge family 上可用。 |
 
-**负面结论只有 3b**，已作为评论发在 `#160` 上，写明它要求 ADR-0026 改什么。
+**负面结论只有 3b**，已作为评论发在 `#160` 上，写明它要求 the containerd provider 改什么。
 
 ## 1. CDI 注入（Q1）
 
@@ -67,7 +67,7 @@ GPU 0: NVIDIA A800-SXM4-80GB (UUID: GPU-2619d375-d5a3-09f2-b92f-bd293b17d3c5)
 head: cannot open '/tmp/n0' for reading: Operation not permitted
 ```
 
-`/dev/nvidia0` 不存在；自己 `mknod` 出 GPU 0 的节点（`195:0`）也打不开，被设备 cgroup 挡住。ADR-0009 要求的「回读设备节点」可以直接用 `spec.Linux.Devices`，或者在容器里 `ls /dev/nvidia*`。
+`/dev/nvidia0` 不存在；自己 `mknod` 出 GPU 0 的节点（`195:0`）也打不开，被设备 cgroup 挡住。the Runtime Provider contract 要求的「回读设备节点」可以直接用 `spec.Linux.Devices`，或者在容器里 `ls /dev/nvidia*`。
 
 ### 1.3 顺带：gvisor Node 必须自己拒绝 CDI 请求
 
@@ -147,7 +147,7 @@ default via 10.213.0.1 dev eth0 scope link
 [   0.000000] Starting gVisor...
 ```
 
-两点后果：① runsc 启动后这个 netns 不能再复用。Stop 时要按 ADR-0026 拆掉 netns 并做 CNI DEL，Create 时重建，这和 #160 的设计一致。② 第一次实验里容器很快退出了，netns 仍然没有地址，证明删地址发生在启动时，而不是退出时。
+两点后果：① runsc 启动后这个 netns 不能再复用。Stop 时要按 the containerd provider 拆掉 netns 并做 CNI DEL，Create 时重建，这和 #160 的设计一致。② 第一次实验里容器很快退出了，netns 仍然没有地址，证明删地址发生在启动时，而不是退出时。
 
 ### 3.3 setns 进 netns 访问端口（3b = runsc 下否）
 
@@ -163,7 +163,7 @@ setns(b)->127.0.0.1                -> hello-from-runc    rc=0
 setns(b)->10.213.0.3               -> hello-from-runc    rc=0
 ```
 
-在 runc 下，`setns` 后 dial `127.0.0.1:PORT` 可行（ADR-0017 描述的就是这条路）。在 runsc 下不可行：客户机的回环和 socket 都在 Sentry 里。走 bridge IP 也不等价：只绑在 `127.0.0.1` 的服务在 bridge 上访问不到（下面的 `8081`）。
+在 runc 下，`setns` 后 dial `127.0.0.1:PORT` 可行（the whole-system model 描述的就是这条路）。在 runsc 下不可行：客户机的回环和 socket 都在 Sentry 里。走 bridge IP 也不等价：只绑在 `127.0.0.1` 的服务在 bridge 上访问不到（下面的 `8081`）。
 
 **runsc 下实测可行的两条路：**
 
@@ -261,4 +261,4 @@ runsc 的 netstack 发出的包和 runc 一样过宿主 veth，过滤和 Isolati
 - gVisor 文档：networking <https://gvisor.dev/docs/user_guide/networking/>；containerd 配置（`runsc_config`、`ConfigPath`）<https://gvisor.dev/docs/user_guide/containerd/configuration/>；安装 <https://gvisor.dev/docs/user_guide/install/>
 - CNI plugins：bridge <https://www.cni.dev/plugins/current/main/bridge/>，host-local <https://www.cni.dev/plugins/current/ipam/host-local/>
 - nftables bridge family：<https://wiki.nftables.org/wiki-nftables/index.php/Nftables_families>
-- 仓库内：`internal/agent/tunnel.go`（`forwardSandboxPort`、`dialSandboxPort`），`internal/supervisor/forward.go:35`，`internal/supervisor/run.go:112`；ADR-0017（Tunnel 进 netns 后 dial `127.0.0.1:PORT`）；ADR-0009（limits 回读）
+- 仓库内：`internal/agent/tunnel.go`（`forwardSandboxPort`、`dialSandboxPort`），`internal/supervisor/forward.go:35`，`internal/supervisor/run.go:112`；the whole-system model（Tunnel 进 netns 后 dial `127.0.0.1:PORT`）；the Runtime Provider contract（limits 回读）

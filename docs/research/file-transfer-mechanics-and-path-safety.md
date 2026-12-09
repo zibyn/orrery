@@ -95,8 +95,8 @@
 
 **对我们的推论**
 
-- **可抄的是错误面，不是寻址**：我们 `ls`/`download`/`upload` 的对外错误应当把「路径不存在」「父目录不存在」「已存在」分成三个，而不是合成一个 `invalid_argument`（我们的 ADR-0008 现在只把签发阶段失败合成 `invalid_argument`，逐路径结果里有 `code` 却没定死取值——这是 `#17` 该收的口）。
-- `createDirectory` 拒绝 mkdirp 的取向与我们**相反**，且是有意的：我们 `upload` 落地是自动 `mkdir -p`（ADR-0008），因为树里没有 `mkdir` 这个动词，调用方不该被迫先提一个 Task 去建目录。差别要记明，别被 VS Code 的取向带偏。
+- **可抄的是错误面，不是寻址**：我们 `ls`/`download`/`upload` 的对外错误应当把「路径不存在」「父目录不存在」「已存在」分成三个，而不是合成一个 `invalid_argument`（我们的 the file transfer model 现在只把签发阶段失败合成 `invalid_argument`，逐路径结果里有 `code` 却没定死取值——这是 `#17` 该收的口）。
+- `createDirectory` 拒绝 mkdirp 的取向与我们**相反**，且是有意的：我们 `upload` 落地是自动 `mkdir -p`，因为树里没有 `mkdir` 这个动词，调用方不该被迫先提一个 Task 去建目录。差别要记明，别被 VS Code 的取向带偏。
 - 符号链接「类型」与「本体」分两个维度表达、`stat` 返回 referent 元数据——对我们 `ls` 输出是个提示（树里可能有链接，调用方需要能看出来）。
 
 > 来源：<https://code.visualstudio.com/api/references/vscode-api>（`FileSystemProvider` 一节）。
@@ -120,7 +120,7 @@
 
 **对我们的推论**
 
-- 「CRI 没有文件面」= **我们的文件面没有可对齐的运行时接口**，必须自己在 Worker 侧定义——与 ADR-0006 已定的形状一致，此处得到实证。
+- 「CRI 没有文件面」= **我们的文件面没有可对齐的运行时接口**，必须自己在 Worker 侧定义——与 the file API model 已定的形状一致，此处得到实证。
 - 两个**反例**要避开：① `hardlinkRootPath` 越界时**静默 clamp**，这是「绝不静默降级」的反面（我们的规矩是拒绝 + 大声失败）；② `strings.HasPrefix` 前缀比较是字符串判断，正是 §8 共同根因的家族。**我们不要这一代的做法，要 moby 那一代（`os.Root`）。**
 - 代价记一笔：`os.Root` 的方法集里**没有 `CreateTemp`**（逐条列出的方法只有 Chmod/Chown/Chtimes/Close/Create/FS/Lchown/Link/Lstat/Mkdir/MkdirAll/Name/Open/OpenFile/OpenRoot/ReadFile/Readlink/Remove/RemoveAll/Rename/Stat/Symlink/WriteFile）。原子落地要自己编临时名（见 §9）。
 
@@ -149,7 +149,7 @@
 
 - **「剥离/规范化」是本票要根除的模式**：GNU tar 的 `safer_name_suffix`、node-tar 的 single-root-strip、`kubectl cp` 的 `stripPathShortcuts`——三个独立实现的同一个错。**我们的规矩「路径规范化且落在树内」如果实现成「Clean 之后看前缀」，就是同一个错误。**
 - 应改成：**`filepath.IsLocal` 拒绝 + 内核侧兜底**。`filepath.IsLocal`（Go 1.20）文档原文列了它判的四件事（在子树内 / 非绝对 / 非空 / Windows 非保留名），并明说 `"IsLocal is a purely lexical operation."`、`"In particular, it does not account for the effect of any symbolic links that may exist in the filesystem."`——**所以词法判定必须再叠一层内核判定**（`os.Root` / `openat2(RESOLVE_BENEATH)`）。
-- rsync 的两条可直接照抄：①**跳过不可信的链接**（而不是把它解开成目标），并且**让它的存在阻止删除**——等价到我们：`download` 打包时遇到非普通文件要么失败要么明确跳过，且绝不为它造出任何东西；②**`--append` 与 `--append-verify` 的差别就是「断点续传必须把已有数据纳入校验」**——我们的 upload 完成调用要求调用方报 `size` 并逐条核对，正是这个思想（ADR-0008），此处得到独立印证。
+- rsync 的两条可直接照抄：①**跳过不可信的链接**（而不是把它解开成目标），并且**让它的存在阻止删除**——等价到我们：`download` 打包时遇到非普通文件要么失败要么明确跳过，且绝不为它造出任何东西；②**`--append` 与 `--append-verify` 的差别就是「断点续传必须把已有数据纳入校验」**——我们的 upload 完成调用要求调用方报 `size` 并逐条核对，正是这个思想，此处得到独立印证。
 
 > 来源：<https://man7.org/linux/man-pages/man1/rsync.1.html>、<https://man7.org/linux/man-pages/man1/tar.1.html>、<https://sintonen.fi/advisories/tar-extract-pathname-bypass.txt>。另：`docker cp` 与 `podman cp` 的符号链接默认行为**相反**（docker 默认复制链接本身、`-L` 才跟随；podman 默认复制**目标**），见 <https://docs.podman.io/en/latest/markdown/podman-cp.1.html> 与 `vendor-file-apis.md` §1。
 
@@ -181,9 +181,9 @@
 
 **对我们的推论**
 
-- ADR-0007 / ADR-0008 的两条地基被一手原文撑住：**预签名 URL 无法撤销**（⇒「按搬运完成回收」机制上不可能，只能时间驱动）；**下载已开始的传输不受过期影响**（⇒ URL 寿命不是下载方向的传输时间上界，只有 upload 那次 PUT 是）。
-- 一条新增的具名代价：**multipart 一上，清理责任全归我们**——对象不是原子出现、未完成分片不会被普通过期规则清掉，且桶生命周期的粒度是**天**（与 ADR-0007 否决 lifecycle 的理由是同一个）。ADR-0007 §七 已写这条，此处补一手原文作依据。
-- `s3 sync` 的判据是**反面教材**：size+mtime 明确不保证内容一致。我们的判据不能退化成 mtime——`size` 断言 + 逐条结果（ADR-0008）才是「半截文件不能当成功」的兑现。
+- the retention model / the file transfer model 的两条地基被一手原文撑住：**预签名 URL 无法撤销**（⇒「按搬运完成回收」机制上不可能，只能时间驱动）；**下载已开始的传输不受过期影响**（⇒ URL 寿命不是下载方向的传输时间上界，只有 upload 那次 PUT 是）。
+- 一条新增的具名代价：**multipart 一上，清理责任全归我们**——对象不是原子出现、未完成分片不会被普通过期规则清掉，且桶生命周期的粒度是**天**（与 the retention model 否决 lifecycle 的理由是同一个）。the retention model §七 已写这条，此处补一手原文作依据。
+- `s3 sync` 的判据是**反面教材**：size+mtime 明确不保证内容一致。我们的判据不能退化成 mtime——`size` 断言 + 逐条结果才是「半截文件不能当成功」的兑现。
 
 > 来源：<https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html>、<https://docs.aws.amazon.com/AmazonS3/latest/userguide/upload-objects.html>、<https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html>、<https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html>、<https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html>、<https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html>、<https://raw.githubusercontent.com/opencontainers/distribution-spec/main/spec.md>。
 
@@ -236,7 +236,7 @@
 | ② **不跟随符号链接** | ✅ **够，且被两个先例加固** | kubectl cp 的终局修法是**移除符号链接支持**（CVE-2019-11251）；rsync `--safe-links` 在接收端**丢弃**出树链接。要补：`os.Root` **允许**树内符号链接、只拒绝出树（moby 注释：`"containment applies when the symlink is followed, not at creation"`），所以「不跟随」必须显式落实（逐段 `O_NOFOLLOW` / `RESOLVE_NO_SYMLINKS` / `os.Root` 的 openat 语义），并且**写方向**不能在树里造出链接 |
 | ③ **只处理普通文件 + 体积上界** | ✅ **够，而且比库给的保证强** | `os.Root` 文档明说它**不禁止**「traversal of filesystem boundaries, Linux bind mounts, /proc special files, or access to Unix device files」；`open(2)` 的 `O_NOFOLLOW` **只作用于最后一段**（前导分量照样跟随）。所以「普通文件」必须自己判：`Lstat` 确认类型 → `open` → **`fstat` 复查 inode 一致**（否则检查与打开的可能是两个 inode，回到 TOCTOU） |
 | ④ **（本票新增）同目录原子 rename** | ❌ **现在没人在 ADR 里认领** | `rename` 的原子性**只在同一挂载点内**成立；`os.Root` 方法集里**没有 `CreateTemp`**（已逐条核对），临时名要自己编；跨挂载点会 `EXDEV`，而先行形态明确**不 fallback 到复制+删除**（Cloudflare：`"The method does not fall back to copying and deleting."`）。这条要写进规格：临时文件必须与目标同目录（同 bind mount） |
-| ⑤ **（本票新增）临时物与残留的清理责任** | ❌ **同上** | 所有被读到的实现都是就地 `O_TRUNC`，所以「半截文件」是它们的已知失败态（Cloudflare 原文：`"A later failure can leave the file created, truncated, or partially written."`）。我们做原子落地是**加密**，但换来一条新责任：**进程崩溃留下的临时名由谁收**。中转区有保留期扫帚（ADR-0007），树里的临时文件没有——这是本票挖出的一个缺口 |
+| ⑤ **（本票新增）临时物与残留的清理责任** | ❌ **同上** | 所有被读到的实现都是就地 `O_TRUNC`，所以「半截文件」是它们的已知失败态（Cloudflare 原文：`"A later failure can leave the file created, truncated, or partially written."`）。我们做原子落地是**加密**，但换来一条新责任：**进程崩溃留下的临时名由谁收**。中转区有保留期扫帚，树里的临时文件没有——这是本票挖出的一个缺口 |
 
 **额外一条加固建议（成本几乎为零）**：`archive/tar` 的 `Reader.Next` 在 `GODEBUG=tarinsecurepath=0` 时会对非本地的条目名返回 `ErrInsecurePath`，且**附带 `"Only file names are validated, not link targets."`**（文档）。它的默认值将来可能翻转（Go 1.20 release notes 原文：`"A future version of Go may disable insecure paths by default."`）。这条**不能当防线**（它默认关着，且不管链接目标），但**可以当第二道探针**：Worker 解包时显式开这个 GODEBUG，任何非本地条目名都会在 `Next` 处先冒出来，日志里留下证据。同理 `archive/zip` 有 `zipinsecurepath`。
 

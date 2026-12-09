@@ -10,7 +10,7 @@
 2. **容器为沙箱的那批，全部是「沙箱里有监听端口」。** Agent Sandbox 的 `sandboxd` 默认 `--listen-host 0.0.0.0`，原文一句话把取舍说穿了：**"Containment is provided by pod isolation and NetworkPolicy, not loopback binding."** Docker Sandboxes 反过来——它用**宿主侧代理**截住沙箱的出网，且沙箱本身是一个 microVM。⚠️ **两家都不是「零监听端口、不可被连入」的沙箱侧主动拨号**（§1.4、§2.4）。
 3. **⭐ 「容器没了工作区还在」在这批里有两个成熟表述，都该引用。** ①Agent Sandbox 有一份**逐字的 KEP**：控制器会 `explicitly *not* delete` PVC 与 Service，恢复时「新 Pod 绑回同一批 PVC」；②**Gitpod/Ona 的 dual disk** 把它做成了产品特性，措辞是 *"Dual disk preserves environment data, **not the identity of the VM**"*（§4.3）——**「保留的是数据、不是机器的身份」正是我们 `Workspace` 定义的那句话。** 反过来，**Codespaces 把持久化外包给了 git**（删掉 codespace 就等于删掉工作，§4.1）——**那是唯一一个与我们的模型真正分道扬镳的**，也是「我们为什么必须自己管保留期」的答案。
 4. **接口上「命令」与「文件」被每一家都切成了两个面**，只是刀口不同：Agent Sandbox 按**协议/端口**切（gRPC vs REST，理由写死在 KEP 里），Docker Sandboxes 按**CLI 动词**切（`sbx exec` vs `sbx cp`），OpenHands 把文件读写塞进命令通道、只把列表与批量搬运分出去，Tekton 的 Result 与 Workspace 本来就是两个对象。**没有一家把它们合成一个面**，这反驳了我们「文件面可以就是流上的一个 tar 双向通道」的省事想法（§1.3、§2.3、§3.2）。
-5. ⚠️ **本票最集中的一类冲突是「凭据进执行侧」**：DevPod *"forward git credentials to a remote machine"*、Tekton 的 `basic-auth` 工作区、OpenHands 的 `X-Session-API-Key` 写进容器环境、`sandboxd` 在沙箱内校验 bearer token——**四家四个形式，同一个取舍**。而唯一与我们同侧的是 **Argo**（凭据只挂 init/wait 容器，主容器没有，§5.1）。`ADR-0001` 的论证现在有正反两面的一手材料了。
+5. ⚠️ **本票最集中的一类冲突是「凭据进执行侧」**：DevPod *"forward git credentials to a remote machine"*、Tekton 的 `basic-auth` 工作区、OpenHands 的 `X-Session-API-Key` 写进容器环境、`sandboxd` 在沙箱内校验 bearer token——**四家四个形式，同一个取舍**。而唯一与我们同侧的是 **Argo**（凭据只挂 init/wait 容器，主容器没有，§5.1）。the credentials model 的论证现在有正反两面的一手材料了。
 6. ⚠️ **「对已停止的沙箱执行命令会把它拉起来」在这里是主路径，且写在 CLI 的 help 文本里**：`sbx exec` 原文 *"If the sandbox is stopped, it is started first."*，`sbx ports publish` 同理（§2.4）。这是 `prior-art` §8 第 2 条判为不可抄的那件事——**但注意它的前提是「沙箱就在本机隔壁」，我们的前提不同，所以理由要写成前提差异而不是品味差异。**
 
 ---
@@ -88,7 +88,7 @@ sandboxd (runtime daemon)
 
 **接口是怎么被「标准化」的（KEP-539.2 原文）**：他们**没有**做能力协商或自检上报，而是**符合性档位**——*"A runtime is considered \"Agent Sandbox Compliant\" if it meets the following criteria."*，并分了 Core / *"**Full Conformance:** Must support all Core methods PLUS **Jupyter Support** and filesystem **Watch** capabilities"*。版本化是一句硬话：*"Treat `process.v1` and `/v1` as protocol versions. Backward-incompatible wire changes require a new version instead of silently changing the v1 contract."*
 ⚠️ **这与 `GLOSSARY` 的「Runtime Capabilities 是后端自检后上报的**事实**，不是它承诺能做到的」是两条路**：他们让**契约**承担标准化（要么符合要么不符合），我们让**运行时自检**承担（`enforced | unsupported` 是事实，不是声明）。**我们的路要求每个后端都能诚实自检；他们的路要求接口足够小以至于不需要自检。** 两者不冲突，但**别在同一个接口上混用**——如果 `Capabilities()` 里的值其实来自实现者的声明，那句话就不成立了。
-还有一条**版本断代的操作方式**值得记：新协议**不与旧的 `python-runtime` API 兼容**，且迁移期 **"the legacy `python-runtime` remains available and is still the default when `sandboxd` is not selected"**，同时 *"the supported SDKs do not inspect these variables or automatically fall back between runtimes"*——**它选择让两代并存但绝不自动回退**。对照 `ADR-0005` 的代际窗口（控制层必须说得出口窗口内每一代）：**他们把这个窗口留在了客户端，我们留在了控制层。** 对我们更有利，因为我们只发布一个客户端。
+还有一条**版本断代的操作方式**值得记：新协议**不与旧的 `python-runtime` API 兼容**，且迁移期 **"the legacy `python-runtime` remains available and is still the default when `sandboxd` is not selected"**，同时 *"the supported SDKs do not inspect these variables or automatically fall back between runtimes"*——**它选择让两代并存但绝不自动回退**。对照 the protocol generation model 的代际窗口（控制层必须说得出口窗口内每一代）：**他们把这个窗口留在了客户端，我们留在了控制层。** 对我们更有利，因为我们只发布一个客户端。
 
 ### 1.4 网络：per-sandbox NetworkPolicy，但**默认拒绝 egress**（与我们的 `egress: public` 相反）
 
@@ -96,7 +96,7 @@ sandboxd (runtime daemon)
 
 官方示例把分层策略写全了（[Network Policy API 示例](https://agent-sandbox.sigs.k8s.io/docs/use-cases/examples/network-policy-api-sandbox/)）：Admin 层 `priority: 100` 的 catch-all `Deny` 打到 `0.0.0.0/0` 与 `::/0`；DNS 必须单独放行且 *"CoreDNS is a `Pass`, not an `Accept`"*（否则会 *"silently reopen it for every sandbox"*）；**"DNS traffic has to be allowed before any FQDN rule can match."**；`domainNames` **只能出现在 `Accept` 规则里**，建议 *"accept by name at higher precedence and deny by CIDR at lower precedence"*。评估顺序 **Admin → NetworkPolicy → Baseline → cluster default**，`priority` 越小越先（0 最高，1000 最低）。
 
-⚠️ **这条与 `ADR-0003` 的 `egress: public` 是正面冲突的两个默认值**：他们从「默认全拒 + 按名字开洞」出发，我们从「全空间减私有段」出发，而且我们明确否决过按域名匹配（SNI 挡不住 domain fronting）。**我们的理由没有被这份材料推翻**（我们的调用方是拿 `pip/npm/go mod` 的开发者，他们的调用方是 `SandboxClaim` 的编排器），但**「默认拒绝」在这里有了一个 K8s 官方项目级的先例**，值得记进 ADR 的 Considered Options，而不是当作已被我们排除的选项。
+⚠️ **这条与 the network policy 的 `egress: public` 是正面冲突的两个默认值**：他们从「默认全拒 + 按名字开洞」出发，我们从「全空间减私有段」出发，而且我们明确否决过按域名匹配（SNI 挡不住 domain fronting）。**我们的理由没有被这份材料推翻**（我们的调用方是拿 `pip/npm/go mod` 的开发者，他们的调用方是 `SandboxClaim` 的编排器），但**「默认拒绝」在这里有了一个 K8s 官方项目级的先例**，值得记进 ADR 的 Considered Options，而不是当作已被我们排除的选项。
 
 `EnvVarsInjectionPolicy`（`Allowed`/`Overrides`/**`Disallowed` 默认**）与 `VolumeClaimTemplatesPolicy`（`Disallowed`/`Allowed`/`Overrides`）默认都是**拒绝**——**模板作者不放权，认领方就不能改沙箱环境**。这与 `prior-art` §4.3「worker 不能向上声明自己的能力」是同一条纪律。
 
@@ -129,11 +129,11 @@ sandboxd (runtime daemon)
 
 **不该抄**
 - ⚠️ **沙箱内监听端口 + 反向代理 + `X-Sandbox-ID` 路由**。它成立的前提是控制层能连进 Pod；我们放弃的正是这个前提。**我们的寻址是「一个 Worker 可达当且仅当它的流开着」（`prior-art` §1.10 的 `/me/` 式寻址），不要为了对齐它的形状而把端口开回来。**
-- ⚠️ **沙箱内守护进程自己校验 bearer token**（`--auth-token-sha256`）。我们沙箱侧的唯一认证主体是 Worker；在沙箱里放一个能验证凭据的进程，等于在信任单元内部再造一个鉴权点，与 `ADR-0001`（凭据只交付给可信侧）方向相反。
+- ⚠️ **沙箱内守护进程自己校验 bearer token**（`--auth-token-sha256`）。我们沙箱侧的唯一认证主体是 Worker；在沙箱里放一个能验证凭据的进程，等于在信任单元内部再造一个鉴权点，与 the credentials model（凭据只交付给可信侧）方向相反。
 - **WarmPool / `replicas` / `/scale` 子资源 / HPA**：`Replicas *int32` 的注释是 *"This field is controlled by an HPA if specified."*——它是一个**给 K8s 自动扩缩容用的池**。我们的「新 Workspace 落到哪台 Worker」是撮合问题（`prior-art` §3.5），不是池容量问题；**池只值得抄它的「事件驱动替换」而不是副本数**：`OnReplenish` 策略下陈旧未认领的沙箱 *"is replaced when it is manually deleted, or when it is claimed"*，且 *"metadata-only edits (annotations or labels) do not make a sandbox stale"*。
 - **`SandboxClaim` 的两条「强制冷启动」副作用**：`Env` 字段一加就 *"the Sandbox will always be cold-started from the template of the warmpool"*，`VolumeClaimTemplates` 一加 *"forces a cold start because warm pool pods will not have these volumes."* **「定制即失配」这个约束 `prior-art` §1.2 已经从 Daytona 的 warm pool 记过一次，这里第二次出现，同样不要抄。**
 - **`shutdownPolicy: DeleteForeground`**（claim 挂着 `deletionTimestamp` 等 Pod 终止完）。我们的终态写是幂等的 stop-record，不需要第三种停机花色。
-- **`NetworkPolicy` 对象本身**：我们要的是 netns 里的 nftables 规则集（`ADR-0003`），不是 K8s 对象；**它的价值是「默认拒绝」这个默认值与分层评估顺序，不是 API 形状。**
+- **`NetworkPolicy` 对象本身**：我们要的是 netns 里的 nftables 规则集（the network policy），不是 K8s 对象；**它的价值是「默认拒绝」这个默认值与分层评估顺序，不是 API 形状。**
 
 ---
 
@@ -180,7 +180,7 @@ sandboxd (runtime daemon)
 
 - ⚠️⚠️ **`sbx exec` 的隐式 auto-start 与 `sbx ports publish` 的 *"Publishing a local port starts a stopped sandbox before creating the host binding."* 是同一件事的两次出现。** 这是 `prior-art` §8 第 2 条判为**不可抄**的那条（Vercel 的隐式 auto-resume：把「派发」变成一个可能无界等待的拉起动作，并用表面存活盖住死掉的机队）。**Docker 把它做进了 help 文本，说明在「本地单机、沙箱就在隔壁」的前提下它是舒服的**——**我们的前提不同（跨机器、Workspace 只能回到归属 Worker），所以结论仍是不抄，但理由要写清是前提差异不是品味差异。**
 - **不支持 detached exec**——对我们是一个反向证据：**「一条命令可能在后台继续跑」不是普遍需求**，我们的 Task 全是同步等终态的，这没问题。
-- `sbx exec` 支持 `-i/-t/-u/-w/-e/--privileged`，`--cloud` 下 `-d/--user/--privileged` 被 **rejected rather than silently ignored**（原文）——**「能力不支持就大声拒绝，不静默降级」**，与 `ADR-0003` 的 `enforced | unsupported` 三值同一条纪律。
+- `sbx exec` 支持 `-i/-t/-u/-w/-e/--privileged`，`--cloud` 下 `-d/--user/--privileged` 被 **rejected rather than silently ignored**（原文）——**「能力不支持就大声拒绝，不静默降级」**，与 the network policy 的 `enforced | unsupported` 三值同一条纪律。
 
 ### 2.5 工作区挂载：三种模式，且云端没有工作区
 
@@ -201,15 +201,15 @@ sandboxd (runtime daemon)
 - **默认姿态要读准**：策略**未初始化**前没有默认（`sbx policy init` *"must be run before adding custom allow/deny rules or starting a sandbox for the first time"*），初始化之后是**白名单制**——*"All outbound TCP traffic, including HTTP, HTTPS, and SSH, is blocked unless an explicit rule allows the destination."*、*"Outbound UDP is disabled by default."*、*"ICMP is blocked."*、*"DNS queries use the sandbox's internal resolver, which enforces network policy."*
 - **策略档位有三个，名字在 CLI 里**：`sbx policy init allow-all|balanced|deny-all`，其中 *"balanced — Typical development traffic is allowed, such as AI services and package registries"* 是**文档推荐的默认**。这是「档位化 egress」最直白的一个产品级先例——**且 `balanced` 这个档位恰好承认了我们 `egress: public` 的那条理由**（改代码要能装依赖）。
   ⚠️ **与本批的 `sandbox-network-policy-apis.md` §0.1 对读**：那份的结论是「行业默认几乎都是出网开着，默认关的只有 Claude Code / sandbox-runtime 与 Cilium·K8s NetworkPolicy 两家」。**本节要补进去的是两个新数据点**——Agent Sandbox 的 `NetworkPolicySpec` 空列表 = ingress/egress 双 Default Deny（§1.4），以及 Docker Sandboxes 的**白名单制 + `balanced` 档**（本节）。前者其实是 Cilium·K8s 那家的一部分（它就用 NetworkPolicy），**真正的新增量只有 `balanced` 这个「够用的中间档」**。
-- 凭据：*"Credential values never enter the VM."* / *"The proxy replaces the sentinel with the real credential after the request has left the microVM."* / *"The credential remains on the host."* ——**这就是 `ADR-0001` 的路线 A，一字不差**；`sbx_secret` 还区分 **service secrets（代理注入）** 与 **registry secrets（宿主专用，"not injected into sandboxes unless --all-sandboxes or --sandbox is set"，"the credential never enters the sandbox filesystem"）**。
+- 凭据：*"Credential values never enter the VM."* / *"The proxy replaces the sentinel with the real credential after the request has left the microVM."* / *"The credential remains on the host."* ——**这就是 the credentials model 的路线 A，一字不差**；`sbx_secret` 还区分 **service secrets（代理注入）** 与 **registry secrets（宿主专用，"not injected into sandboxes unless --all-sandboxes or --sandbox is set"，"the credential never enters the sandbox filesystem"）**。
 - ⚠️ 策略不可改动的清单（原文列举）：宿主文件系统（挂载点与共享 skills store 之外）、Host Docker daemon、**沙箱之间直连**、外部 ICMP。**「沙箱之间不能直连」是这条边界的一等公民。**
 
 ### 2.7 该抄 / 不该抄
 
 **该抄**
-- ⭐ **`sbx policy init allow-all|balanced|deny-all` 的档位命名与 `balanced` 的定位**。`ADR-0003` 现在把 `public` 做成默认并说「白名单是追加入口」；**`balanced` 这个名字比自己发明一个更值得直接借**——它把「够用的默认」和「全开/全关」并排摆出来，且用文档明确了每个档位放行什么。
+- ⭐ **`sbx policy init allow-all|balanced|deny-all` 的档位命名与 `balanced` 的定位**。the network policy 现在把 `public` 做成默认并说「白名单是追加入口」；**`balanced` 这个名字比自己发明一个更值得直接借**——它把「够用的默认」和「全开/全关」并排摆出来，且用文档明确了每个档位放行什么。
 - ⭐ **`sbx stop`（留状态）与 `sbx rm`（删净）是两个动词，且 `sbx rm` 之后 "only host workspace files remain"**。这正是我们要写进 GLOSSARY 的那句「冷档只剩宿主目录」的产品级措辞。
-- ⭐ **「云端档没有宿主工作区」这条反例**：它反证了「工作区树」不是免费概念——**没有宿主目录时，你就退化成「沙箱的文件系统就是全部」，而那就必须上快照/volume/TTL 一整套。** 我们的「工作区树是唯一活着的东西」之所以能换来简单，代价是**每台机器都要有可写的宿主目录**。这条要写进 `ADR-0006` 的 Consequences。
+- ⭐ **「云端档没有宿主工作区」这条反例**：它反证了「工作区树」不是免费概念——**没有宿主目录时，你就退化成「沙箱的文件系统就是全部」，而那就必须上快照/volume/TTL 一整套。** 我们的「工作区树是唯一活着的东西」之所以能换来简单，代价是**每台机器都要有可写的宿主目录**。这条要写进 the file API model 的 Consequences。
 - ⭐ **`--clone` 模式 + `sandbox-<name>` git remote**：宿主原仓只读、沙箱内私有克隆、具名 remote 取回。**这是我们「远端动词由 Worker 代执行」之外的第二条可行路**，值得在 `sandbox-git-integration` 那份里对照。
 - ⭐ **能力不支持就拒绝**（`--cloud` 下 `-d/--user/--privileged` *"are rejected rather than silently ignored"*）。
 - **`sbx daemon`（`sandboxd` 的 start/stop/status/log-level）**：宿主侧守护进程被做成**可运维的对象**，而不是黑盒。我们的 Worker 是同侧角色。
@@ -254,7 +254,7 @@ def write(self, action: FileWriteAction) / def edit(self, action: FileEditAction
 
 **V1 保留了同一条切法**：`/api/bash/*`（`/start_bash_command`、`/execute_bash_command`、`/bash_commands/{id}/stop`）与 `/api/file/*`（`/upload`、`/download`、`/create_directory`、`/archive`、`/search_subdirs`）（[bash_router.py](https://raw.githubusercontent.com/OpenHands/software-agent-sdk/main/openhands-agent-server/openhands/agent_server/bash_router.py)、[file_router.py](https://raw.githubusercontent.com/OpenHands/software-agent-sdk/main/openhands-agent-server/openhands/agent_server/file_router.py)）。
 
-**对我们的意义**：`vendor-file-apis.md` 的九家厂商是「文件面独立于命令面」，Agent Sandbox 的 `sandboxd` 是「两个面、两条协议」，**OpenHands 是第三种**——**文件读写本身就是命令**。我们选了厂商那一路（`ls_files`/`download_file`/`upload_files` 与 Task 无关），**但要注意 OpenHands 这条路的代价与收益**：代价是每个文件操作都要一个 agent 级的 action 往返与一套 action 类型表；收益是**文件与命令天然共享同一个信任与超时模型**。**我们的 `ADR-0006` 把文件面做成「与 Task 无关」是对的，但那条「上传 300s / 下载 30s / 列表 10s」的分档超时值得抄**——三个动词的合理时间尺度差一个数量级。
+**对我们的意义**：`vendor-file-apis.md` 的九家厂商是「文件面独立于命令面」，Agent Sandbox 的 `sandboxd` 是「两个面、两条协议」，**OpenHands 是第三种**——**文件读写本身就是命令**。我们选了厂商那一路（`ls_files`/`download_file`/`upload_files` 与 Task 无关），**但要注意 OpenHands 这条路的代价与收益**：代价是每个文件操作都要一个 agent 级的 action 往返与一套 action 类型表；收益是**文件与命令天然共享同一个信任与超时模型**。**我们的 the file API model 把文件面做成「与 Task 无关」是对的，但那条「上传 300s / 下载 30s / 列表 10s」的分档超时值得抄**——三个动词的合理时间尺度差一个数量级。
 
 ### 3.3 谁造容器：控制层，而且是「容器里住一个服务器」
 
@@ -287,7 +287,7 @@ volumes[host_path] = { 'bind': container_path, 'mode': mount_mode, }
 
 **V0 与 V1 的 `containers.run(...)` 参数表里都没有 `security_opt`、没有 `privileged`、没有 `user`**（源码逐字读出的完整参数列）。V1 的两处**可选**放宽：`devices = ['/dev/kvm:/dev/kvm:rwm'] if self.kvm_enabled else None`、`network_mode = 'host' if self.use_host_network else None`。用户/组隔离只出现在 remote 路径（`run_as_user`/`run_as_group`/`fs_group` = 10001，可选 Sysbox）。
 
-**项目自己的话**（[runtime/README.md](https://raw.githubusercontent.com/OpenHands/OpenHands/137bede1f5e867a7eb17ae36e78a05ffef6ec09a/openhands/runtime/README.md)）：*"**Important: This runtime provides no isolation as it runs directly on the host machine.**"*（说 local runtime）；对 remote runtime 只说 *"Potential for improved security through isolation"*；sandbox 模块的框架句是 *"Since agents can do things that may harm your system, they are typically run inside a sandbox (like a Docker container)."* ——**「减害」而不是「边界」**，与 `ADR-0003`「沙箱不是安全边界」同调。
+**项目自己的话**（[runtime/README.md](https://raw.githubusercontent.com/OpenHands/OpenHands/137bede1f5e867a7eb17ae36e78a05ffef6ec09a/openhands/runtime/README.md)）：*"**Important: This runtime provides no isolation as it runs directly on the host machine.**"*（说 local runtime）；对 remote runtime 只说 *"Potential for improved security through isolation"*；sandbox 模块的框架句是 *"Since agents can do things that may harm your system, they are typically run inside a sandbox (like a Docker container)."* ——**「减害」而不是「边界」**，与 the network policy「沙箱不是安全边界」同调。
 
 ### 3.7 该抄 / 不该抄
 
@@ -303,7 +303,7 @@ volumes[host_path] = { 'bind': container_path, 'mode': mount_mode, }
 - ⚠️ **`EXECUTION_SERVER_PORT_RANGE` + 宿主端口 = 容器端口**：为了绕开端口冲突而占一个 10000 宽的端口段，是小规模实现的典型权宜。我们不用端口，这个问题不存在——**但它是「沙箱里有服务」这条路的隐性税，值得记一笔**。
 - ⚠️ **`network_mode='host'` 与 `/dev/kvm` 作为可选档**：两个都能单独抹掉这条边界，且是**建时**决定的开关。
 - ⚠️ **V0 那个 `**(self.config.sandbox.docker_runtime_kwargs or {})` 逃生口**：把整个 docker API 参数表开给配置。`prior-art` §1.9 已经记过 Blaxel 的同类（「只能在创建时设置的配置轴 = 永久工单」）。
-- **`remove=False` 的默认 + `docker pause` 当暂停机制**：pause 冻结的是进程，容器与它的 netns 都还在，**于是「暂停中」的沙箱仍然占着宿主资源、仍然有一个 netns**。我们的冷档是**容器真的没了**（`ADR-0003` 的启动时序、`#9` 的保留），**更彻底也更简单**。
+- **`remove=False` 的默认 + `docker pause` 当暂停机制**：pause 冻结的是进程，容器与它的 netns 都还在，**于是「暂停中」的沙箱仍然占着宿主资源、仍然有一个 netns**。我们的冷档是**容器真的没了**（the network policy 的启动时序、`#9` 的保留），**更彻底也更简单**。
 - **V0 那八个平铺端点与 V1 的仓拆分**：`/update_mcp_server`、`/vscode/connection_token` 这类把 IDE 与 MCP 塞进沙箱侧 API 的做法，我们不需要；而三个仓的拆分是 V1 迁移的产物，不是设计目标。
 
 ---
@@ -323,7 +323,7 @@ volumes[host_path] = { 'bind': container_path, 'mode': mount_mode, }
 - **端口转发**：*"your application becomes available at the URL `https://CODESPACENAME-PORT.app.github.dev`"*，三级可见性 `private`（默认）/ `org` / `public`（[forwarding-ports](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)）。⚠️ **要转发就得有端口**——又一个「沙箱里有服务」的前提。
 - **生命周期**：空闲默认 **30 分钟**（可设 5–240 分钟），**硬上限 12 小时**；保留期默认 **30 天**（范围 0–30，且 *"set when the codespace is created and does not change"*）；停后 *"only storage costs"*，运行才计 CPU（[timeout](https://docs.github.com/en/codespaces/setting-your-user-preferences/setting-your-timeout-period-for-github-codespaces)、[retention](https://docs.github.com/en/codespaces/managing-codespaces-for-your-organization/restricting-the-retention-period-for-codespaces)、[stopping](https://docs.github.com/en/codespaces/developing-in-a-codespace/stopping-and-starting-a-codespace)）。
 - ⭐ **工作区树的位置**：*"cloned into the `/workspaces` directory of the VM and subsequently mounted into the dev container."*（[deep-dive](https://docs.github.com/en/codespaces/about-codespaces/deep-dive)）——**宿主目录 + bind mount，与我们同形**；而且它是**唯一跨 rebuild 存活的东西**：*"changes you have made outside the `/workspaces` directory are cleared"*（[rebuilding](https://docs.github.com/en/codespaces/developing-in-a-codespace/rebuilding-the-container-in-a-codespace)）。
-- ⚠️⭐ **但他们把持久化交给了 git，不是交给宿主目录**：*"if your codespace is deleted, then your work will be deleted too."* / *"To persist your work, you will need to commit your changes and push them to your remote repository"*（[lifecycle](https://docs.github.com/en/codespaces/about-codespaces/understanding-the-codespace-lifecycle)）。**这是一个真正的模型分歧**：Codespaces 里「工作区树」是**缓存**，权威在远端仓库；我们这里工作区树是**唯一活着的东西**，所以我们必须有「宿主目录 + 保留期」这一层，他们不需要。**这条差别要写进 `ADR-0006` 的 Consequences，它是「为什么我们要管保留而他们不用管」的答案。**
+- ⚠️⭐ **但他们把持久化交给了 git，不是交给宿主目录**：*"if your codespace is deleted, then your work will be deleted too."* / *"To persist your work, you will need to commit your changes and push them to your remote repository"*（[lifecycle](https://docs.github.com/en/codespaces/about-codespaces/understanding-the-codespace-lifecycle)）。**这是一个真正的模型分歧**：Codespaces 里「工作区树」是**缓存**，权威在远端仓库；我们这里工作区树是**唯一活着的东西**，所以我们必须有「宿主目录 + 保留期」这一层，他们不需要。**这条差别要写进 the file API model 的 Consequences，它是「为什么我们要管保留而他们不用管」的答案。**
 - 仓库里有 `devcontainer.json` 的 **prebuild** 机制（*"creating a codespace from a prebuild can be substantially quicker"*）。**容器内是否有 agent、连接方向如何——[未证实]**（查了 overview / deep-dive / security / troubleshooting-your-connection / forwarding-ports / CLI 页）。
 
 ### 4.2 DevPod：**本批唯一的「客户端往工作区里部署一个 agent」**，且把 git 凭据转发进远端
@@ -340,7 +340,7 @@ volumes[host_path] = { 'bind': container_path, 'mode': mount_mode, }
   > *"DevPod will sync the folder into the remote machine and create a development environment from the `devcontainer.json`."*
   > *"DevPod will forward git credentials to a remote machine so that you can also pull private repositories."*
   （[create-a-workspace](https://devpod.sh/docs/developing-in-workspaces/create-a-workspace)）
-  **后一句是 `ADR-0001` 的正面反面**：凭据为了「能拉私有仓」被送进了执行侧。**这是我们最该引用的一条反例**——它与 Tekton 的 `basic-auth` 工作区、OpenHands 的 `X-Session-API-Key` 是同一类取舍，而这三家都选了「送进去」。
+  **后一句是 the credentials model 的正面反面**：凭据为了「能拉私有仓」被送进了执行侧。**这是我们最该引用的一条反例**——它与 Tekton 的 `basic-auth` 工作区、OpenHands 的 `X-Session-API-Key` 是同一类取舍，而这三家都选了「送进去」。
 - 容器内路径 `/workspaces`：**devpod.sh 文档里没有**，是从官方仓库源码读出的（`cmd/ssh.go` 的 `filepath.Join("/workspaces", ...)`，及仓库自带测试夹具里的 `"workspaceFolder": "/workspaces"`）——**源码读出，非文档**。
 - **生命周期**：stop 由 provider 决定（停容器或关 VM）；*"Deleting a workspace means to erase all state of an existing workspace"*；**重建是有损的**：*"When recreating a workspace, changes only to the project path or mounted volumes will be preserved"*，而 *"All other changes made in the container will be lost."*（[stop](https://devpod.sh/docs/developing-in-workspaces/stop-a-workspace)、[delete](https://devpod.sh/docs/developing-in-workspaces/delete-a-workspace)）
 - `devpod exec` 的文档页 **[未证实]**（本轮未打开）。
@@ -368,14 +368,14 @@ volumes[host_path] = { 'bind': container_path, 'mode': mount_mode, }
 - ⭐⭐ **Ona 的 dual disk**：*"preserves environment data, not the identity of the VM"*。这是我们「工作区比 Sandbox 活得久」最好的一句外部措辞，直接进 GLOSSARY 的旁证。
 - ⭐⭐ **Ona 的「management plane coordinates, runners execute」+ runner 自己拨向上报状态**。这是本票里唯一一个与我们的控制层/Worker 分工同形、且部署在**客户自己的 VPC** 里的产品。
 - ⭐ **Codespaces 的 `/workspaces`：宿主目录 + bind mount，且是唯一跨 rebuild 存活的东西**。与我们同形，可作为「工作区树挂在宿主目录上」的常规做法引用。
-- ⭐ **Codespaces 的保留参数（空闲 30 分钟 / 硬上限 12 小时 / 保留期 30 天且创建后不可变）** 是一组现成的、有文档的量级参考；**尤其「保留期在创建时设定且之后不改」**——比我们「控制层可随时裁裁决保留期」更简单，值得在 `ADR-0007` 里当成一个被否决的选项写下来。
+- ⭐ **Codespaces 的保留参数（空闲 30 分钟 / 硬上限 12 小时 / 保留期 30 天且创建后不可变）** 是一组现成的、有文档的量级参考；**尤其「保留期在创建时设定且之后不改」**——比我们「控制层可随时裁裁决保留期」更简单，值得在 the retention model 里当成一个被否决的选项写下来。
 - **DevPod 的 agent 形状**（往工作区里放一个进程、里面跑多路复用服务器、经 tunnel 连入）——**形状值得看，方向不要抄**（见下）。
 
 **不该抄**
-- ⚠️⚠️ **DevPod 把 git 凭据转发进远端机器**（*"forward git credentials to a remote machine"*）。这是 `ADR-0001` 最直接的正面反面，**与 Tekton 的 `basic-auth` 工作区是同一类**。
+- ⚠️⚠️ **DevPod 把 git 凭据转发进远端机器**（*"forward git credentials to a remote machine"*）。这是 the credentials model 最直接的正面反面，**与 Tekton 的 `basic-auth` 工作区是同一类**。
 - ⚠️ **DevPod 的客户端进容器（client → workspace tunnel）**：它不是自拨号 worker，而是「客户端拥有到工作区的路径」那条老路（`prior-art` §0 第 1 条）。**我们的 Worker 是沙箱侧唯一认证主体，方向相反。**
 - ⚠️ **Codespaces 的「一 codespace 一 VM、重启即换机器、从不共置」**：托管多租户下的正确选择，代价是**每次重启都换机器**——我们的 Workspace 绑机器，做不到也不该做。
-- ⚠️ **Codespaces 把持久化外包给 git**（删掉 codespace 就等于删掉工作）。**我们不行**：工作区树是唯一活着的东西，所以「宿主目录 + 保留期」这一层必须自己管。**这条差别要写进 `ADR-0006`。**
+- ⚠️ **Codespaces 把持久化外包给 git**（删掉 codespace 就等于删掉工作）。**我们不行**：工作区树是唯一活着的东西，所以「宿主目录 + 保留期」这一层必须自己管。**这条差别要写进 the file API model。**
 - ⚠️ **Ona 与 Codespaces 的端口模型都要求容器里监听 `0.0.0.0`**（`ona environment port open`；Codespaces 的 `*.app.github.dev`）。与 §1.6 同一个冲突。
 - **DevPod 的 `devpod delete --force`**（*"the workspace will only be deleted on the DevPod side locally"*，provider 报错被忽略）——一个会留下幽灵资源的删除语义。
 
@@ -433,19 +433,19 @@ arguments:
 - `basic-auth`（可选）：*"A Workspace containing a .gitconfig and .git-credentials file."*
 - 步骤脚本把这些文件 `cp` 进 `$HOME` 再 `chmod 400` / `chmod 700`——**凭据是「以文件形式挂进执行容器，再由容器内的步骤脚本使用」**，而不是由平台在容器外代执行。
 
-**这与 `ADR-0001`（凭据只交付给可信侧）和我们的「远端 git 动词由归属 Worker 在宿主侧代执行」正面冲突**，是本票在 git 一侧最强的反向证据。参数面（`url` / `revision` / `refspec` / `submodules` / `depth` 默认 `1` / `sparseCheckoutDirectories` / `deleteExisting` 默认 `true` / `subdirectory` / `sslVerify` / `httpProxy`…）**值得抄的是它的默认值选择**（浅克隆 + 先清空目标目录），不是它的凭据模型。
+**这与 the credentials model（凭据只交付给可信侧）和我们的「远端 git 动词由归属 Worker 在宿主侧代执行」正面冲突**，是本票在 git 一侧最强的反向证据。参数面（`url` / `revision` / `refspec` / `submodules` / `depth` 默认 `1` / `sparseCheckoutDirectories` / `deleteExisting` 默认 `true` / `subdirectory` / `sslVerify` / `httpProxy`…）**值得抄的是它的默认值选择**（浅克隆 + 先清空目标目录），不是它的凭据模型。
 
 **网络策略：Tekton 一手文档里没有 step 容器的故事。** [operator 的 networkpolicy 页](https://tekton.dev/vault/operator-main/networkpolicy/)只管 Tekton 自己的组件负载（`pipeline-default-deny`），[taskruns 页](https://tekton.dev/docs/pipelines/taskruns/)通篇不提隔离或 egress。**唯一的信号是官方仓库里一个尚未关闭的 issue**（[tektoncd/pipeline#9603](https://github.com/tektoncd/pipeline/issues/9603)），它自己承认文档不存在，并说 *"egress should be restricted to prevent data exfiltration or access to internal services and cloud metadata."* —— **[未证实]：Tekton 没有关于 step 容器出网的官方答复。**
 
 ### 5.3 该抄 / 不该抄
 
 **该抄**
-- ⭐⭐ **Argo 的「凭据只挂给搬运容器，主容器没有」**（init/wait/supervisor 三个名字的 `break` 循环）。这是 `ADR-0001` 在容器世界里最贴近的同构实现，**可以逐字引用来论证我们的形状不是自创**。
+- ⭐⭐ **Argo 的「凭据只挂给搬运容器，主容器没有」**（init/wait/supervisor 三个名字的 `break` 循环）。这是 the credentials model 在容器世界里最贴近的同构实现，**可以逐字引用来论证我们的形状不是自创**。
 - ⭐⭐ **Argo 插件的 unix socket 契约**（`/tmp/artifact-plugins/<name>/socket`，名字固定、协议是 gRPC、跑在 sidecar/init 里）——**与我们的能力通道同机制**，且它证明了「socket 的名字是契约的一部分」这件事有人认真对待过。
 - ⭐ **Tekton 的 `$(workspaces.<name>.bound)`**：「这个工作区绑上了没有」是一个显式事实。映射到我们：**文件面与 Task 的第一个动作应该能问「工作区树在不在」，而不是靠 `ls` 一个目录去推断**。
 - ⭐ **Argo 的 `optional` + `subPath` + `mode`/`recurseMode`** 这三个字段的分工（「可以没有」/「只取一个子路径」/「落盘权限」）是产物描述的最小完整集；**我们的 `download_file` 若要做目录或子路径，照着这三个名字设计不会走偏**。
 - **Tekton 的 `readOnly` 与「一条绑定只能有一种 VolumeSource」**：把「这块存储是怎么来的」限制成一个枚举，避免「同一个工作区一半是 PVC 一半是 emptyDir」这种没人能推理的状态。
-- **Argo 的 GC 默认 `Never`**：**默认不删**，要删得显式说。我们 `ADR-0007` 的中转区保留期是**默认删**——两者相反，但我们是对的（中转区是我们自己的无主前缀，不是用户的产物仓）；**差别要写清**。
+- **Argo 的 GC 默认 `Never`**：**默认不删**，要删得显式说。我们 the retention model 的中转区保留期是**默认删**——两者相反，但我们是对的（中转区是我们自己的无主前缀，不是用户的产物仓）；**差别要写清**。
 
 **不该抄**
 - ⚠️ **Argo 的 artifact key 允许 `../`**（文档明写可能导致穿越）。我们的 key 由平台拼、不接受用户输入。
@@ -478,11 +478,11 @@ arguments:
 
 官方文档给了一张六行的对照表——"Sandboxed Bash tool" / "Sandbox runtime" / "Dev container" / "Custom container" / "Virtual machine" / "Cloud sessions"，并写明 *"The first two approaches in the table below run on the host operating system without containers. The rest place Claude Code inside a container or virtual machine."*（[sandbox-environments](https://code.claude.com/docs/en/sandbox-environments)）
 
-- **谁造容器**：dev container 是**编辑器**造的，不是 Claude Code——*"A dev container runs as a Docker container ... An editor that supports the Dev Containers spec, such as VS Code, GitHub Codespaces, a JetBrains IDE, or Cursor, connects to that container"*（[devcontainer](https://code.claude.com/docs/en/devcontainer)）。**云端会话是 Anthropic 造的 VM**，且 *"A network proxy enforces a default allowlist, and a separate proxy holds your GitHub token **outside the sandbox** while issuing scoped credentials for repository access inside it."* ——**与我们 `ADR-0001` 同一条**。
-- **网络**（[sandboxing](https://code.claude.com/docs/en/sandboxing)）：*"No direct route out. Connections go through a proxy on your machine that checks each host against your allowed domains, **which start empty**."*；*"The built-in proxy enforces the allowlist based on the requested hostname and, by default, **does not terminate or inspect TLS traffic**."*；以及一条与 `ADR-0003` 的 netns 规则集直接呼应的：**"Anything that isn't TCP: UDP, HTTP/3 over QUIC, and ICMP tools such as `ping` can't leave the sandbox"**。
+- **谁造容器**：dev container 是**编辑器**造的，不是 Claude Code——*"A dev container runs as a Docker container... An editor that supports the Dev Containers spec, such as VS Code, GitHub Codespaces, a JetBrains IDE, or Cursor, connects to that container"*（[devcontainer](https://code.claude.com/docs/en/devcontainer)）。**云端会话是 Anthropic 造的 VM**，且 *"A network proxy enforces a default allowlist, and a separate proxy holds your GitHub token **outside the sandbox** while issuing scoped credentials for repository access inside it."* ——**与我们 the credentials model 同一条**。
+- **网络**（[sandboxing](https://code.claude.com/docs/en/sandboxing)）：*"No direct route out. Connections go through a proxy on your machine that checks each host against your allowed domains, **which start empty**."*；*"The built-in proxy enforces the allowlist based on the requested hostname and, by default, **does not terminate or inspect TLS traffic**."*；以及一条与 the network policy 的 netns 规则集直接呼应的：**"Anything that isn't TCP: UDP, HTTP/3 over QUIC, and ICMP tools such as `ping` can't leave the sandbox"**。
 - **文件系统**：写默认只有 *"the current working directory and its subdirectories ... plus the per-user temp directory that `$TMPDIR` points to"*；而读默认是 *"read access to the entire computer"* —— **与 sandbox-runtime 的 README 完全一致的非对称默认**。
 - ⭐ **参考 devcontainer 的防火墙是一份可以直接读的 iptables 脚本**（[init-firewall.sh](https://raw.githubusercontent.com/anthropics/claude-code/main/.devcontainer/init-firewall.sh)）：`iptables -P INPUT/FORWARD/OUTPUT DROP`，再 `-A OUTPUT -j REJECT --reject-with icmp-admin-prohibited`；允许名单是 `registry.npmjs.org`、`api.anthropic.com`、`sentry.io`、`statsig.com`、`marketplace.visualstudio.com`、`vscode.blob.core.windows.net`、`update.code.visualstudio.com`，加上从 `https://api.github.com/meta` 用 `jq -r '(.web + .api + .git)[]'` 现场取的 GitHub CIDR、53/22 端口、loopback 与宿主 `/24`。容器侧为它加了 **`NET_ADMIN` + `NET_RAW`** 两个 capability（`runArgs`），`postStartCommand` 跑脚本，`remoteUser` 是 `node`（[devcontainer.json](https://raw.githubusercontent.com/anthropics/claude-code/main/.devcontainer/devcontainer.json)、[Dockerfile](https://raw.githubusercontent.com/anthropics/claude-code/main/.devcontainer/Dockerfile)，`FROM node:20`）。
-  ⚠️ **`NET_ADMIN` 这一条与我们 `ADR-0003` 的承重条（「容器必须保持默认能力集」）正面冲突**：他们为了在容器里装规则**必须**给出 `CAP_NET_ADMIN`，并在文档里承认 *"The firewall script and these capabilities are not required for Claude Code itself"*。**这正是我们「规则由 Worker 在宿主侧 nsenter 装」那条时序选择所避开的税**——**记下来当作我们那个决定的一个正面理由。**
+  ⚠️ **`NET_ADMIN` 这一条与我们 the network policy 的承重条（「容器必须保持默认能力集」）正面冲突**：他们为了在容器里装规则**必须**给出 `CAP_NET_ADMIN`，并在文档里承认 *"The firewall script and these capabilities are not required for Claude Code itself"*。**这正是我们「规则由 Worker 在宿主侧 nsenter 装」那条时序选择所避开的税**——**记下来当作我们那个决定的一个正面理由。**
 - **信任边界的三句原文**（都在文档里，不在容器文件里）：
   > *"This is a **convention rather than an enforcement boundary**, because Claude Code does not require a container."*
   > *"While the dev container provides substantial protections, no system is completely immune to all attacks. ... dev containers **do not prevent** a malicious project from exfiltrating anything accessible inside the container, including the Claude Code credentials stored in `~/.claude`."*
@@ -493,13 +493,13 @@ arguments:
 
 **该抄**
 - ⭐⭐ **「读默认全开 + 写默认全拒」的非对称文件系统默认**。我们的文件面只有「工作区树」一个命名空间，边界由路径决定，所以这条不直接适用；**但它是一句更普遍的话：沙箱的默认应该按「危害方向」定，不是按「方便方向」定。** 写比读危险——我们的 `download_file` 与 `upload_files` 应当有不对称的宽松度。
-- ⭐ **「非 TCP 一律出不去」被两家都当成一等事实写出来**（Claude Code 文档与 `ADR-0003` 的规则集）。**文档里明说 UDP/QUIC/ICMP 出不去**，比含糊的「网络受限」诚实得多。
-- ⭐ **代理**默认**不终止 TLS**（只按请求的 hostname 匹配）——这是一个低成本、可解释的取舍，比 MITM 那套（Vercel 的 per-sandbox CA）便宜得多。**`ADR-0003` 里被推迟的「正向代理 + 域名白名单」如果做，应该从这一档起步。**
+- ⭐ **「非 TCP 一律出不去」被两家都当成一等事实写出来**（Claude Code 文档与 the network policy 的规则集）。**文档里明说 UDP/QUIC/ICMP 出不去**，比含糊的「网络受限」诚实得多。
+- ⭐ **代理**默认**不终止 TLS**（只按请求的 hostname 匹配）——这是一个低成本、可解释的取舍，比 MITM 那套（Vercel 的 per-sandbox CA）便宜得多。**the network policy 里被推迟的「正向代理 + 域名白名单」如果做，应该从这一档起步。**
 - ⭐ **协议开放 / 能力封闭**：`sandbox-runtime` 是**库 + CLI**（`SandboxManager.wrapWithSandbox`），**不是一个服务、不开端口**。这是本票里唯一一个「沙箱侧没有任何监听物」的一手先例——**与我们的形状同侧**，值得在论证「沙箱零监听端口」时引用。
 - **参考 devcontainer 的防火墙脚本本身**：一份 60 行左右、带「先 DROP 再按需开」的完整例子，将来给 `local` 后端或文档写等价物时可以直接对照。
 
 **不该抄**
-- ⚠️ **把容器当「外层边界」、沙箱当内层**（*"the outer container already provides the isolation boundary"*）。**我们的层级正好相反**：容器就是沙箱，没有内层。这句话对我们的意义是**反面的**——它说明在 Anthropic 的模型里容器是最后一道，而在我们这里容器是第一道也是唯一一道（`ADR-0003`：唯一硬假设是宿主与内核可信）。**不要因为这段话就以为「容器够了」；它说的是「容器是用来兜住内层的」。**
+- ⚠️ **把容器当「外层边界」、沙箱当内层**（*"the outer container already provides the isolation boundary"*）。**我们的层级正好相反**：容器就是沙箱，没有内层。这句话对我们的意义是**反面的**——它说明在 Anthropic 的模型里容器是最后一道，而在我们这里容器是第一道也是唯一一道（the network policy：唯一硬假设是宿主与内核可信）。**不要因为这段话就以为「容器够了」；它说的是「容器是用来兜住内层的」。**
 - ⚠️ **为了在容器里装防火墙而给 `CAP_NET_ADMIN`**（见上）。
 - ⚠️ **`enableWeakerNestedSandbox`**：一个「在 Docker 里跑就削弱安全」的开关。我们的后端**本来就跑在容器里**，这条路对我们等于放弃。
 - **`srt-sandbox` 专用本地账户 + Windows Filtering Platform 那一套**：Windows 专属，且我们的 `local` 后端只是参考实现。
@@ -530,14 +530,14 @@ arguments:
 
 1. **「Runtime Provider」这个词在这批材料里对应两件不同的东西，别混。** 我们的 `Runtime Provider`（Go interface，`Create`/`Exec`/`Inspect`/`Stop`/`Destroy` + `Capabilities()`）跑在 **Worker 进程内**，对应的是 OpenHands remote API 的 `/start` 请求体所表达的那件事——**「在哪里跑、以谁的身份跑、跑什么镜像命令」由调用方裁决，执行侧只负责落地或拒绝**。而 Agent Sandbox 的 `sandboxd` / OpenHands 的 agent server 是**沙箱内的第二个守护进程**，对应的是我们**刻意不做**的那一层。**两份材料里形状最像我们的，恰恰是那个 HTTP `/start` 契约，而不是那个 proto。** 读的时候要把这两层分开。
 2. **`sandboxd` 的 proto 值得当作我们 Task 消息的对照检查表**：`Start`（服务端流，`oneof{InitEvent, stdout, stderr, ExitEvent}`）+ `Execute`（一元同步）+ `WriteStdin` + `SendSignal(SIGINT/SIGTERM/SIGKILL)` + `ResizeTTY`，配置是 `{command[], env_vars{}, cwd}`。**我们已经有 `command` / `cwd` / `env` / `timeout` → exit code + 日志流**；差的是：**一个「短命令不必开流」的 `Execute` 形态**、**一个显式的 `InitEvent`（命令真的起来了，才从 `assigned` 变 `running`）**、以及 **`exit_code` 用 `128+n` 表示被信号杀死**（*"as a shell reports it"*）这条约定。这三条都是便宜的、且事后难补的。
-3. ⭐ **「文件面与命令面是两个面」在本票里得到三次独立确认**（`sandboxd` 按协议切并写死了理由、OpenHands 按「读写在命令通道上 / 批量搬运独立」切、Tekton 的 Result 与 Workspace 本来就是两个对象），**没有一家合成一个面**。我们的 `ADR-0006` 站在多数派，且理由比他们都强：**字节走对象存储 + 预签名，命令走流。**
-4. ⭐ **Agent Sandbox 的 `/v1/files` 有一份现成的、可以直接对着实现的语义清单**，应当**逐条**过一遍我们的文件面：`GET`/`HEAD`/`PUT`/`DELETE` 四个方法；**原子写（temp + rename）**；自动建父目录；`mode` 参数带正则校验；非空目录 `DELETE` 回 **409**；越界回 **403**（不是 404）；`symlink-aware sanitization`；以及**四组并发竞态各自的后果**与「无跨请求事务、无 CAS，协调责任在调用方」的明确声明。**我们 `ADR-0006`/`ADR-0008` 现在缺的正是这一段。**
-5. ⭐⭐ **Argo 那句「凭据只挂给搬运容器（init/wait/supervisor），主容器没有」是 `ADR-0001` 最贴近的一手论证**，而且它与我们的形状**同构**：搬运者持凭据、被执行的代码没有。**下次有人问「为什么凭据不给沙箱」，这两句（KEP 级的 `explicitly *not* delete` 那句 + Argo 的 `SecretVolMountPath` 那句）就是答案，不必再论证。**
+3. ⭐ **「文件面与命令面是两个面」在本票里得到三次独立确认**（`sandboxd` 按协议切并写死了理由、OpenHands 按「读写在命令通道上 / 批量搬运独立」切、Tekton 的 Result 与 Workspace 本来就是两个对象），**没有一家合成一个面**。我们的 the file API model 站在多数派，且理由比他们都强：**字节走对象存储 + 预签名，命令走流。**
+4. ⭐ **Agent Sandbox 的 `/v1/files` 有一份现成的、可以直接对着实现的语义清单**，应当**逐条**过一遍我们的文件面：`GET`/`HEAD`/`PUT`/`DELETE` 四个方法；**原子写（temp + rename）**；自动建父目录；`mode` 参数带正则校验；非空目录 `DELETE` 回 **409**；越界回 **403**（不是 404）；`symlink-aware sanitization`；以及**四组并发竞态各自的后果**与「无跨请求事务、无 CAS，协调责任在调用方」的明确声明。**我们 the file API model/the file transfer model 现在缺的正是这一段。**
+5. ⭐⭐ **Argo 那句「凭据只挂给搬运容器（init/wait/supervisor），主容器没有」是 the credentials model 最贴近的一手论证**，而且它与我们的形状**同构**：搬运者持凭据、被执行的代码没有。**下次有人问「为什么凭据不给沙箱」，这两句（KEP 级的 `explicitly *not* delete` 那句 + Argo 的 `SecretVolMountPath` 那句）就是答案，不必再论证。**
 6. ⭐ **Tekton 的 `$(workspaces.<name>.bound)` 提醒我们补一个显式事实**：`bound`（"whether a workspace was bound"）是**可查询的一等值**，不是靠路径存在性推断。**我们的文件面与 Task 应当能直接问「这个 Workspace 的树在不在」，而不是靠 `ls` 一个目录去猜**——冷档与热档的差别应该是记录里的事实。
 7. **OpenHands 的 `SandboxRecord` / `SandboxInfo` 类型二分，正是我们「控制层的视图永远可能陈旧」那句话的正确落点。** `SandboxRecord` 只存控制层自己有的（id、owner），`SandboxInfo` 才带活体状态与 URL。等于承认：**存下来的那一半与活着的另一半永远可能是两回事**，所以不要让它们共享一个类型。
-8. ⚠️ **Claude Code 的参考 devcontainer 为了在容器里装防火墙，必须给容器 `NET_ADMIN` + `NET_RAW`**（文档自己承认 *"The firewall script and these capabilities are not required for Claude Code itself"*）。**这是 `ADR-0003` 那条承重约束（「容器必须保持默认能力集，有 `CAP_NET_ADMIN` 就能自己改路由」）的反面对照**，也是我们选「Worker 在宿主侧 `nsenter` 装规则」而不是「容器里装防火墙」的正面理由。**补进 ADR-0003 的 Consequences。**
+8. ⚠️ **Claude Code 的参考 devcontainer 为了在容器里装防火墙，必须给容器 `NET_ADMIN` + `NET_RAW`**（文档自己承认 *"The firewall script and these capabilities are not required for Claude Code itself"*）。**这是 the network policy 那条承重约束（「容器必须保持默认能力集，有 `CAP_NET_ADMIN` 就能自己改路由」）的反面对照**，也是我们选「Worker 在宿主侧 `nsenter` 装规则」而不是「容器里装防火墙」的正面理由。**补进 the network policy 的 Consequences。**
 9. **「声明的产物」现在有完整的两端先例：Argo 一路走到底（step 声明 `outputs.artifacts`、调用方按名字绑定、`artifactGC` 三值默认 `Never`），Tekton 明确放弃（Result 上限 4 KiB，超过 1 KB 就劝你改用 Workspace）。** 我们选「不声明」不是孤例——**`vendor-file-apis.md` §0 第 3 条那句「唯一例外是 Buildkite」要补一句：Argo 是完整形态的另一极。**
-10. **保留与终态：Agent Sandbox 的 `shutdownTime` + `shutdownPolicy`（`Delete`/`Retain`，默认 `Retain`）与我们 `ADR-0007` 的保留期是同一种旋钮**，差别是**它的默认是「留着」、我们的中转区默认是「删掉」**——因为中转区是平台自有的无主前缀，不是用户的产物仓。**这个差别要在两份文档里都写出来，否则读者会以为我们抄错了默认值。**
+10. **保留与终态：Agent Sandbox 的 `shutdownTime` + `shutdownPolicy`（`Delete`/`Retain`，默认 `Retain`）与我们 the retention model 的保留期是同一种旋钮**，差别是**它的默认是「留着」、我们的中转区默认是「删掉」**——因为中转区是平台自有的无主前缀，不是用户的产物仓。**这个差别要在两份文档里都写出来，否则读者会以为我们抄错了默认值。**
 11. **三家「容器里住着一个 HTTP 服务器 + 一把密钥」的实现（`sandboxd` 的 `--auth-token-sha256`、OpenHands 的 `X-Session-API-Key`/`OH_SESSION_API_KEYS_0`、Agent Sandbox 的 router `X-Sandbox-ID`）是同一个形状**，它们的共同前提是「控制层拥有到沙箱的网络路径」。**我们放弃这个前提换来了两件事：沙箱可以在 NAT 后面；沙箱里没有任何可被认证的东西。** 代价要诚实记下：**我们的沙箱跑不了任何需要被人访问的服务**（`sbx ports`、`PROXY_TIMEOUT_SECONDS`、`WEBSOCKET_*` 那一整套在我们这里无对应物）。**这是一个真正的能力缺口，不是纯粹的优势。**
 
 ### ⚠️ 与既定形状相抵触的先例（本票汇总）
@@ -545,13 +545,13 @@ arguments:
 | # | 我们的既定形状 | 先例说什么 | 影响 |
 |---|---|---|---|
 | 1 | 沙箱**零监听端口、不可被连入** | Agent Sandbox 的沙箱**必须有**一个监听端口（默认运行时非 8888；`sandboxd` 默认 `--listen-host 0.0.0.0`），外面靠 router/PortForward 进去；OpenHands 的容器住着一个 `0.0.0.0` 上的 HTTP 服务器 | **不改变决定，但要知道代价**：我们换来了 NAT 后可部署与「沙箱里没有可认证物」，代价是**沙箱内的服务不可达**。这条要写进能力面文档，别让调用方以为是自己配错了 |
-| 2 | 沙箱**唯一认证主体是主动拨号的 Worker** | 三家都在沙箱里放了一个**校验密钥的进程**，密钥还是创建时写进容器环境的（`OH_SESSION_API_KEYS_0`） | **不抄**，但与 `ADR-0001` 的论证一致：凭据不进不可信侧，沙箱内也没有可验的东西 |
+| 2 | 沙箱**唯一认证主体是主动拨号的 Worker** | 三家都在沙箱里放了一个**校验密钥的进程**，密钥还是创建时写进容器环境的（`OH_SESSION_API_KEYS_0`） | **不抄**，但与 the credentials model 的论证一致：凭据不进不可信侧，沙箱内也没有可验的东西 |
 | 3 | **派发要求活流，绝不隐式拉起** | `sbx exec` 原文 *"If the sandbox is stopped, it is started first."*；`sbx ports publish` 同理 | **不抄**。他们的前提是「沙箱就在本机隔壁」，我们是跨机器、Workspace 只能回归属 Worker。理由要写清是前提差异 |
-| 4 | `egress: public`（全空间减私有段） | Agent Sandbox 的 `NetworkPolicySpec` 空列表 = ingress/egress **双 Default Deny**；Docker Sandboxes 初始化后是**白名单制**，并有一个推荐的 `balanced` 档 | **不改变决定**（我们的调用方要装依赖、且我们明确否决过按域名匹配），**但 `balanced` 这个「够用的中间档」的命名与定位值得借**；`ADR-0003` 的 Considered Options 应记入这两个新默认值 |
+| 4 | `egress: public`（全空间减私有段） | Agent Sandbox 的 `NetworkPolicySpec` 空列表 = ingress/egress **双 Default Deny**；Docker Sandboxes 初始化后是**白名单制**，并有一个推荐的 `balanced` 档 | **不改变决定**（我们的调用方要装依赖、且我们明确否决过按域名匹配），**但 `balanced` 这个「够用的中间档」的命名与定位值得借**；the network policy 的 Considered Options 应记入这两个新默认值 |
 | 5 | 文件面**四动词**、与 Task 无关 | Docker Sandboxes 只有 `sbx cp` 一个动词（`docker cp` 形状，无列目录、无完成信号、无元数据） | **不抄**，我们的四动词是被「元数据走流、字节走对象存储」逼出来的，比 `cp` 多出的正是可观测性 |
 | 6 | 中转区**默认删除**（保留期） | Argo 的 `ArtifactGCStrategy` 未设置时源码返回 **`Never`**（默认不删） | **不抄**。我们的中转区是平台自有存储的无主前缀，不是用户产物仓——**差别要写出来** |
 | 7 | 「**唯一一套持久化答案**」（只剩宿主目录） | Docker Sandboxes 同时有宿主工作区（direct/clone/mountless）+ 云端 volume + template 快照；Argo 有十一后端 + 插件驱动 | **不抄**，这是 `prior-art` §8 第 5 条的又一次确认 |
-| 8 | **凭据只交付给可信侧**（`ADR-0001`），远端 git 动词由 Worker 在宿主侧代执行 | DevPod *"forward git credentials to a remote machine"*；Tekton 的 `git-clone` 用 `basic-auth` / `ssh-directory` **工作区**把凭据送进 step 容器；OpenHands 把 `X-Session-API-Key` 写进容器环境；`sandboxd` 在沙箱内校验 bearer token | **不抄**，四家四个形式同一个取舍。**唯一站在我们这边的是 Argo**（凭据只挂 init/wait/supervisor，主容器没有，§5.1）——`ADR-0001` 的论证因此有了正反两面的一手材料 |
+| 8 | **凭据只交付给可信侧**（the credentials model），远端 git 动词由 Worker 在宿主侧代执行 | DevPod *"forward git credentials to a remote machine"*；Tekton 的 `git-clone` 用 `basic-auth` / `ssh-directory` **工作区**把凭据送进 step 容器；OpenHands 把 `X-Session-API-Key` 写进容器环境；`sandboxd` 在沙箱内校验 bearer token | **不抄**，四家四个形式同一个取舍。**唯一站在我们这边的是 Argo**（凭据只挂 init/wait/supervisor，主容器没有，§5.1）——the credentials model 的论证因此有了正反两面的一手材料 |
 
 ---
 

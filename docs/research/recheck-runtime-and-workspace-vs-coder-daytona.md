@@ -1,4 +1,4 @@
-# 重查 #30（ADR-0009 Runtime Provider）与 #32（Workspace 位置与生命周期）：对照 Coder 与 Daytona
+# 重查 #30（the Runtime Provider contract Runtime Provider）与 #32（Workspace 位置与生命周期）：对照 Coder 与 Daytona
 
 调研日期 **2026-10-17**。只用一手来源：官方文档与钉死版本的源码；厂商原文保留英文。没有做任何实测。
 
@@ -13,18 +13,18 @@
 
 ## 先读这几条
 
-1. **两家都在沙箱里放了一个进程监管者，我们没有。** Daytona 让 daemon 当容器的 entrypoint，它从 runner 宿主以只读 bind mount 进容器（`D/apps/runner/pkg/docker/container_configs.go#L143-L189`）；命令输出写进沙箱里的 `output.log`，由 daemon 提供（DSR §4.2）。Coder 让 agent 的 `init_script` 当容器的 entrypoint（`C/examples/templates/docker/main.tf#L182`），PTY 由 agent 内的 reconnecting PTY 维持，后端是 `screen` 或环形缓冲（`C/agent/reconnectingpty/reconnectingpty.go#L102-L104`）。ADR-0009 的 `Exec` 是 Node Agent 从容器外 `docker exec`，输出走 Node Agent 持有的 hook。Docker 不能重新接上一个已经启动的 exec，这是 moby 长期未解决的 issue（<https://github.com/moby/moby/issues/9527>）。所以 ADR-0014 说的「Agent 重启后收养容器」，对**正在跑的 Exec 的输出和 PTY**不成立。**应修改**，是本文风险最大的一条。
-2. **Workspace 写 Lease 的 TTL 和续租，与 ADR-0014、#33 相冲突，两家也都没有这个东西。** Coder 的共享工作区允许多人同时 `use`，不加写锁（`C/docs/user-guides/shared-workspaces.md#L82-L84`）。Daytona Volume 明写 *"the last write wins"*（DSR §1.6）。我们的 Lease 带 TTL，靠 Node 流上的心跳续租（#31），过期后由 Node Agent 隔离写者、杀掉写进程。可 ADR-0014 规定 Control Plane 停机或 Node Unreachable 时 *"running Execs … are not failed"*。两条规则会在同一个场景下打架。Workspace 绑死在一个 Node 上，能写它的只有那台 Node 的 Node Agent，TTL 在这里防不住任何东西。**应简化**：保留「至多一个读写 Attachment」，删掉 TTL 和续租。
-3. **磁盘：我们按预留记了账，却不强制执行。Daytona 两件事都做了。** #34 把 Workspace 和临时磁盘算作硬预留，ADR-0009 却把 disk capacity quota 在三个后端上都写成 `unsupported`。Daytona 的做法：在 XFS 上用 `StorageOpt` 限额（DSR §1.8），runner 上报磁盘使用率并计入调度分数（`D/apps/api/src/sandbox/services/runner.service.ts#L1115-L1125`），另外专门写了一条「撞到存储上限后恢复」的路径（`D/apps/runner/pkg/docker/recover_from_storage_limit.go#L14-L16`）。我们这边，一个 Agent 写满宿主盘，会连带同一 Node 上的所有持久 Workspace 和 Node Agent 的 Log Spool（Spool 写不进就是 `log_storage_failed`）。**应修改**。
+1. **两家都在沙箱里放了一个进程监管者，我们没有。** Daytona 让 daemon 当容器的 entrypoint，它从 runner 宿主以只读 bind mount 进容器（`D/apps/runner/pkg/docker/container_configs.go#L143-L189`）；命令输出写进沙箱里的 `output.log`，由 daemon 提供（DSR §4.2）。Coder 让 agent 的 `init_script` 当容器的 entrypoint（`C/examples/templates/docker/main.tf#L182`），PTY 由 agent 内的 reconnecting PTY 维持，后端是 `screen` 或环形缓冲（`C/agent/reconnectingpty/reconnectingpty.go#L102-L104`）。the Runtime Provider contract 的 `Exec` 是 Node Agent 从容器外 `docker exec`，输出走 Node Agent 持有的 hook。Docker 不能重新接上一个已经启动的 exec，这是 moby 长期未解决的 issue（<https://github.com/moby/moby/issues/9527>）。所以 the operations model 说的「Agent 重启后收养容器」，对**正在跑的 Exec 的输出和 PTY**不成立。**应修改**，是本文风险最大的一条。
+2. **Workspace 写 Lease 的 TTL 和续租，与 the operations model、#33 相冲突，两家也都没有这个东西。** Coder 的共享工作区允许多人同时 `use`，不加写锁（`C/docs/user-guides/shared-workspaces.md#L82-L84`）。Daytona Volume 明写 *"the last write wins"*（DSR §1.6）。我们的 Lease 带 TTL，靠 Node 流上的心跳续租（#31），过期后由 Node Agent 隔离写者、杀掉写进程。可 the operations model 规定 Control Plane 停机或 Node Unreachable 时 *"running Execs … are not failed"*。两条规则会在同一个场景下打架。Workspace 绑死在一个 Node 上，能写它的只有那台 Node 的 Node Agent，TTL 在这里防不住任何东西。**应简化**：保留「至多一个读写 Attachment」，删掉 TTL 和续租。
+3. **磁盘：我们按预留记了账，却不强制执行。Daytona 两件事都做了。** #34 把 Workspace 和临时磁盘算作硬预留，the Runtime Provider contract 却把 disk capacity quota 在三个后端上都写成 `unsupported`。Daytona 的做法：在 XFS 上用 `StorageOpt` 限额（DSR §1.8），runner 上报磁盘使用率并计入调度分数（`D/apps/api/src/sandbox/services/runner.service.ts#L1115-L1125`），另外专门写了一条「撞到存储上限后恢复」的路径（`D/apps/runner/pkg/docker/recover_from_storage_limit.go#L14-L16`）。我们这边，一个 Agent 写满宿主盘，会连带同一 Node 上的所有持久 Workspace 和 Node Agent 的 Log Spool（Spool 写不进就是 `log_storage_failed`）。**应修改**。
 4. **Runtime Provider 的 `Stop`/`Destroy` 两段式，加上「Destroy 运行中返回 `conflict`」，比两家都复杂，又没换来什么。** Daytona 的 `Destroy` 对任何状态都强删（`D/apps/runner/pkg/docker/destroy.go#L94-L106`）。Coder 删除运行中的工作区，只要求当前没有正在进行的 build（`C/coderd/wsbuilder/wsbuilder.go#L1383`）。我们的 Provider 没有 `Start`，停掉的 Runtime 永远不会再被启动，留着它没有用处。**应简化**：`Stop` 直接把 Runtime 删掉，Workspace 保留，与 Coder 的 `start_count = 0` 同义。
-5. **「Node 级的永久绑定」与 Coder 的 Docker 模板一致，可以保留。Daytona 在这件事上吃过亏，后来靠备份迁移补上。** Daytona 的沙箱 stop 时做一次备份，运行中每小时做一次，用的是 `docker commit` 后推到 registry。runner 不可调度或不在 READY 时，下次 start 就在别的 runner 上从备份恢复，源码见 `D/apps/api/src/sandbox/managers/sandbox-actions/sandbox-start.action.ts#L473-L541` 和 `D/apps/api/src/sandbox/managers/backup.manager.ts#L131-L157`。Phase 1 不做迁移，这个选择与 Coder 一致，站得住。但是 ADR-0014 规定「不驱逐、不强制排空」，Workspace 又只能在 Node 被宣告 lost 时才离开，结果是**一台带持久 Workspace 的 Node 没有退役路径**。**保留，补一条退役路径**（见 W2）。
+5. **「Node 级的永久绑定」与 Coder 的 Docker 模板一致，可以保留。Daytona 在这件事上吃过亏，后来靠备份迁移补上。** Daytona 的沙箱 stop 时做一次备份，运行中每小时做一次，用的是 `docker commit` 后推到 registry。runner 不可调度或不在 READY 时，下次 start 就在别的 runner 上从备份恢复，源码见 `D/apps/api/src/sandbox/managers/sandbox-actions/sandbox-start.action.ts#L473-L541` 和 `D/apps/api/src/sandbox/managers/backup.manager.ts#L131-L157`。Phase 1 不做迁移，这个选择与 Coder 一致，站得住。但是 the operations model 规定「不驱逐、不强制排空」，Workspace 又只能在 Node 被宣告 lost 时才离开，结果是**一台带持久 Workspace 的 Node 没有退役路径**。**保留，补一条退役路径**（见 W2）。
 6. **永久失败没有出口。** Coder 有 `failed` 状态，还有一个 orphan delete 逃生口。源码注释把原因写明了：provisioner 被下线以后 *"these workspaces cannot be deleted"*，而且绕过 build 直接删 *"would result in no audit log entry, which is a deal-breaker"*（`C/coderd/wsbuilder/wsbuilder.go#L549-L558`）。Daytona 有 `error` 状态和 `recoverable` 字段，重试也是有上限的（`D/apps/api/src/sandbox/managers/backup.manager.ts#L727-L733`）。我们写的是「provisioning 失败不设 failed 状态，由 Reconciler 重试」「`deleted` 要等 Provider 确认清理后才报」，两处都没给重试上限，也没给管理员留出口。**应修改（小）**。
 
 ---
 
 ## 逐条裁决对照表
 
-编号：R* 对应 #30 / ADR-0009，W* 对应 #32。判定分三种：保留、应简化、应修改。
+编号：R* 对应 #30 / the Runtime Provider contract，W* 对应 #32。判定分三种：保留、应简化、应修改。
 
 | # | 裁决 | Coder | Daytona | 判定 |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@
 | W5 | 所有修改共用一个写 Lease，带平台控制的 TTL、续租和单调 fencing token；过期的写者由 Node Agent 隔离，它的写进程被杀掉 | 没有 | 没有 | **应简化**：见下文 W5 |
 | W6 | Lease 冲突在 attach 时直接报出，不在队列里藏着 | 已有 build 在跑时直接返回 409（`C/coderd/wsbuilder/wsbuilder.go#L1383`） | 卷还挂着时删除返回 409（DSR §1.6） | **保留** |
 | W7 | 状态：provisioning/ready/unavailable/deleting/deleted/lost；**不设 durable failed**，由 Reconciler 重试 | 有 `failed` 和 `unhealthy`（`C/docs/user-guides/workspace-lifecycle.md#L31-L36`；`C/codersdk/workspacebuilds.go#L28-L37`） | 有 `error` 加 `recoverable`，重试有上限（`D/.../sandbox.entity.ts#L113-L117,L456-L462`；`D/.../backup.manager.ts#L727-L733`） | **应修改（小）**：见下文 W7 |
-| W8 | Node 丢失先变 unavailable；只有管理员确认后才变 lost | agent 状态在读取时由时间戳推导，没有 lost 概念（CPO §1e） | runner 60 秒没有健康上报就标 UNRESPONSIVE（`D/.../runner.service.ts#L698-L716`），上面的沙箱在下次 start 时迁走 | **保留**：ADR-0014 已定，我们没有迁移，就不能用计时器去判 lost |
+| W8 | Node 丢失先变 unavailable；只有管理员确认后才变 lost | agent 状态在读取时由时间戳推导，没有 lost 概念（CPO §1e） | runner 60 秒没有健康上报就标 UNRESPONSIVE（`D/.../runner.service.ts#L698-L716`），上面的沙箱在下次 start 时迁走 | **保留**：the operations model 已定，我们没有迁移，就不能用计时器去判 lost |
 | W9 | API 只用稳定的 Workspace ID 加不透明的 Node 侧句柄，不暴露宿主路径 | 名字从可变属性派生就会被 Terraform 重建并**清空数据**，官方要求用不可变 ID（`C/docs/admin/templates/extending-templates/resource-persistence.md#L55-L67`） | 用沙箱 ID | **保留**：Coder 的坑证明这条是对的 |
 | W10 | 删除是异步、幂等的；Provider 确认清理后才报 `deleted`；Node 不可用时删除意图留待对账 | delete 是一次 `terraform destroy` build，失败就停在 failed；有 **orphan delete** 作逃生口，而且仍然写审计（`C/coderd/wsbuilder/wsbuilder.go#L549-L558`；`C/codersdk/workspaces.go#L126-L127`；`C/docs/user-guides/workspace-lifecycle.md#L99-L106`） | 删除幂等，NotFound 当作成功（`D/apps/runner/pkg/docker/destroy.go#L49-L56`）；runner 上还有未销毁的沙箱时不下线（`D/.../runner.service.ts#L721-L770`） | **应修改（小）**：见下文 W10 |
 | W11 | 确认 lost 的 Workspace 保留墓碑和审计，从用户可见的元数据里移除 | orphan delete 也要求留审计（同上） | — | **保留** |
@@ -64,10 +64,10 @@
 - Coder 的官方 Docker 模板把 agent 的 `init_script` 设为 entrypoint（`C/examples/templates/docker/main.tf#L182`）。reconnecting PTY 的注释写的是 *"a pty that can be reconnected within a timeout and to simultaneous connections. The reconnecting pty can be backed by screen if installed or a (buggy) buffer replay fallback."*（`C/agent/reconnectingpty/reconnectingpty.go#L102-L104`）。缓冲后端是一个 64 KiB 的环形缓冲（`C/agent/reconnectingpty/buffered.go#L20-L54`）。
 
 **我们为什么和两家都不一样**
-ADR-0009 的 `Exec` 带着 *"optional stdin/output hooks"*，hook 挂在 Node Agent 进程上。Docker 的 exec 一旦 start，就不能再接回去：API 只有 create、start、resize、inspect 四个动作，没有 attach（<https://github.com/moby/moby/issues/9527>，社区给的绕法也正是 tmux 或 screen）。
+the Runtime Provider contract 的 `Exec` 带着 *"optional stdin/output hooks"*，hook 挂在 Node Agent 进程上。Docker 的 exec 一旦 start，就不能再接回去：API 只有 create、start、resize、inspect 四个动作，没有 attach（<https://github.com/moby/moby/issues/9527>，社区给的绕法也正是 tmux 或 screen）。
 
 **后果【推断】**
-ADR-0014 规定 Node Agent 升级就是 `SIGTERM` 后重启。重启以后容器还在，但每个正在跑的 Exec：
+the operations model 规定 Node Agent 升级就是 `SIGTERM` 后重启。重启以后容器还在，但每个正在跑的 Exec：
 - 输出从重启那一刻起永久丢失。Node Agent 的 Log Spool 根本收不到这部分字节，没有东西可以补；
 - PTY Attachment 不能重新接上，与 GLOSSARY 里「重新 attach 只是观察同一次执行」相矛盾；
 - 进程能不能活下来，取决于运行时怎么处理被断开的 stdio，比如会不会收到 SIGPIPE。这一点没有实测。
@@ -77,11 +77,11 @@ ADR-0014 规定 Node Agent 升级就是 `SIGTERM` 后重启。重启以后容器
 **没有找到一手理由说明两家为什么选择放沙箱内 agent**。Coder 讲过 agent 的用途是「无论 OS、架构、云，都能让 coderd 和客户端连到工作区」（PA §1.10），但没有专门讨论过进程存活问题。我的推断是：两家都需要「控制进程重启、断线之后命令照常跑、日志还能续上」，而运行时的 exec API 给不了这个。
 
 **建议（最小改法）**
-`Exec` 改成在容器内启动一个平台二进制 shim，形如 `docker exec <shim> -- argv…`。这个 shim 以只读方式挂进容器，做法同 Daytona；它和 ADR-0011 的 Capability Channel 一样，属于平台管理的具名挂载。shim 负责：
+`Exec` 改成在容器内启动一个平台二进制 shim，形如 `docker exec <shim> -- argv…`。这个 shim 以只读方式挂进容器，做法同 Daytona；它和 the Capability Channel 的 Capability Channel 一样，属于平台管理的具名挂载。shim 负责：
 - 把 stdout、stderr、PTY 输出和退出码写到每个 Attempt 一个的宿主目录里，这个目录是平台管理的挂载，不放在 `/workspace` 下；
 - Node Agent 只是这些文件的读者，重启后按偏移量续读。
 
-PTY 需要 shim 自己持有 pty master。这条改动会落到 ADR-0009（Exec 语义）、#33（Spool 的来源）、ADR-0014（「收养」的范围）三处。Local Runtime 的子进程本来就随 Agent 一起结束（ADR-0014），这条不受影响。
+PTY 需要 shim 自己持有 pty master。这条改动会落到 the Runtime Provider contract（Exec 语义）、#33（Spool 的来源）、the operations model（「收养」的范围）三处。Local Runtime 的子进程本来就随 Agent 一起结束，这条不受影响。
 
 ### R4：Stop/Destroy 两段式（应简化）
 
@@ -108,8 +108,8 @@ PTY 需要 shim 自己持有 pty master。这条改动会落到 ADR-0009（Exec 
 
 - Coder 不管迁移，交给模板：*"Coder templates have full control over workspace ephemerality."*（`C/docs/admin/templates/extending-templates/resource-persistence.md#L9`）。在 Docker 模板里，volume 就留在那台宿主上。
 - Daytona 原来也是绑定在 runner 上的，后来补了迁移。源码注释写的是 *"if the runner is unschedulable/not ready and sandbox has a valid backup, move sandbox to a new runner"*，还有 *"temp workaround to move sandboxes to less used runner"*（`D/apps/api/src/sandbox/managers/sandbox-actions/sandbox-start.action.ts#L486-L506`）。备份的来源是：每次 stop 做一次（`backup.manager.ts#L498-L520`），运行中至少每小时做一次，ephemeral 的沙箱除外（`#L131-L157`）；做法是 `docker commit` 加 push（`D/apps/runner/pkg/docker/backup.go`）。runner 上还有任何未销毁的沙箱，就不允许下线（`D/.../runner.service.ts#L721-L770`）。
-- **我们为什么不学 Daytona**：Daytona 的整份文件系统就是容器 rootfs，`commit` 一下就打包走了。我们的 Workspace 是 bind mount，要迁移就得另造一条 Workspace 打包路径，而 ADR-0012 明确规定 Snapshot 不包含 Workspace。Phase 1 不做这件事，与 Coder 一致，可以接受。
-- **缺的一块**：ADR-0014 规定「不驱逐、不强制排空」，Workspace 只有在 Node 被宣告 lost 时才离开。带持久 Workspace 的 Node 一旦要退役，结局只有「数据丢失」这一种。**建议**在规格里写一句退役做法：用户用 Exec 把 Workspace 打成 tar，声明成 Artifact，再在新 Node 上的新 Workspace 里还原。这条路完全由现有部件拼成，不需要新机制。
+- **我们为什么不学 Daytona**：Daytona 的整份文件系统就是容器 rootfs，`commit` 一下就打包走了。我们的 Workspace 是 bind mount，要迁移就得另造一条 Workspace 打包路径，而 the persistence model 明确规定 Snapshot 不包含 Workspace。Phase 1 不做这件事，与 Coder 一致，可以接受。
+- **缺的一块**：the operations model 规定「不驱逐、不强制排空」，Workspace 只有在 Node 被宣告 lost 时才离开。带持久 Workspace 的 Node 一旦要退役，结局只有「数据丢失」这一种。**建议**在规格里写一句退役做法：用户用 Exec 把 Workspace 打成 tar，声明成 Artifact，再在新 Node 上的新 Workspace 里还原。这条路完全由现有部件拼成，不需要新机制。
 
 ### W5：写 Lease 的 TTL、续租和 fencing token（应简化）
 
@@ -117,10 +117,10 @@ PTY 需要 shim 自己持有 pty master。这条改动会落到 ADR-0009（Exec 
 - 我们想要单写者，理由成立：多个 Agent 同时改同一个 Git 工作树会把 index 弄坏。「至多一个读写 Attachment」靠一条部分唯一索引就能实现，这条保留。
 - **TTL 和续租的问题**
   - 能写这个 Workspace 的只有它所在 Node 的 Node Agent（W2）。下一个写者也必须在同一台 Node 上，经由同一个 Node Agent 获准。所以 Node Agent 自己就能排出先后：先终止旧写者，再放新写者进来。用不着一个「过期后自动失效」的时间界限。
-  - TTL 靠 Node 流上的心跳续租（#31）。Control Plane 停机、或者 Node Unreachable 超过 TTL 时，Node Agent 必须自我隔离，杀掉写进程。这与 ADR-0014 的 *"Unreachable stops new placement only; running Execs … are not failed"*、*"A Control Plane outage pauses scheduling… running containers continue"* 直接冲突。
+  - TTL 靠 Node 流上的心跳续租（#31）。Control Plane 停机、或者 Node Unreachable 超过 TTL 时，Node Agent 必须自我隔离，杀掉写进程。这与 the operations model 的 *"Unreachable stops new placement only; running Execs … are not failed"*、*"A Control Plane outage pauses scheduling… running containers continue"* 直接冲突。
 - **建议**
   - 写权限就等于持有当前的读写 Attachment。它只在三种情况下被撤销：显式撤销、Sandbox 进入 stopping 或 deleting、管理员操作。删掉 TTL 和续租。
-  - Attachment 带一个代数号，就是行版本，几乎零成本。ADR-0011 让 Node Agent 本地核对的「fencing token」就用这个代数号。
+  - Attachment 带一个代数号，就是行版本，几乎零成本。the Capability Channel 让 Node Agent 本地核对的「fencing token」就用这个代数号。
   - 被撤销时，终止**持有读写 Attachment 的那个 Sandbox 里的全部 Exec**。读写挂载下的任何 Exec 都可能写盘，按 Exec 区分「是否依赖写」是做不到的。
   - #34 的 Compute Lease 也有同样的 TTL 问题，不在本文范围内，记一笔待查。
 
@@ -136,7 +136,7 @@ Coder 的工作区状态里有 `failed`（`C/codersdk/workspacebuilds.go#L33`）
 
 Coder 的 orphan delete 是因为踩过坑才加的，原文：*"There are cases where tagged provisioner daemons have been decommissioned without deleting the relevant workspaces, and without any provisioners available these workspaces cannot be deleted."*，还有 *"deleting without a workspace build or provisioner job would result in no audit log entry, which is a deal-breaker."*（`C/coderd/wsbuilder/wsbuilder.go#L549-L558`）。
 
-我们这边，Node 整个没了可以走「宣告 lost」（ADR-0014）。可如果 Node 还活着，只是 Provider 的清理一直失败（目录删不掉、存储坏了），Workspace 就会永远停在 `deleting`。**建议**加一个 `admin` 动作：放弃清理，并写一条 Audit Record。效果是把 Workspace 记成 `deleted`，在 Node 侧留一条「待人工清理的句柄」。这和 Coder 的 orphan delete 同形。
+我们这边，Node 整个没了可以走「宣告 lost」。可如果 Node 还活着，只是 Provider 的清理一直失败（目录删不掉、存储坏了），Workspace 就会永远停在 `deleting`。**建议**加一个 `admin` 动作：放弃清理，并写一条 Audit Record。效果是把 Workspace 记成 `deleted`，在 Node 侧留一条「待人工清理的句柄」。这和 Coder 的 orphan delete 同形。
 
 ---
 

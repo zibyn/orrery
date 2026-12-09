@@ -1,7 +1,7 @@
 # 别家的沙箱出网策略：接口面、落地机制与文档明写的缺口
 
 调研日期 **2026-10-16**。只收一手来源（厂商官方文档 / 官方源码 / K8s·Cilium 官方文档 / man page），凡 URL 都经 WebFetch 真打开过。
-与 ADR-0003 + #24/#26 已定形状重叠的部分**不重复**：本文只写增量。
+与 the network policy + #24/#26 已定形状重叠的部分**不重复**：本文只写增量。
 
 ## 先读这几条
 
@@ -57,7 +57,7 @@
 
 **该抄**
 - ⭐ **「拦截点默认在沙箱外」这个默认姿态。** 我们的能力通道（bind mount 进容器的 unix socket、宿主侧 Worker 监听）是同一件事的不同实现，措辞可以直接借：「handler 在沙箱外跑，所以它能持有沙箱永远看不到的秘密」。
-- ⭐ **DNS 单独交代一句**：关掉互联网时「Only ports 80, 443, and DNS are available，DNS 走 Cloudflare 自己的解析器」，理由是防「用任意 DNS 目的地做数据外泄」。**我们没有做 DNS 收边（ADR-0003 选择显式指公网上游）**，这句为我们将来收紧时的形态留了对照。
+- ⭐ **DNS 单独交代一句**：关掉互联网时「Only ports 80, 443, and DNS are available，DNS 走 Cloudflare 自己的解析器」，理由是防「用任意 DNS 目的地做数据外泄」。**我们没有做 DNS 收边（the network policy 选择显式指公网上游）**，这句为我们将来收紧时的形态留了对照。
 - **「哪个旋钮何时生效」逐条标注**：`enableInternet` 在 start 时生效，handler 改动作用于活沙箱。我们对 `egress` 档位也要有这个精度。
 
 **不该抄**
@@ -125,7 +125,7 @@
 - ⭐ **诚实标注「当前靠工具自觉」**。这是先例里最值得学的一句标注方式：不说「我们有网络策略」，说「在 X 打开之前，我们依赖 Y」。
 
 **不该抄**
-- ⚠️ **默认不拦**的过滤（靠 proxy 环境变量）。这正是 ADR-0003 在「出口正向代理 + 域名白名单」那条否决理由里点的「还得防着有人绕过」，而这里是它没加防的形态。
+- ⚠️ **默认不拦**的过滤（靠 proxy 环境变量）。这正是 the network policy 在「出口正向代理 + 域名白名单」那条否决理由里点的「还得防着有人绕过」，而这里是它没加防的形态。
 - **防火墙配置创建后不可改**。
 
 ### Runloop
@@ -164,7 +164,7 @@
 - **「additive / 无序」**这句把「多条策略怎么合」一句话说完。我们的规则集是单表单链有序，反过来；两句放在一起能把「为什么我们选有序」讲清楚。
 
 **不该抄**
-- ⚠️ **NetworkPolicy 完全依赖 CNI 才有任何效果**，而 API 层不做任何拦截：官方原文 "Creating a NetworkPolicy resource without a controller that implements it will have no effect." 与 "POSTing this to the API server for your cluster will have no effect unless your chosen networking solution supports network policy." **我们把这条反面抄成了正面**：ADR-0003 里 `network.egress_policy` 是**能力声明**（`enforced | unsupported`），`local` 后端硬失败——这正是「不要有会静默失效的策略字段」。
+- ⚠️ **NetworkPolicy 完全依赖 CNI 才有任何效果**，而 API 层不做任何拦截：官方原文 "Creating a NetworkPolicy resource without a controller that implements it will have no effect." 与 "POSTing this to the API server for your cluster will have no effect unless your chosen networking solution supports network policy." **我们把这条反面抄成了正面**：the network policy 里 `network.egress_policy` 是**能力声明**（`enforced | unsupported`），`local` 后端硬失败——这正是「不要有会静默失效的策略字段」。
 - **节点到 Pod 的流量永远放行**（"traffic to and from the node where a Pod is running is always allowed, regardless of the IP address of the Pod or the node"）。这是 L3/L4 策略的一个恒等豁免，与我们「宿主地址进 `@deny`」正相反。
 
 ### Cilium（FQDN 策略与 DNS proxy）
@@ -195,7 +195,7 @@
 **怎么做的**：「gVisor implements its own network stack called **netstack**」，全在 Sentry 里；Sentry 出于安全「cannot open host sockets of its own」，只持有一个 `AF_PACKET` 套接字，「ingresses and egresses all non-loopback traffic across that socket」。`--network=none` 时「The sandbox will still contain a loopback provided by netstack」。实验性的**外部网络代理** `--network-proxy-path=<unix socket>` 把主接口接到一个外部进程上，而**「The external peer is responsible for any egress filtering.」**
 
 **该抄**
-- ⭐ **`--network-proxy-path` 那句责任划分**：「外部对端负责一切出网过滤」——**这是 ADR-0003 里「换 gVisor」那条出路的最小可行形态**，而且它的接法与我们的能力通道（bind mount 进容器的 unix socket）**形状相同**。真要走到那一步，这是一个已存在的一手接口，不是要自建的目标。
+- ⭐ **`--network-proxy-path` 那句责任划分**：「外部对端负责一切出网过滤」——**这是 the network policy 里「换 gVisor」那条出路的最小可行形态**，而且它的接法与我们的能力通道（bind mount 进容器的 unix socket）**形状相同**。真要走到那一步，这是一个已存在的一手接口，不是要自建的目标。
 - **只代理主接口**：其他非 loopback 接口「still use AF_PACKET sockets (with host addresses removed) and bypass the proxy」——**一个接口级的旁路，文档主动写出来了**。我们的对应风险是 `lo` 整条放行；两条都说明「策略挂在接口上时，接口清单就是边界清单」。
 
 **不该抄 / 缺口**
@@ -207,7 +207,7 @@
 
 **该抄**
 - ⭐⭐ **「解析后地址检查」的措辞与清单**：`loopback、unspecified、link-local、multicast、broadcast、云 metadata、宿主自身接口地址`——**和我们对 `@deny` 常量的取舍几乎逐项重合**（我们多 `100.64.0.0/10`、少 multicast/broadcast）。我们的清单是「拒绝空间用负向集合编码」，它是「允许一条 hostname 后仍要检查它解析到哪」。**两者是同一个洞察的两个方向，句子可以直接对齐。**
-- ⭐⭐ **「按域名白名单 + 代理」的默认姿态是「无网」**：`allowedDomains` 空 = 无网，且文档明说 "You must explicitly allow domains"。**这是 §1 里「默认关」那半边的唯一产品级先例**，也是 ADR-0003 里被推迟的那条路线的现实形态。
+- ⭐⭐ **「按域名白名单 + 代理」的默认姿态是「无网」**：`allowedDomains` 空 = 无网，且文档明说 "You must explicitly allow domains"。**这是 §1 里「默认关」那半边的唯一产品级先例**，也是 the network policy 里被推迟的那条路线的现实形态。
 - ⭐ **`strictAllowlist`**：非白名单主机从「问」变成「直接拒」。**「默认行为可以靠一个开关从交互式降级成静默拒绝」**，是把「策略」与「体验」解耦的一格。
 - **平台差异如实记账**：`allowUnixSockets` 在 Linux 上「**Ignored** (seccomp can't filter by path)」；Windows 上 `proxyAuthToken` 在命令行可见、CRL/OCSP 取不到会报 `CRYPT_E_REVOCATION_OFFLINE`。**「同一个字段在三个平台上三样」是被明说的**。
 
@@ -257,7 +257,7 @@
    <https://vercel.com/docs/sandbox/concepts/firewall>
    Modal 同一件事：两个域名共用 TLS endpoint 时可以用已白名单的 SNI 配另一个 `Host` 到达未被允许的域名，对策是 sidecar 代理。
    <https://modal.com/docs/guide/sandbox-networking>
-   **我们的对应**：ADR-0003 已把这条列为否决「代理 + 域名白名单」的理由之一。**这里是两家把缺口写在正式文档里的原文，可以直接引用，不必再论证一次。**
+   **我们的对应**：the network policy 已把这条列为否决「代理 + 域名白名单」的理由之一。**这里是两家把缺口写在正式文档里的原文，可以直接引用，不必再论证一次。**
 
 3. **ECH（Encrypted Client Hello）不被支持。** Modal 明写："Encrypted Client Hello (ECH) is not supported."，只有外层公有名可见，于是连接按外层名匹配、不在名单里就拒。
    <https://modal.com/docs/guide/sandbox-networking>
@@ -305,11 +305,11 @@
 
 14. **gVisor 官方文档里没有网络策略。** user guide 只给 `--network=sandbox|host|none`、实验性的 `--network-proxy-path`（且明说 "The external peer is responsible for any egress filtering"）与 TBF 限速；architecture guide 描述 netstack 与报文路径，**通篇不提 netfilter/iptables/包过滤落在哪**。
     <https://gvisor.dev/docs/user_guide/networking/>、<https://gvisor.dev/docs/architecture_guide/networking/>
-    **含义**：ADR-0003 把「换 gVisor」当作出路时，出网收边**不会随 gVisor 一起到来**——要么继续用 netns 内的 nftables（gVisor 在用户态实现 netfilter 是社区/第三方转述，官方文档未证实），要么接 `--network-proxy-path` 把过滤责任交给外部对端。
+    **含义**：the network policy 把「换 gVisor」当作出路时，出网收边**不会随 gVisor 一起到来**——要么继续用 netns 内的 nftables（gVisor 在用户态实现 netfilter 是社区/第三方转述，官方文档未证实），要么接 `--network-proxy-path` 把过滤责任交给外部对端。
 
 15. **K8s NetworkPolicy 的静默失效。** 官方原文三处："Your cluster must use a network plugin that supports NetworkPolicy enforcement."、"Creating a NetworkPolicy resource without a controller that implements it will have no effect."、"POSTing this to the API server for your cluster will have no effect unless your chosen networking solution supports network policy."
     <https://kubernetes.io/docs/concepts/services-networking/network-policies/>
-    **这是我们 ADR-0003「`egress_policy` 是能力声明、`local` 后端硬失败」的外部依据。**
+    **这是我们 the network policy「`egress_policy` 是能力声明、`local` 后端硬失败」的外部依据。**
 
 16. **按域名收边会改变 DNS 的失败形态，且有 libc 会因此更坏。** Cilium：Alpine/musl 把代理回的 `Refused` 当作通用失败、会中断 search-list 尝试，因此提供 `--tofqdns-dns-reject-response-code`（默认 `refused`，可改 `nameError` 回 NXDOMAIN）。
     <https://raw.githubusercontent.com/cilium/cilium/v1.17.1/Documentation/security/policy/language.rst>
@@ -319,7 +319,7 @@
 
 18. **Claude Code 沙箱：文档明写它在什么之外。** "The sandbox covers shell commands only."——内置文件与 web 工具（含 WebFetch/WebSearch）、hooks、本地 MCP server、LSP、状态栏命令**全部在边界之外**，`allowedDomains` 完全不约束 WebFetch。此外默认关闭，且有一个 `dangerouslyDisableSandbox` 的不安全重试逃生门。
     <https://code.claude.com/docs/en/sandboxing>
-    **对我们的直接含义**：**「哪些东西在边界之外」必须有一张表**，而且列得越具体越好——这正是 ADR-0003 开头「出口只有四条」的写法，只是它列的是反面。
+    **对我们的直接含义**：**「哪些东西在边界之外」必须有一张表**，而且列得越具体越好——这正是 the network policy 开头「出口只有四条」的写法，只是它列的是反面。
 
 ---
 
@@ -328,9 +328,9 @@
 1. **我们的结构（`@allow` 排在 `@deny` 之后）在字段面上是少数派，且是更安全的那一派。** 三处具体的反例都指向同一件事：别家的 `deny` 是「补丁」，我们的 `deny` 是「基座」。**规格里应当把这条写成一句可被引用的对比**，否则将来有人会拿 E2B 的「allow 优先」当作行业惯例来要求我们对齐。
 2. **「被阻断的连接看起来像成功」不是我们的实现缺陷，而是这一类强制点的共性**（E2B 明写）。所以我们 v1 只做计数器、不做日志的决定**在可观测性上站得住**；但**要在 Skill 文档里说出来**，就像 E2B 让调用方用应用层响应判断一样——否则 agent 会把「装不上包」误判成网络抖动。
 3. **DNS 是我们唯一没有策略面的出网通道。** 三家明写了「地址范围策略不约束 DNS」（Vercel）、「DNS 默认不受限」（Modal）、「关网时 DNS 仍是唯一例外」（Cloudflare）。我们 #26 的结论是「上游显式指公网」——**这在 `public` 档下等于「DNS 可以随便用」**。这条不是 bug，但**必须作为已知残余面进规格**，并在将来要收紧时按 Cloudflare 的形态（DNS 走我们指定的解析器）而不是按域名白名单的形态去收紧。
-4. **别家的域名维度 = 代理维度，而且每一家都自认有缺口**（fronting / ECH / UDP / 端口 / 环境变量）。ADR-0003 把这条路推迟是**与所有先例的风险面一致的**，不是保守过度。**可以把这份清单直接当「将来要走这条路时必读」的索引。**
+4. **别家的域名维度 = 代理维度，而且每一家都自认有缺口**（fronting / ECH / UDP / 端口 / 环境变量）。the network policy 把这条路推迟是**与所有先例的风险面一致的**，不是保守过度。**可以把这份清单直接当「将来要走这条路时必读」的索引。**
 5. **「谁编译规则」我们有先例，且我们的做法多买到一样东西**：Modal 的 allowlist 必须创建时就设过才能后来收窄、Daytona 的 `outboundProxyUrl` 创建后不可改、Blaxel 的 firewall ruleset 创建后不可改——**这些约束都是「策略存储在被控侧」的副作用**。我们「控制层只下发策略、Worker 当场重算期望值、期望值不持久化」因此天然没有这个前置条件。
-6. **「策略变更要不要掐掉活着的连接」是一条必须表态的轴。** Modal 的答案是要（"Established connections that the new policy no longer permits are terminated."），Cilium 的答案明确是不要（"Live connections are not expired until they terminate"）。**我们的 `ct state established,related accept` 事实上选了 Cilium 那一侧**——但 #24 与 ADR-0003 都没把这条写成一个决定。**建议补一句。**
+6. **「策略变更要不要掐掉活着的连接」是一条必须表态的轴。** Modal 的答案是要（"Established connections that the new policy no longer permits are terminated."），Cilium 的答案明确是不要（"Live connections are not expired until they terminate"）。**我们的 `ct state established,related accept` 事实上选了 Cilium 那一侧**——但 #24 与 the network policy 都没把这条写成一个决定。**建议补一句。**
 7. **一个便宜的加固：把 `ipBlock.except` 的自洽校验搬到编译期。** K8s 明写 `except` 越出 `cidr` 会被拒。我们的集合是「编译进 Worker 的常量 + 运行期只增不减」，同样可以在生成规则前断言「`@allow` 与 `@deny` 不相交」这类不变量——**静态校验比运行期回读指纹便宜。**
 8. **`egress: none` 的措辞可以借 Daytona 的反面**：别家是「一个会清空其他字段的开关」（`networkBlockAll: true` clears both lists），我们是「一个永不 `connect` 的档位」。**同一件事，一个说「关掉什么」，一个说「从不做什么」**——后者在 #22 的时序不变量下更不容易出事故。
 
@@ -350,5 +350,5 @@
 - **Cilium 的 `--tofqdns-min-ttl` 默认 1 小时**：检索摘要提到，但我读到的 v1.17.1 文档源里**只有「TTLs are respected」与每 endpoint 50 IP 的上限**，没看到 min-TTL 的默认值，标 **[未证实]**。
 - **CodeSandbox SDK 是否真的没有出网能力**：只能确证「官方文档没写」，不能确证「产品没有」。
 - **Fly.io 的 6PN / `flycast` 与 network policy 的关系**：官方 network policies 页只说「不影响经 Fly Proxy 的流量」，而 flycast 就是 Fly Proxy——**私有网络流量是否被策略覆盖，官方没有明说，[未证实]**。machine 上是否默认有公网 IPv6 egress，该页也未提。
-- **未覆盖的产品**：AWS Lambda MicroVMs 的出网控制（本票未查）、microsandbox（ADR-0003 提到的「默认拒私网」姿态来自前一份调研，本票未复查）、以及任何非沙箱类容器平台（EKS/GKE 的 VPC egress 等）。
+- **未覆盖的产品**：AWS Lambda MicroVMs 的出网控制（本票未查）、microsandbox（the network policy 提到的「默认拒私网」姿态来自前一份调研，本票未复查）、以及任何非沙箱类容器平台（EKS/GKE 的 VPC egress 等）。
 - **未验证的一手源码**：本票没有读任何厂商的源码；「谁编译规则」一栏里标了「节点侧/控制面」的，来源都是官方文档的架构描述（或注明是第三方的除外）。

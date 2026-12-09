@@ -256,14 +256,14 @@
 
 ## 4. 对 orrery 的含义
 
-约束回顾：Isolation Runtime 是 Node 级的 `runc` 或 `runsc`，请求不能选（ADR-0026）；每个 Sandbox 一个 netns 挂在 Node 的 CNI 网桥上，出网由宿主侧 `bridge` nftables 按源 veth 过滤（runtime.md §13）；Sandbox 不接受入站，Port Forward 走 Gateway → Agent → unix socket → Supervisor（§14）；Node 可能在 NAT 后、只拨出；Sandbox Token 只能取 Git 凭据「and nothing else」（GLOSSARY）；Workspace 永久绑定一台 Node；privileged 在能力面是 `unsupported`（`system-feature-gap-vs-coder-daytona.md`）。下面只摆选项与代价，不做裁决。
+约束回顾：Isolation Runtime 是 Node 级的 `runc` 或 `runsc`，请求不能选；每个 Sandbox 一个 netns 挂在 Node 的 CNI 网桥上，出网由宿主侧 `bridge` nftables 按源 veth 过滤（runtime.md §13）；Sandbox 不接受入站，Port Forward 走 Gateway → Agent → unix socket → Supervisor（§14）；Node 可能在 NAT 后、只拨出；Sandbox Token 只能取 Git 凭据「and nothing else」（GLOSSARY）；Workspace 永久绑定一台 Node；privileged 在能力面是 `unsupported`（`system-feature-gap-vs-coder-daytona.md`）。下面只摆选项与代价，不做裁决。
 
 ### 模式 A：Docker-in-Sandbox（沙箱内代码自己 `docker run`）
 
 先例：E2B、Daytona DinD、Modal VM runtime、Coder+Sysbox、Codespaces DinD Feature、Ona、OpenHands+sysbox。
 
 - **runc Node**：要么特权（与我们「多租户不可信」直接冲突，Coder 自己写 "Workspaces will be able to gain root access to the host machine"），要么引入 Sysbox 作为第三种 Isolation Runtime（Sysbox 自称弱于 gVisor；且与 runsc 互斥，一台 Node 仍只能一种）。
-- **runsc Node**：gVisor 官方支持，但要给 runsc 加 `--net-raw`、`--allow-packet-socket-write`（"allows sandboxed code to craft arbitrary network packets"），这是 Node 级 runtime 选项，会作用于该 Node 上**所有** Sandbox。我们的过滤按 `iifname` 而不是源地址，伪造源 IP 绕不过 Egress Policy [推断]；但链里第 2 步放行 ARP，伪造 L2 帧对同网桥其他 Sandbox 的影响需要单独评估 [未验证]。嵌套容器的出网仍从同一根 veth 出去，所以 Egress Rules / Mode 照样生效 [推断，未实测]。Docker v29 要求 `/var/lib/docker` 用 tmpfs 或关 containerd snapshotter——tmpfs 意味着镜像层算进 Sandbox 内存上限，runsc 下内存超限的后果见 ADR-0026（可能整个 Sandbox `runtime_lost`）。嵌套容器要暴露端口只能 `--network=host`，正好与我们 Port Forward 走 Sandbox 内 `127.0.0.1` 的路径兼容。
+- **runsc Node**：gVisor 官方支持，但要给 runsc 加 `--net-raw`、`--allow-packet-socket-write`（"allows sandboxed code to craft arbitrary network packets"），这是 Node 级 runtime 选项，会作用于该 Node 上**所有** Sandbox。我们的过滤按 `iifname` 而不是源地址，伪造源 IP 绕不过 Egress Policy [推断]；但链里第 2 步放行 ARP，伪造 L2 帧对同网桥其他 Sandbox 的影响需要单独评估 [未验证]。嵌套容器的出网仍从同一根 veth 出去，所以 Egress Rules / Mode 照样生效 [推断，未实测]。Docker v29 要求 `/var/lib/docker` 用 tmpfs 或关 containerd snapshotter——tmpfs 意味着镜像层算进 Sandbox 内存上限，runsc 下内存超限的后果见 the containerd provider（可能整个 Sandbox `runtime_lost`）。嵌套容器要暴露端口只能 `--network=host`，正好与我们 Port Forward 走 Sandbox 内 `127.0.0.1` 的路径兼容。
 - 计量自然：全部算进 Sandbox 自己的 Resource Allocation；生命周期自然随 Sandbox；镜像拉取走 Sandbox 出网，受 Egress Mode 约束（`none` 模式下拉不到镜像）。
 - 代价集中在：能力面要新增一项（类似 `nested_containers: enforced|unsupported`），以及 runsc 标志对整台 Node 的放宽。
 
@@ -273,15 +273,15 @@
 
 - 在我们这里就是「一个 Sandbox = 一个 netns 里多个容器」，Postgres 在 `localhost:5432`，Egress Policy 天然共用一根 veth，Port Forward 不变。
 - 只能**创建时**声明，覆盖不了「中途决定要 Postgres」——K8s 文档把运行中加容器的唯一手段（ephemeral container）明确排除在服务用途之外。
-- 计量：sidecar 资源要么并入 Sandbox 的申请（Modal 的做法），要么单列；runsc 下多个容器在同一 sandbox 里共享一个 Sentry，内存/`pids.max` 的核算会更难解释（ADR-0026 已记录 runsc 下 `pids.max` 计的是宿主任务）。
-- 改动面：ADR-0009 的 Provider 契约目前是「一个 Sandbox 一个容器 + Supervisor」，要变成多容器。
+- 计量：sidecar 资源要么并入 Sandbox 的申请（Modal 的做法），要么单列；runsc 下多个容器在同一 sandbox 里共享一个 Sentry，内存/`pids.max` 的核算会更难解释（the containerd provider 已记录 runsc 下 `pids.max` 计的是宿主任务）。
+- 改动面：the Runtime Provider contract 的 Provider 契约目前是「一个 Sandbox 一个容器 + Supervisor」，要变成多容器。
 
 ### 模式 C：运行中追加、外部 SDK 触发的同 Node 兄弟容器（Modal Sidecars / Daytona Linked 形状）
 
 先例：Modal Sandbox Sidecars（同宿主、`/etc/hosts` 名字、共享配额、外部 SDK 才能建）、Daytona Linked sandboxes（同 runner、DNS 别名、ephemeral、级联删除）。
 
 - 与我们的拓扑最贴：Workspace 本就绑定一台 Node，兄弟放同一 Node、同一 CNI 网桥即可互通，**不需要跨 Node 网络，也不碰 NAT**。
-- 网络：我们的 nftables 只看发送方 veth，所以「主 Sandbox → 兄弟」是否可达取决于主 Sandbox 的 Egress Policy；ADR-0026 写死「平台不加隐式条目」「reachability of … other Sandboxes is entirely the operator's configuration」。要让它开箱即用，就得在 Egress Policy 里新增一个「同组兄弟」的隐式放行（Modal 正是这么做的："Traffic between containers in the same Sandbox is not subject to any container's outbound allowlists"），这会触及 ADR-0026 的「无隐式条目」原则——按 AGENTS.md 需要先开 issue 改 spec。名字解析：我们目前没有 DNS 面，Modal 用改写 `/etc/hosts`，Daytona 用 DNS 别名。runsc 下改写运行中 Sandbox 的 `/etc/hosts` 需要经 Supervisor 或 host-backed 挂载完成 [未验证]。
+- 网络：我们的 nftables 只看发送方 veth，所以「主 Sandbox → 兄弟」是否可达取决于主 Sandbox 的 Egress Policy；the containerd provider 写死「平台不加隐式条目」「reachability of … other Sandboxes is entirely the operator's configuration」。要让它开箱即用，就得在 Egress Policy 里新增一个「同组兄弟」的隐式放行（Modal 正是这么做的："Traffic between containers in the same Sandbox is not subject to any container's outbound allowlists"），这会触及 the containerd provider 的「无隐式条目」原则——按 AGENTS.md 需要先开 issue 改 spec。名字解析：我们目前没有 DNS 面，Modal 用改写 `/etc/hosts`，Daytona 用 DNS 别名。runsc 下改写运行中 Sandbox 的 `/etc/hosts` 需要经 Supervisor 或 host-backed 挂载完成 [未验证]。
 - 触发方：两家都**只允许外部 SDK**。若要让沙箱内的 agent 中途起服务，要么由调用方（外部编排 agent 的进程）代办，要么扩 Sandbox Token 的权限面（GLOSSARY 现在写的是「Git access, and nothing else」）。
 - 计量：Modal 共享主沙箱配额（VM 下还要创建时预留内存），Daytona 未写。对我们是「并入父 Resource Allocation」与「独立 Allocation + 由 Scheduler 在同 Node 上准入」二选一；后者在 Node 满时会失败，需要定义错误。
 - 生命周期：Daytona 的「子沙箱强制 ephemeral + 删父级联删子」与 Modal 的「Terminating the Sandbox stops all of its Sidecars」一致，可直接借鉴。
@@ -300,7 +300,7 @@
 ### 模式 F：托管依赖作为独立资源（Northflank addon / Railway service 形状）
 
 - Postgres 是一个与 Sandbox 平级、有自己生命周期与计费的资源，经项目私网访问。适合多个 Sandbox 共享、需要持久化与备份的场景；对「调试中临时要一个空库」显得过重。
-- 在我们这里它会和 Workspace / Resource 的持久化语义（ADR-0012）发生关系，且仍然要回答模式 C 或 D 的网络问题。
+- 在我们这里它会和 Workspace / Resource 的持久化语义发生关系，且仍然要回答模式 C 或 D 的网络问题。
 
 ---
 

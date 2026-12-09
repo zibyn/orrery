@@ -1,6 +1,6 @@
 # runsc 根文件系统写入在宿主上可见吗：overlay2 spike
 
-日期 **2026-11-17**。问题：要让「沙箱的整个文件系统停止后保留并能跨节点恢复」（参考 Daytona，见 ADR-0031 修订讨论），Agent 需要在宿主上按文件扫描容器根文件系统的改动（containerd overlayfs 快照的 upperdir），再按 `workspace-shared-storage-s3.md` §4.6 的 stat 增量提交。runsc 默认的 `overlay2` 设置可能把这些写入留在 gVisor 内部。本文回答两件事：
+日期 **2026-11-17**。问题：要让「沙箱的整个文件系统停止后保留并能跨节点恢复」（参考 Daytona，见 Volumes 修订讨论），Agent 需要在宿主上按文件扫描容器根文件系统的改动（containerd overlayfs 快照的 upperdir），再按 `workspace-shared-storage-s3.md` §4.6 的 stat 增量提交。runsc 默认的 `overlay2` 设置可能把这些写入留在 gVisor 内部。本文回答两件事：
 
 1. 在 runc、runsc 默认配置、runsc `overlay2 = "none"` 下，容器对根文件系统的写入能否在宿主 upperdir 里按文件看到；
 2. 改成 `overlay2 = "none"` 的性能代价，和今天 runsc 下 bind mount 进来的 `/workspace` 比怎么样。

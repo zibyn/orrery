@@ -259,7 +259,7 @@ Volume 的定位和小文件坑（<https://modal.com/docs/guide/volumes>）：
 
 **反对或需要注意**
 
-- Codespaces、Coder、RunPod 的代码层用的是**块卷 / 宿主盘**，不做对象存储快照；跨节点靠块卷重新挂载（Coder 的 PVC），或者干脆不跨（RunPod 卷盘、Codespaces 未确认）。这条路需要 orrery 没有的块存储集群（ADR-0014），不构成反证。
+- Codespaces、Coder、RunPod 的代码层用的是**块卷 / 宿主盘**，不做对象存储快照；跨节点靠块卷重新挂载（Coder 的 PVC），或者干脆不跨（RunPod 卷盘、Codespaces 未确认）。这条路需要 orrery 没有的块存储集群，不构成反证。
 - Lightning Studio home 的持久化机制未确认。如果它其实是网络盘，那就是唯一一个「代码放在网络 FS 上」的例子，但也不是 FUSE-over-S3。
 
 ### 4.2 第二层：数据集放只读 Resource（内容寻址目录树，取到 Node 缓存）

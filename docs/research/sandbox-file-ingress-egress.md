@@ -10,7 +10,7 @@
 
 1. **每个平台都有一条"按路径寻址的文件 API"。** 没有平台需要你声明"资源引用"、申请"资源授权"才能把一个文件放进沙箱——你拿着沙箱的凭据，`write(path, bytes)` 就完了。**"资源 + 授权 + 物化"这一整套在先行形态里不存在。**
 2. **产物取回 = 文件 API 或 对象存储 + 短时预签名 URL。** 没有第二种形状。TTL 从 **60 秒**（Buildkite REST 302）到 **10 分钟**（Buildkite GraphQL）到"只要产物还在"（GitHub Actions 认证下载）。
-3. **先行形态默认有网，所以"文件怎么进来"通常不是平台功能。** E2B `allowInternetAccess` 默认 `true`；Modal 除非 `block_network` 否则通网。agent 要数据就自己 `git clone` / `curl` / `pip install`。**平台的文件 API 主要是给沙箱外面的调用方用的**，不是给沙箱里的 agent 用的。我们要禁出网（`#16` 未定）+ 禁凭据入沙箱（ADR-0001），等于把别人靠"有网"绕过去的那件事，逼成必须由平台提供的功能。
+3. **先行形态默认有网，所以"文件怎么进来"通常不是平台功能。** E2B `allowInternetAccess` 默认 `true`；Modal 除非 `block_network` 否则通网。agent 要数据就自己 `git clone` / `curl` / `pip install`。**平台的文件 API 主要是给沙箱外面的调用方用的**，不是给沙箱里的 agent 用的。我们要禁出网（`#16` 未定）+ 禁凭据入沙箱，等于把别人靠"有网"绕过去的那件事，逼成必须由平台提供的功能。
 
 ## 1. 进沙箱：清一色的"按路径寻址的文件 API"
 
@@ -40,7 +40,7 @@
 - **Modal Volumes**：挂在路径上的网络文件系统，可 `.readOnly()`；沙箱内外都能读写。
 - **Blaxel** 的 drives（S3 后端）已在既有调研里被判为 **YAGNI**（`prior-art-sandbox-orchestration.md` §1.9：drives、FUSE 挂载、failover 区域"每个都是子系统"）。
 
-**对我们**：ADR-0001 拒绝了 TLS 中间人路线，选了"函数调用版"。Cloudflare 的 `credentialProxy` 正是中间人路线的**现代实现**，而且它是**为了挂载**才需要中间人的。我们不做挂载，就不需要中间人——**ADR-0001 的选择在"不做挂载"这个前提下仍然是对的**，但代价是：数据必须由平台搬进搬出，而不是"挂上来看见"。
+**对我们**：the credentials model 拒绝了 TLS 中间人路线，选了"函数调用版"。Cloudflare 的 `credentialProxy` 正是中间人路线的**现代实现**，而且它是**为了挂载**才需要中间人的。我们不做挂载，就不需要中间人——**the credentials model 的选择在"不做挂载"这个前提下仍然是对的**，但代价是：数据必须由平台搬进搬出，而不是"挂上来看见"。
 
 ## 3. 出沙箱：产物怎么被远程取回
 

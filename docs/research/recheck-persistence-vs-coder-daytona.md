@@ -1,4 +1,4 @@
-# 重查 #36（ADR-0012 Resource / Artifact / Snapshot 持久化）：对照 Coder 与 Daytona
+# 重查 #36（the persistence model Resource / Artifact / Snapshot 持久化）：对照 Coder 与 Daytona
 
 调研日期 **2026-10-17**。只用一手来源：官方文档、钉死版本源码、厂商自己仓库的 issue；厂商原文保留英文。没有做任何实测。
 
@@ -7,17 +7,17 @@
 | coder/coder | tag v2.38.0，commit `c3c6a672821e8ac2472c45f3be7a3c600aa8dae1` | `C/` = `https://github.com/coder/coder/blob/c3c6a672821e8ac2472c45f3be7a3c600aa8dae1/` |
 | daytonaio/daytona | tag v0.190.0 | `D/` = `https://github.com/daytonaio/daytona/blob/v0.190.0/` |
 
-复用：`persistence-vendor-practice.md`（下称 **PVP**，泛厂商对照）、`daytona-sandbox-runtime-semantics.md`（**DSR**）、`recheck-runtime-and-workspace-vs-coder-daytona.md`（**RRW**）。这些文件已有的事实只给出处。被审对象：ADR-0012 全文、ADR-0014 的 OCI registry 段、ADR-0015 的磁盘条款、GLOSSARY。
+复用：`persistence-vendor-practice.md`（下称 **PVP**，泛厂商对照）、`daytona-sandbox-runtime-semantics.md`（**DSR**）、`recheck-runtime-and-workspace-vs-coder-daytona.md`（**RRW**）。这些文件已有的事实只给出处。被审对象：the persistence model 全文、the operations model 的 OCI registry 段、the scheduling model 的磁盘条款、GLOSSARY。
 
 ---
 
 ## 先读这几条
 
-1. **Artifact 的保留规则自相矛盾，可能永不过期。** ADR-0012 写 Artifact *"published as a ResourceVersion"*，又写 *"A current version never expires … Artifacts follow the same rule"*，但没说 Artifact 发布到哪个 Resource、会不会移动指针。如果每个 Artifact 自成一个 Resource，那它就是当前版本，永远不过期。GPU checkpoint 每份几十 GB，这会无界增长。Daytona 的 Volume 没有任何自动清理，有人专门提了 issue 要 `autoDeleteInterval`（<https://github.com/daytonaio/daytona/issues/4669>）。**应修改**，顺带**应简化**：把 Artifact 从「Exec 的声明式输出」改成一个「把 Workspace 路径发布为某个具名 Resource 的新版本」的操作（A1）。
+1. **Artifact 的保留规则自相矛盾，可能永不过期。** the persistence model 写 Artifact *"published as a ResourceVersion"*，又写 *"A current version never expires … Artifacts follow the same rule"*，但没说 Artifact 发布到哪个 Resource、会不会移动指针。如果每个 Artifact 自成一个 Resource，那它就是当前版本，永远不过期。GPU checkpoint 每份几十 GB，这会无界增长。Daytona 的 Volume 没有任何自动清理，有人专门提了 issue 要 `autoDeleteInterval`（<https://github.com/daytonaio/daytona/issues/4669>）。**应修改**，顺带**应简化**：把 Artifact 从「Exec 的声明式输出」改成一个「把 Workspace 路径发布为某个具名 Resource 的新版本」的操作（A1）。
 2. **大于 5 GiB 的文件，现行上传设计验不了 SHA-256。** 单次 PUT 的上限是 5 GB（*"You can send a `PUT` request to upload an object of up to 5 GB in a single operation."*）。multipart 上传时，SHA-256 只支持 composite，不支持 full object（*"Full object checksums in multipart uploads are only available for CRC-based checksums … This type of validation isn't available for other algorithms, such as SHA and MD5."*，<https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html>）。单个模型权重或 checkpoint 超过 5 GiB 很常见，此时「存储写入时按文件 SHA-256 校验」做不到。两家都没碰到这个问题：Coder 上传上限 100 MiB，Daytona 的构建上下文不校验。**应修改**（U1）。
 3. **平台基础镜像白名单比两家都重，挡不住的东西也说不清。** Daytona 接受 *"any publicly accessible image or container registry"*，只禁浮动 tag，另外提供平台预置的 `general` 快照（如 `daytona-gpu`）当默认起点。Coder 的模板里写什么镜像都行，官方 Docker 模板用的就是浮动 tag `codercom/example-base:ubuntu`。我们 Runtime 只接受 digest、容器非特权（RRW R6/R7），镜像内容本身并不会抬高权限。**应简化**：去掉白名单，接受任意 digest 作为基础；平台镜像降级为推荐默认；增加「按 digest 导入、不构建」的路径（S2）。
 4. **SnapshotVersion 按 TTL 物理删除，比两家都激进。** Coder 从不删模板版本，只做可逆的 `archived`，而且 `files` 表不在 dbpurge 的清理范围内。Daytona 闲置 14 天的快照只转 `inactive`，把 runner 上的缓存清掉；快照删除时，源码里也找不到从内部 registry 删镜像的路径。我们的「引用」也没有定义。Coder 的定义是「任一未删除工作区的**最新** build 所用的版本」，停着的工作区也算在内。**应修改**：SnapshotVersion 不做 TTL 删除，只做显式删除；「引用」按 Coder 的口径写明，停止的 Sandbox 也算（R1）。
-5. **Node 本地缓存没有淘汰规则，也不计入磁盘账。** ADR-0012 让 Node Agent 把 ResourceVersion 拉进 Node 本地缓存，然后只读挂载，但没写什么时候删。ADR-0015 的磁盘 watermark 也没把缓存算进去。Daytona 专门为 runner 上的快照缓存跑了三个定时任务（scale-down、BuildInfo 过期、inactive 清理）。GPU 数据集动辄数百 GB，这一条躲不掉。**应修改**（M1）。
+5. **Node 本地缓存没有淘汰规则，也不计入磁盘账。** the persistence model 让 Node Agent 把 ResourceVersion 拉进 Node 本地缓存，然后只读挂载，但没写什么时候删。the scheduling model 的磁盘 watermark 也没把缓存算进去。Daytona 专门为 runner 上的快照缓存跑了三个定时任务（scale-down、BuildInfo 过期、inactive 清理）。GPU 数据集动辄数百 GB，这一条躲不掉。**应修改**（M1）。
 6. **不可变只读 Resource 保留，不要改成 Daytona 式的可变 FUSE 卷。** Daytona 自己的 issue 把这条路的坑都列出来了：只能读写挂载，Agent 场景要求只读（#3340）；不是 POSIX，追加写、rename、随机写都会坏（#4844、#5006）；速度慢，用户要求本地卷（#2584）。我们的可变数据由 Node 本地 POSIX 的 Workspace 承担，Resource 只读且不可变，这些坑一个都碰不到。GPU 训练要的「把数据集和权重分发到 Node」，两家都没有像样的方案，这正是 Resource 存在的理由。
 
 ---
@@ -45,7 +45,7 @@
 | S6 | 不从运行中的 Sandbox 捕获 Snapshot；Workspace 不进 Snapshot | 无 | 有「从沙箱生成快照」和备份，做法是 `docker commit` 后 push（`D/apps/runner/pkg/docker/backup.go#L78-L110`） | **保留**：我们的 Workspace 是 bind mount，commit 拿不到它（RRW W2） |
 | G1 | 当前版本永不过期；非当前且无引用的 ResourceVersion / SnapshotVersion 过 TTL 后过期 | 模板版本**从不删除**。路由里只有 `archive`/`unarchive`（`C/coderd/coderd.go#L1598-L1599`），归档注释写的是 *"a soft delete action, so is reversible"*；「在用」的定义是任一工作区最新的那次非 delete build（`C/coderd/database/queries/templateversions.sql#L151-L226`）。`dbpurge` 不清 `files` 表（`C/coderd/database/dbpurge/dbpurge.go`） | 快照**不会自动删除**。闲置 14 天转 `inactive`（`snapshot.manager.ts#L64`、`#L1361-L1410`），只清 runner 缓存；Volume 没有任何 TTL（issue #4669） | **应修改**：见下文 G1 |
 | G2 | 墓碑；当前版本不能直接删；有活跃引用就不做物理清理；PG 为准；宽限期 + 幂等清扫；读不到 blob 时标 unavailable | 只有软删除（archive） | Volume：挂着时删返回 409（`D/apps/api/src/sandbox/services/volume.service.ts#L161-L162`）；`pending_delete → deleting → deleted`，行被改名为 `-deleted` 后保留（`D/apps/api/src/sandbox/managers/volume.manager.ts#L242-L285`）；bucket 非空时报错，让用户重试（`#L262-L263`）。Snapshot：删行时，只有同一 ref 下不再有 ACTIVE 快照，才清 runner 缓存（`snapshot.manager.ts#L812-L829`） | **保留**（Resource CAS 部分）：形状与 Daytona 一致，见下文 G2 |
-| G3 | registry：Control Plane 在线删 manifest，blob GC 离线做（ADR-0014） | 无 | `removeImage` 只用于 transient registry（`snapshot.manager.ts#L1104-L1116`）；沙箱销毁时删它的备份仓库（`D/apps/api/src/sandbox/managers/backup.manager.ts#L951-L953`）；**未找到**删除内部 registry 中快照镜像的路径，也没看到 registry GC 配置 | **应简化**：随 G1，SnapshotVersion 只在显式删除时删 manifest；blob GC 写成运维手册，不进设计 |
+| G3 | registry：Control Plane 在线删 manifest，blob GC 离线做 | 无 | `removeImage` 只用于 transient registry（`snapshot.manager.ts#L1104-L1116`）；沙箱销毁时删它的备份仓库（`D/apps/api/src/sandbox/managers/backup.manager.ts#L951-L953`）；**未找到**删除内部 registry 中快照镜像的路径，也没看到 registry GC 配置 | **应简化**：随 G1，SnapshotVersion 只在显式删除时删 manifest；blob GC 写成运维手册，不进设计 |
 | G4 | 不设存储配额，靠 TTL 和容量监控 | 单次上传上限 100 MiB（`files.go#L32`） | 每组织 100 个卷，卷数据 *"does not count against your storage quota"*（`volumes.mdx#L1123`）；快照有单个大小上限 `maxSnapshotSize`（`snapshot.manager.ts#L1520-L1530`） | **保留**：单团队；超限时报错的那一条见 U1 |
 | G5 | registry = distribution + S3 driver；Node 证书做 mTLS 认证；`redirect.disable` | 无 | distribution + s3 driver + htpasswd（`D/apps/snapshot-manager/internal/server/config.go#L59-L66`） | **保留**：与 Daytona 同形，用 mTLS 替掉 htpasswd，少一份共享密码 |
 
@@ -71,7 +71,7 @@
 
 - 现行设计只描述了单次 PUT 加 `x-amz-checksum-sha256`。S3 的 PUT 单次上限是 5 GB；multipart 下 SHA-256 只有 composite，*"checksum of checksums"*，跟文件本身的 SHA-256 不是同一个值（AWS 文档，见「先读」第 2 条）。所以 >5 GiB 的文件没法让存储按 ResourceVersion 的内容地址在写入时校验。
 - 两家没碰到这个问题：Coder 上限 100 MiB；Daytona 的 SDK 直接 PUT 一个 tar，而且不校验。
-- **最小修改**：Phase 1 规定单文件 ≤ 5 GiB，超过就在 manifest 阶段返回显式错误；升级路径是 multipart（每个 part 带 SHA-256 composite）加上发布前由服务端或 Node 流式计算全文件 SHA-256。ADR-0012 的 Consequences 已经给 MinIO 留了「server-side hashing step」，大文件可以和它共用同一条后路。
+- **最小修改**：Phase 1 规定单文件 ≤ 5 GiB，超过就在 manifest 阶段返回显式错误；升级路径是 multipart（每个 part 带 SHA-256 composite）加上发布前由服务端或 Node 流式计算全文件 SHA-256。the persistence model 的 Consequences 已经给 MinIO 留了「server-side hashing step」，大文件可以和它共用同一条后路。
 - 另外，Daytona 用的是 **STS 临时凭证**，前缀限定、1 小时有效，没有走逐对象预签名（`object-storage.service.ts#L50-L93`）。我们逐对象签发，粒度更细，与 `s3-short-lived-authorization.md` 的结论一致，不用改。
 
 ### M1 挂载：钉版本保留，缓存要补三条规则
@@ -79,13 +79,13 @@
 - 钉版本与 Coder 的「运行中的工作区留在原版本上」一致。Daytona 的实时 FUSE 恰好是 #3340 抱怨的那种情况。
 - 两家都踩过、我们没防的有三处：
   1. **缓存淘汰**。Daytona 为 runner 上的快照镜像跑了三个定时任务：按需缩容（`snapshot.manager.ts#L104-L108`）、BuildInfo 过期（`#L1315-L1340`，配置项 `buildInfoSnapshotRunnerStalenessDays`）、inactive 快照清理（`#L1439-L1443`）；另外还会清孤儿 FUSE 挂载目录（`D/apps/runner/pkg/docker/volumes_cleanup.go#L25-L28`）。建议写一句：没有被任何非删除 Sandbox 引用的缓存条目，在磁盘低于 watermark 时按 LRU 淘汰。
-  2. **磁盘记账**。ADR-0015 的 watermark 要把缓存算进去，否则一个 500 GB 的数据集可能把同一 Node 上 Workspace 和 Log Spool 的空间吃掉（RRW 第 3 条讲的就是这种连带）。
+  2. **磁盘记账**。the scheduling model 的 watermark 要把缓存算进去，否则一个 500 GB 的数据集可能把同一 Node 上 Workspace 和 Log Spool 的空间吃掉（RRW 第 3 条讲的就是这种连带）。
   3. **拉取时间**。Daytona 的 FUSE 是懒加载，我们是先拉完再挂载。所以 Sandbox 的 provisioning 要等拉取完成，这件事要写进状态说明（可见的 condition），免得被当成卡死。懒加载留作升级路径。
 
 ### A1 Artifact：应简化成一个「发布」操作，并补上归属与保留
 
 - 两家都没有 Artifact。Daytona 维护者的立场是，卷里放什么、怎么用由用户自己管（#4844 的关闭理由）。【推断】两家不需要它：Daytona 的数据本来就写在 S3 卷里，Coder 的工作区卷本身就是持久存储。
-- 我们确实需要「把数据从绑定在 Node 上的 Workspace 搬进对象存储」：GPU checkpoint 要在 Node 丢失后还在，ADR-0014 的 Node 退役路径也靠它。所以这个**能力**要保留。
+- 我们确实需要「把数据从绑定在 Node 上的 Workspace 搬进对象存储」：GPU checkpoint 要在 Node 丢失后还在，the operations model 的 Node 退役路径也靠它。所以这个**能力**要保留。
 - 但把它做成「Exec 的声明式输出」，是照搬 CI 的形态。CI 这样做，是因为 runner 的工作区在 job 结束后就被销毁（PVP §2）。我们的 Workspace 是持久的，Agent 又是交互式工作的，Exec 绑定反而带来几个悬而未决的问题：Exec 失败或超时还收不收？PTY Exec 何时算「结束」？要不要在创建 Exec 时就预知输出路径？
 - **建议**：Artifact 改成 Workspace 上的一个操作，`publish(path → Resource 名)`，REST 和 Capability Channel 都能调用。由 Node Agent 读取（A2 的路径规则不变），发布为**指定 Resource** 的新版本，并移动指针（可带 `If-Match`）。这样 Artifact 只是「来源是 Workspace 的 ResourceVersion」，GLOSSARY 少一条独立生命周期，保留规则也自然明确：每个 Resource 只有最新的 checkpoint 是当前版本，旧版本按 TTL 过期，整个 Resource 要显式删除。
 - 如果坚持保留 Exec 声明式，至少要补两句：Artifact 发布到哪个 Resource；它在 G1 规则下算不算当前版本。
@@ -93,9 +93,9 @@
 ### S2 基础镜像白名单：应简化
 
 - 两家都接受任意镜像。Daytona 只禁浮动 tag，平台预置的 `general` 快照（如 GPU 用的 `daytona-gpu`，`D/apps/docs/src/content/docs/en/sandboxes.mdx#L123`）只是默认值，不是限制。
-- 白名单要防的是什么，ADR-0012 没写。镜像内容不会抬高权限：容器非特权，挂载受限（RRW R6）。Exec Supervisor 是平台以只读方式挂进去的（ADR-0015），也不依赖镜像里装了什么。白名单的代价却很具体：每换一个 CUDA/PyTorch 版本都要 `admin` 介入。对 GPU 团队来说，这是最常换的东西。
+- 白名单要防的是什么，the persistence model 没写。镜像内容不会抬高权限：容器非特权，挂载受限（RRW R6）。Exec Supervisor 是平台以只读方式挂进去的，也不依赖镜像里装了什么。白名单的代价却很具体：每换一个 CUDA/PyTorch 版本都要 `admin` 介入。对 GPU 团队来说，这是最常换的东西。
 - **两家为什么不限制**：没找到一手理由。【推断】用户自带环境是两家的核心卖点。
-- **建议**：基础镜像接受任意 digest（比 Daytona 的「tag 或 digest」更严，与 ADR-0009 的「只认 digest」一致）。平台维护的镜像改成推荐默认。另加一条「按 digest 导入、不构建」的路径，对应 Daytona 的 `pulling`，省掉一个空 Dockerfile。拉取外部 registry 需要的出网，按 Egress Policy 处理，不另设白名单。GLOSSARY 的 Platform Base Image 随之改成「推荐起点」，或者删掉。
+- **建议**：基础镜像接受任意 digest（比 Daytona 的「tag 或 digest」更严，与 the Runtime Provider contract 的「只认 digest」一致）。平台维护的镜像改成推荐默认。另加一条「按 digest 导入、不构建」的路径，对应 Daytona 的 `pulling`，省掉一个空 Dockerfile。拉取外部 registry 需要的出网，按 Egress Policy 处理，不另设白名单。GLOSSARY 的 Platform Base Image 随之改成「推荐起点」，或者删掉。
 
 ### G1 保留：SnapshotVersion 不做 TTL 删除；「引用」要写明
 
@@ -130,7 +130,7 @@ Daytona 的 Volume 删除也是异步状态机加挂着时 409，墓碑行改名
 
 ## 未查 / 未确认
 
-- MinIO 是否在预签名 PUT 上校验 `x-amz-checksum-sha256`、是否支持 multipart 的 SHA-256 composite：未实测（ADR-0012 已列）。
+- MinIO 是否在预签名 PUT 上校验 `x-amz-checksum-sha256`、是否支持 multipart 的 SHA-256 composite：未实测（the persistence model 已列）。
 - Daytona 构建期 RUN secret：在 v0.190.0 的 API 与 runner 中只看到 registry 凭证，没逐个文件确认不存在。
 - Daytona 内部 registry 是否有部署层（Helm、cron）做 GC：只查了 `apps/` 源码，没查部署仓库。
 - Coder 是否在别处（企业版、cron）清理 `files` 表：只查了 `dbpurge.go` 和 `files.sql`。

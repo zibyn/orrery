@@ -1,6 +1,6 @@
-# Agent 私有 containerd、buildkitd 与 runsc 和 Docker 同机：实测（spike / #206，ADR-0028）
+# Agent 私有 containerd、buildkitd 与 runsc 和 Docker 同机：实测（spike / #206）
 
-只回答 `#206`「Spike」一节的四个问题，并核对 ADR-0028 里要靠实测才能定的细节，不重新论证打包的决定。
+只回答 `#206`「Spike」一节的四个问题，并核对 the bundled runtime 里要靠实测才能定的细节，不重新论证打包的决定。
 
 **可信度分档**：
 - **【源码读出】** 源码文件 + 行号（containerd `v2.2.1`；containerd/nri `v0.11.0`，即 containerd `v2.2.1` 的 `go.mod` 所引）。
@@ -10,7 +10,7 @@
 
 **捆绑的二进制**，放在 `/opt/orrery/bin/`：containerd `2.2.1` 与 `containerd-shim-runc-v2`（官方 release tarball，`sha256sum -c` 通过），runc `1.5.2`（官方 `runc.amd64`，`runc.sha256sum` 通过），buildkitd `v0.34.1`，runsc 与 `containerd-shim-runsc-v1` `release-20261026.0`（与 spike #161 同一份，取自宿主 `/usr/local/bin`）。
 
-**做法**：按 ADR-0028 写 `orrery-containerd.service` 和 `orrery-buildkitd.service`，Agent 的默认 socket 改成 `/run/orrery/containerd/containerd.sock`（只改在实测副本里），`ORRERY_E2E_CTR` 指向私有 socket 的 `ctr`，然后在这台机器上跑完整的 `scripts/e2e.sh`，runc 一遍、runsc 一遍。宿主的 hysteria 占了 18080/18081，实测副本把 e2e 端口整体挪到 2808x；这台机器拉不到 Docker Hub 和 Go/npm 源，Compose 镜像经 `docker.m.daocloud.io` 镜像站拉取后改 tag，server 镜像用宿主上编好的二进制。这些只影响 Control Plane 的搭法，不影响下面的结论。
+**做法**：按 the bundled runtime 写 `orrery-containerd.service` 和 `orrery-buildkitd.service`，Agent 的默认 socket 改成 `/run/orrery/containerd/containerd.sock`（只改在实测副本里），`ORRERY_E2E_CTR` 指向私有 socket 的 `ctr`，然后在这台机器上跑完整的 `scripts/e2e.sh`，runc 一遍、runsc 一遍。宿主的 hysteria 占了 18080/18081，实测副本把 e2e 端口整体挪到 2808x；这台机器拉不到 Docker Hub 和 Go/npm 源，Compose 镜像经 `docker.m.daocloud.io` 镜像站拉取后改 tag，server 镜像用宿主上编好的二进制。这些只影响 Control Plane 的搭法，不影响下面的结论。
 
 ## 0. 结论（先读这里）
 
@@ -21,7 +21,7 @@
 | 3 | runsc 经捆绑的 shim 运行，`host-uds=create` 与 spike #161 一致 | **是，但包里要带 `gvisor-bin/`** | `release-20261026.0` 的 runsc 在自己旁边的 `gvisor-bin/` 里找 `gvisor_sentry` 等 sidecar，缺了就 `sidecar "gvisor_sentry" not usable`。带上之后 runsc 全套 e2e 结果见 §3。 |
 | 4 | Agent 重启、升级时 Exec 不断；containerd unit 不被无谓重启 | **是，但 `Requires=` 应改成 `Wants=`** | Exec 进行中 `systemctl restart orrery-containerd`：约 60 ms，shim PID 不变，Exec 输出不缺不重，Agent 自己重连。重启 Agent 不碰 containerd。但 `Requires=` 让 containerd 的每次重启（含崩溃后 `Restart=always`）都连带重启 Agent，而 `stop` 再 `start` containerd 之后 Agent 一直停着（§4）。 |
 
-ADR-0028 需要按 §5 修订五处，之后可以接受。
+the bundled runtime 需要按 §5 修订五处，之后可以接受。
 
 ## 1. 两个 containerd 并存（Q1）
 
@@ -129,7 +129,7 @@ buildkitd 的 OCI worker 同样按 PATH 找 `runc`，`orrery-buildkitd.service` 
 
 ### 1.5 runsc 不需要在 `config.toml` 里注册
 
-**【真机实测】** 上面的 `config.toml` 里没有任何 runtime 段，`ctr run --runtime io.containerd.runsc.v1 --runtime-config-path runsc.toml` 照常起 runsc 容器。Agent 本来就在每个容器上带 `containerd.WithRuntime("io.containerd.runsc.v1", &runtimeoptions.Options{ConfigPath: ...})`（`internal/agent/containerd.go:167`），runtime 段只有 CRI 才读。ADR-0028 里「`config.toml`（注册 `runsc` runtime）」可以去掉。
+**【真机实测】** 上面的 `config.toml` 里没有任何 runtime 段，`ctr run --runtime io.containerd.runsc.v1 --runtime-config-path runsc.toml` 照常起 runsc 容器。Agent 本来就在每个容器上带 `containerd.WithRuntime("io.containerd.runsc.v1", &runtimeoptions.Options{ConfigPath:...})`（`internal/agent/containerd.go:167`），runtime 段只有 CRI 才读。the bundled runtime 里「`config.toml`（注册 `runsc` runtime）」可以去掉。
 
 ## 2. Docker 的 FORWARD drop 之下的 Sandbox 网络（Q2）
 
@@ -207,7 +207,7 @@ start ctrd:       ctrd=1592731 agent=0 agent-active=inactive  # Agent 不会回�
 
 buildkitd 只有 `After=`，始终不受影响。§4.1 已经说明 Agent 不需要跟着 containerd 重启；`Requires=` 只带来两个坏处：containerd 每次重启都让 Agent 重连 Control Plane、PTY 重挂，运维 `stop`/`start` containerd 之后 Agent 停着不回来。改用 `Wants=` + `After=`。
 
-## 5. 对 ADR-0028 的修订
+## 5. 对 the bundled runtime 的修订
 
 1. **`config.toml` 写明**：`imports = []`；`disabled_plugins` 至少含 NRI（`io.containerd.nri.v1.nri`）和 CRI（`io.containerd.grpc.v1.cri`、`io.containerd.cri.v1.runtime`、`io.containerd.cri.v1.images`、`io.containerd.podsandbox.controller.v1.podsandbox`）；`ttrpc`、`debug` 地址和 `opt` 插件路径都放在私有目录下。去掉「注册 `runsc` runtime」（§1.5）。
 2. **unit 写 PATH**：`orrery-containerd.service` 和 `orrery-buildkitd.service` 都带 `Environment=PATH=/opt/orrery/bin:...`，捆绑目录排在最前（§1.4）。

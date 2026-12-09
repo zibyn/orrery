@@ -143,7 +143,7 @@ runc 和 runsc 分别作为来源和目标，在同 Node 和跨 Node 两种情�
 
 - **同一 bridge 上来源 → 目标**：二层转发，走 `forward`。来源的 `iifname` 和目标的 `oifname` 都在这一条链里匹配。
 - **从 `wg0` 路由进来 → 目标**：由 bridge 设备本身发出，走 `output`，不走 `forward`。计数为证：`hk_out` 里 `in_T1` 的跳转有 11 个包，`in_T1` 里放行 S2（10.88.2.3）的计数为 1。只挂 `forward` 会漏掉全部跨 Node 流量。
-- **来源 → 别的 Node 上的目标**：发往网关 MAC，走 `input`，和 ADR-0026 现有的出网过滤路径相同。
+- **来源 → 别的 Node 上的目标**：发往网关 MAC，走 `input`，和 the containerd provider 现有的出网过滤路径相同。
 
 **顺序是负面结论**：`accept` 会结束整条 base chain。在 `forward` 里，如果来源的 `iifname` 跳转排在目标的 `oifname` 跳转之前，来源链里的 `accept` 会让目标的检查根本不执行。用一个 Egress Mode 为 `open` 的 U1 实测（它的链里是 `accept`，和 Agent 现在给 `open` 渲染的规则一样）：
 

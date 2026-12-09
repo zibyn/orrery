@@ -1,6 +1,6 @@
 # 运行中 Sandbox 的文件系统怎么持久化：Daytona、E2B 与可比系统
 
-调研日期 **2026-11-19**。问题：`docs/spec/runtime.md` §16 写着「运行中不提交」，Sandbox 根文件系统（containerd upperdir 相对 SnapshotVersion 的差异，ADR-0031）只在 Runtime 结束后提交成 Generation，Node 一丢整段会话就没了。卷已经每 60 秒做一次时间点 seal（§17），但根文件系统不在我们的 FUSE 后面，冻结它要换一种机制。本文回答 Daytona 和 E2B 在沙箱**运行中**怎样持久化文件系统：何时触发、用什么冻结、停顿多久、丢多少、怎么恢复，再看几家可比系统只取冻结机制，最后列出 orrery 可选的做法。
+调研日期 **2026-11-19**。问题：`docs/spec/runtime.md` §16 写着「运行中不提交」，Sandbox 根文件系统（containerd upperdir 相对 SnapshotVersion 的差异）只在 Runtime 结束后提交成 Generation，Node 一丢整段会话就没了。卷已经每 60 秒做一次时间点 seal（§17），但根文件系统不在我们的 FUSE 后面，冻结它要换一种机制。本文回答 Daytona 和 E2B 在沙箱**运行中**怎样持久化文件系统：何时触发、用什么冻结、停顿多久、丢多少、怎么恢复，再看几家可比系统只取冻结机制，最后列出 orrery 可选的做法。
 
 只收一手来源：官方文档（含 `.md` 原文）、钉死版本的官方仓库源码、厂商工程师的官方博客。厂商原文保留英文。每条断言标 **[文档写了]**、**[源码读出]** 或 **[未证实]**。
 

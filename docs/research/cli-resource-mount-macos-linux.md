@@ -1,6 +1,6 @@
 # `orrery resource mount`：在 Linux 和 macOS 上用同一套实现挂载 Resource
 
-调研日期 **2026-11-13**。问题：CLI 要提供 `orrery resource mount <name>[@version] <dir>`，在开发者机器上把一个不可变、只读的 ResourceVersion 挂成本地目录，读时才经预签名 URL 从 S3 取 4 MiB 内容寻址块（布局见 ADR-0030）。用户要求 Linux 和 macOS 的行为尽量一致。CLI 是静态 Go 二进制（`CGO_ENABLED=0`），发布 linux/darwin × amd64/arm64 四个包（ADR-0023，`.github/workflows/ci.yml` 第 230 行）。服务端的 `orrery-resourcefs` 在 Linux 上用 `github.com/hanwen/go-fuse/v2`（ADR-0030，`resource-lazy-read-spike.md`），这里只作背景。
+调研日期 **2026-11-13**。问题：CLI 要提供 `orrery resource mount <name>[@version] <dir>`，在开发者机器上把一个不可变、只读的 ResourceVersion 挂成本地目录，读时才经预签名 URL 从 S3 取 4 MiB 内容寻址块（布局见 lazy Resources）。用户要求 Linux 和 macOS 的行为尽量一致。CLI 是静态 Go 二进制（`CGO_ENABLED=0`），发布 linux/darwin × amd64/arm64 四个包（`.github/workflows/ci.yml` 第 230 行）。服务端的 `orrery-resourcefs` 在 Linux 上用 `github.com/hanwen/go-fuse/v2`（`resource-lazy-read-spike.md`），这里只作背景。
 
 要回答的是：哪种挂载机制能在两个系统上只写一份（或几乎一份）实现，以及每种机制让用户付出什么。
 
@@ -59,7 +59,7 @@
 - **已知限制**（同上）："All of the limitations of OSXFUSE, including lack of support for NOTIFY"；"OSX issues STATFS calls continuously (leading to performance concerns)"；"OSX has trouble with concurrent reads from the FUSE device, leading to performance concerns"。
 - **kext 路径**：`fuse.NewServer` 在 darwin 上 exec `mount_macfuse`（或 `mount_osxfuse`），经 socketpair 拿到 FUSE 设备描述符（[mount_darwin.go#L33](https://github.com/hanwen/go-fuse/blob/6018575d027b3cedc12d34e8e1ad7e5a50c0a6f5/fuse/mount_darwin.go#L33)）。整个仓库没有 `import "C"`，不需要 cgo。
 - **FSKit 路径**：`fskit.Mount(mountPoint string, rawFS fuse.RawFileSystem, opts *fuse.MountOptions)` 和 `fskit.MountFS(dir, root fs.InodeEmbedder, options)`（[fskit_darwin.go#L214](https://github.com/hanwen/go-fuse/blob/6018575d027b3cedc12d34e8e1ad7e5a50c0a6f5/fskit/fskit_darwin.go#L214)），`//go:build darwin`；非 darwin 上有返回 `ErrUnsupported` 的桩（[fskit_other.go](https://github.com/hanwen/go-fuse/blob/6018575d027b3cedc12d34e8e1ad7e5a50c0a6f5/fskit/fskit_other.go)），所以 CLI 可以无条件 import。依赖 `github.com/ebitengine/purego v0.10.0`（go.mod），用 `purego.Dlopen` 加载 MFMount（[#L110](https://github.com/hanwen/go-fuse/blob/6018575d027b3cedc12d34e8e1ad7e5a50c0a6f5/fskit/fskit_darwin.go#L110)）。它把 MFMount 的错误码翻成可读提示，例如 "macFUSE FSKit extension is not approved; enable it in System Settings → General → Login Items & Extensions → File System Extensions"。
-  - **未发布**：`fskit` 的两个提交是 2026-10-31 和 2026-11-04（[commits](https://github.com/hanwen/go-fuse/commits/master/fskit)），v2.12.1 是 2026-10-21，`master` 比它多 101 个提交。用它就要钉 `master` 的伪版本，或等下一个 tag。ADR-0030 本来就说要给 go-fuse 打补丁（上游或 fork），这里多一个钉版本的理由。
+  - **未发布**：`fskit` 的两个提交是 2026-10-31 和 2026-11-04（[commits](https://github.com/hanwen/go-fuse/commits/master/fskit)），v2.12.1 是 2026-10-21，`master` 比它多 101 个提交。用它就要钉 `master` 的伪版本，或等下一个 tag。lazy Resources 本来就说要给 go-fuse 打补丁（上游或 fork），这里多一个钉版本的理由。
   - macFUSE 也注明 "parts of the `MFMount.framework` API may still change in future releases"（[5.3.0 release](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.3.0)）。
 - **Linux 对照**：没有 root 时经 `fusermount3`（找不到再找 `fusermount`）挂载，root 时可直接 mount（[mount_linux.go](https://github.com/hanwen/go-fuse/blob/6018575d027b3cedc12d34e8e1ad7e5a50c0a6f5/fuse/mount_linux.go)）。开发机上要有 fuse3 包提供的 `fusermount3`；rclone 也写明 systemd 下挂载 "requires the `fusermount` or `fusermount3` program"，新版 Ubuntu 上可能被 AppArmor 拦（[rclone mount](https://rclone.org/commands/rclone_mount/)）。
 
@@ -82,7 +82,7 @@
 - **缓存与语义**：
   - macOS 属性缓存默认 "The default minimum is 5 seconds and the default maximum is 60 seconds"，可用 `actimeo=` 统一设置；`nonegnamecache` 可关负缓存（[mount_nfs.8#L345-L379](https://github.com/apple-oss-distributions/NFS/blob/NFS-343.100.5/mount_nfs/mount_nfs.8#L345-L379)）。版本不可变，可以把 `actimeo` 设得很大。Linux 默认 `acregmax` 60 秒（[nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html)）。
   - macOS 读：`rsize` "The default is 8192 for UDP mounts and 32768 for TCP mounts"；`readahead` "The default is 16. This may be in the range of 0 - 128"（[mount_nfs.8#L279-L322](https://github.com/apple-oss-distributions/NFS/blob/NFS-343.100.5/mount_nfs/mount_nfs.8#L279-L322)）。macOS 客户端允许的 `rsize` 上限和回环 NFS 的实际吞吐，**未确认**。
-  - 文件句柄：NFS 客户端拿着句柄跨服务重启；服务端须让句柄是无状态的（例如按 manifest 排序路径编号，正是 ADR-0030 spike 2 的做法），否则会像 rclone 那样 "stale handle errors"。go-nfs 自带的 `CachingHandler` 是有状态的 LRU（README 示例 `nfshelper.NewCachingHandler(handler, 1)`），要换成自己的实现。
+  - 文件句柄：NFS 客户端拿着句柄跨服务重启；服务端须让句柄是无状态的（例如按 manifest 排序路径编号，正是 lazy Resources spike 2 的做法），否则会像 rclone 那样 "stale handle errors"。go-nfs 自带的 `CachingHandler` 是有状态的 LRU（README 示例 `nfshelper.NewCachingHandler(handler, 1)`），要换成自己的实现。
   - 这条路和 Linux 上的 FUSE 完全是两套代码：一个是 billy/go-nfs 的 handler，一个是 `fuse.RawFileSystem`。能共用的只有 manifest、块获取、校验与缓存。
 
 ### 1.6 Apple FSKit（第三方直接用）
@@ -145,7 +145,7 @@
 
 落地要点（不在本文范围，只列相关的）：
 
-- 依赖要钉 go-fuse `master` 的伪版本，直到它发 tag；与 ADR-0030 要求的 go-fuse 补丁合并考虑。
+- 依赖要钉 go-fuse `master` 的伪版本，直到它发 tag；与 lazy Resources 要求的 go-fuse 补丁合并考虑。
 - `fskit.Available()` 为假时（macOS < 15.4，或未装 macFUSE 5.3+），退回 kext 路径；`mount_macfuse` 也找不到时，报错给出 macFUSE 下载地址和两条授权路径。
 - macOS 26.4 以下用 FSKit 时挂不成只读，文件系统层要对所有写操作返回 `EROFS`。
 - 在 Mac 上要实测一遍 spike 1 的读负载（小文件 DataLoader 形态 + 4 GiB 顺序读），分别跑 FSKit 和 kext；macFUSE 说 FSKit 慢，但没给数字。

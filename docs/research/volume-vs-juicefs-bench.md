@@ -1,6 +1,6 @@
 # 卷与 JuiceFS 在 AI coding 负载下的对比
 
-调研日期 **2026-11-18**，commit `4eecdeb`。问题：ADR-0031 的卷（`orrery-resourcefs` 的可写挂载，runtime.md §17）和 JuiceFS 比，性能差多少，瓶颈在哪里。工具和原始输出在 `volume-bench/`。
+调研日期 **2026-11-18**，commit `4eecdeb`。问题：Volumes 的卷（`orrery-resourcefs` 的可写挂载，runtime.md §17）和 JuiceFS 比，性能差多少，瓶颈在哪里。工具和原始输出在 `volume-bench/`。
 
 ## 1. 方法
 
@@ -57,7 +57,7 @@
 
 ## 3. 结论
 
-1. **主流程上，卷比 JuiceFS 快一个数量级，接近本地盘。** JuiceFS 慢在两处：每个元数据操作都要访问 Redis，close 和 fsync 时还要同步上传到 S3。小文件密集的负载（依赖安装、clone、Go 构建缓存）最吃亏，开了 writeback 也还慢 4–18 倍。卷的元数据在内存里，写只落本地盘，这正是 ADR-0031 单写者模型带来的收益。
+1. **主流程上，卷比 JuiceFS 快一个数量级，接近本地盘。** JuiceFS 慢在两处：每个元数据操作都要访问 Redis，close 和 fsync 时还要同步上传到 S3。小文件密集的负载（依赖安装、clone、Go 构建缓存）最吃亏，开了 writeback 也还慢 4–18 倍。卷的元数据在内存里，写只落本地盘，这正是 Volumes 单写者模型带来的收益。
 2. **卷的整个挂载会卡住几秒。** 有两个来源，都来自 runtime.md §17 的“写入和提交在同一把锁下串行”：
    - seal 持锁对脏集合做哈希：约 480 MiB、2.7 万个文件时要 4s，探针卡了 3.9s；
    - `Fsync` 持锁做 `fsync(2)`：对 4 GiB 文件 fsync 时，探针卡了 8s。

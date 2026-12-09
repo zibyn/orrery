@@ -17,7 +17,7 @@
 
 1. **两家都没有「资源调度器 + 等待队列」。** Coder 根本不管算力：CPU/内存/GPU 由 Terraform 模板写死，交给底层（K8s 调度器、Docker 宿主）去放，它只有一个 **provisioner 作业队列**（排的是 Terraform 执行者，不是算力）。Daytona 有放置逻辑，但它是「按 runner 上报指标算 TOPSIS 分，前 10 名里随机挑一个」，**找不到 runner 就直接 400 `No available runners`**；只有「从镜像声明式构建」这条路径会进 `PENDING_BUILD` 让对账器每 10 秒重试。**我们的「全局优先级 + 可行集 FIFO 持久队列」比两家都重。** 但形状上并非无先例：Coder 的作业获取就是「按 tag 过滤可行集 → 人发起的优先 → `created_at` FIFO → `SKIP LOCKED`」，与我们的可行集 FIFO 同形。
 2. **配额 hold 两家各有对应物，不是我们的发明。** Daytona 在 Redis 里先 `INCRBY` 一个 *pending usage*，再拿「当前 + pending」比配额，失败就回滚，并且 `PENDING_BUILD` 状态**计入算力配额**——这正是「排队请求占 quota hold」。Coder 没有 hold，配额在 Terraform plan 出 `daily_cost` 后、于 `SERIALIZABLE` 事务里一次提交。**保留**；我们用同一个 PG 事务写 hold，比 Daytona 的「Redis 计数 + 60 秒 TTL 兜底」更简单。
-3. **「Compute Lease 带 TTL 与续租」在我们自己的其它决定下是空转的，应简化。** #34 自己写「unknown 不释放」，ADR-0014 写「Node 从不因计时器被判 lost，Unreachable 只停新放置」。那么 Compute Lease 过期后**不能**释放 GPU（否则就是双分配），TTL 与续租就没有任何效果。两家都没有算力租约：Daytona 的注释原话是 GPU 卡 *"stays reserved for that sandbox until it is fully destroyed"*。**留一个单调 generation（fencing token）挂在 Resource Allocation 行上即可，删掉 TTL/续租。**
+3. **「Compute Lease 带 TTL 与续租」在我们自己的其它决定下是空转的，应简化。** #34 自己写「unknown 不释放」，the operations model 写「Node 从不因计时器被判 lost，Unreachable 只停新放置」。那么 Compute Lease 过期后**不能**释放 GPU（否则就是双分配），TTL 与续租就没有任何效果。两家都没有算力租约：Daytona 的注释原话是 GPU 卡 *"stays reserved for that sandbox until it is fully destroyed"*。**留一个单调 generation（fencing token）挂在 Resource Allocation 行上即可，删掉 TTL/续租。**
 4. **两家都防了而我们没防：闲置回收。** Daytona 默认 **15 分钟无活动 auto-stop**，Coder 有模板级 default autostop + activity bump。我们的 Sandbox 没有任何闲置停止或最长寿命；而我们又是**硬预留、不超卖、不抢占**——一个忘了停的 GPU Sandbox 会无限期占住卡，后面的队列永远等。**应修改：至少对 GPU Sandbox 加闲置 auto-stop。**
 5. **两家都防了而我们没防：CPU Sandbox 挤占 GPU Node。** Daytona：*"GPU runners are exclusively reserved for GPU sandboxes."*，并把每个 GPU Sandbox 切成固定 16 vCPU / 256 GiB / 512 GiB。我们的可行集 FIFO 允许无 GPU 的 Sandbox 落在 GPU Node 上吃光 CPU/内存，把 GPU 变成碎片。**应修改。**
 6. **排队没有隐式 TTL，是两家都踩过的坑。** Coder 文档原话：作业会 *"hang indefinitely (these are in a `Pending` state)"*，原因是 *"misconfigured tags or unavailable provisioners"*；它的 job reaper 把 **pending 超过 30 分钟**的作业终止。我们的「暂时不可满足继续排队、无隐式 TTL」会让绑定在 paused/Unreachable Node 上的 Workspace 请求永远挂着、永远占 quota hold。**应修改：给一个默认 deadline。**
@@ -85,7 +85,7 @@ Workspace locality 对应：stopped 的容器沙箱粘在原 runner；只有 run
 
 **判定：CPU/内存保留硬预留；磁盘应修改。**
 - 理由：在单团队、几台机器的规模下，「Σ申请 ≤ 容量」是最简单的正确 admission，不需要 Daytona 那套 7 维 TOPSIS + 惩罚指数 + 节点指标上报。超卖必须有实时负载数据才安全。代价是闲置 Sandbox 浪费预留——这正是第 11 条要加闲置回收的原因。
-- 磁盘：ADR-0009 已写 *"disk capacity quota | unsupported | unsupported | unsupported"*，Daytona 也只在 `d.filesystem == "xfs"` 时设 `StorageOpt`（`sandbox-isolation-and-gpu.md` §1.1、`daytona-sandbox-runtime-semantics.md` 第 144 行）。所以「磁盘硬预留」**只是 admission 记账，不是隔离保证**。#34 把三者并列叫「硬 reservation」会误导，应写明磁盘只是记账、不被强制。
+- 磁盘：the Runtime Provider contract 已写 *"disk capacity quota | unsupported | unsupported | unsupported"*，Daytona 也只在 `d.filesystem == "xfs"` 时设 `StorageOpt`（`sandbox-isolation-and-gpu.md` §1.1、`daytona-sandbox-runtime-semantics.md` 第 144 行）。所以「磁盘硬预留」**只是 admission 记账，不是隔离保证**。#34 把三者并列叫「硬 reservation」会误导，应写明磁盘只是记账、不被强制。
 
 ### 4. User quota 与 hold（裁决 4、5、15）
 
@@ -102,7 +102,7 @@ Workspace locality 对应：stopped 的容器沙箱粘在原 runner；只有 run
 
 **判定**：
 - **hold 本身保留**——Daytona 正是这么做的，我们在 PG 同事务里做，不需要它的 TTL 兜底。
-- **quota 维度应简化**【推断】：单团队里真正稀缺、需要在人与 Agent 之间分配的是 GPU；CPU/内存/磁盘的争用由 Node 容量与硬预留本身挡住。Coder 用一个标量都够用。Phase 1 只给 GPU 数一个 User quota（可选再加一个并发 Sandbox 数），其它维度等出现争用再加——与 ADR-0012「Phase 1 无存储配额」同一个口径。
+- **quota 维度应简化**【推断】：单团队里真正稀缺、需要在人与 Agent 之间分配的是 GPU；CPU/内存/磁盘的争用由 Node 容量与硬预留本身挡住。Coder 用一个标量都够用。Phase 1 只给 GPU 数一个 User quota（可选再加一个并发 Sandbox 数），其它维度等出现争用再加——与 the persistence model「Phase 1 无存储配额」同一个口径。
 - **quota 降低取消排队 hold 应简化**：Coder 降低 budget 不追溯，只在下一次 build 时生效。我们可以同样只在 admission 时检查；已接受的排队请求照常分配。省掉一个「按持久化顺序取消」的流程。
 - **停着的 Workspace 磁盘**：两家都把停机仍存在的持久存储算进配额（Coder 的 `docker_volume` 带 `daily_cost` 例子；Daytona 的 *"counts against disk quota while stopped"* 与 `CONSUMING_DISK` 含 `STOPPED`）。#34 的 quota 覆盖「运行中、已分配未 ready、排队」，**没说 stopped Workspace 的磁盘算不算**。若 Phase 1 按上面只限 GPU，这条可以显式写「Workspace 磁盘不计 User quota，只计 Node 磁盘预算」；不写就是遗漏。
 
@@ -139,7 +139,7 @@ FOR UPDATE SKIP LOCKED LIMIT 1
 **判定**：
 - **可行集 FIFO：保留**。
 - **`high` 优先级：应简化**。两家都没有用户可选的优先级；Coder 的两级是「人 vs 系统后台」，正对应我们的 `system` vs 用户。单团队里 `high` 需要一套授权、还会引出饥饿问题，Phase 1 留 `system` 与用户两级即可。
-- **无隐式 TTL：应修改**。Coder 明确踩过无限 pending，并用 30 分钟 reaper 兜底。我们的「暂时不可满足」包括「绑定 Node 被 paused 或 Unreachable」——ADR-0014 规定 Node 不会因计时被判 lost，所以这种请求会永远排队并永远占 quota hold。给每个请求一个平台默认 deadline（调用方可改短或显式要求更长），到期 `timed_out` 释放 hold。
+- **无隐式 TTL：应修改**。Coder 明确踩过无限 pending，并用 30 分钟 reaper 兜底。我们的「暂时不可满足」包括「绑定 Node 被 paused 或 Unreachable」——the operations model 规定 Node 不会因计时被判 lost，所以这种请求会永远排队并永远占 quota hold。给每个请求一个平台默认 deadline（调用方可改短或显式要求更长），到期 `timed_out` 释放 hold。
 
 ### 6. Compute Lease（裁决 9）
 
@@ -147,7 +147,7 @@ FOR UPDATE SKIP LOCKED LIMIT 1
 
 **Daytona**：没有算力租约。GPU 卡 *"stays reserved for that sandbox until it is fully destroyed"*（见 §2）。状态变更用 Redis lock code 围栏：*"Lost our lock: abort instead of returning. Callers create runner jobs right after the save, so a silent no-op would still fire them, duplicating containers and leaving a stale runnerId."*（`D/apps/api/src/sandbox/managers/sandbox-actions/sandbox.action.ts#L45-L64`）——这是一个**围栏 token**，没有续租。
 
-**我们的内部矛盾**：#34 写 *"unknown 不释放、不复制、不迁移"*；ADR-0014 写 *"A Node is never declared `lost` by a timer"*、*"Unreachable stops new placement only"*。那么 Compute Lease 的 TTL 到期时只有两种可能：
+**我们的内部矛盾**：#34 写 *"unknown 不释放、不复制、不迁移"*；the operations model 写 *"A Node is never declared `lost` by a timer"*、*"Unreachable stops new placement only"*。那么 Compute Lease 的 TTL 到期时只有两种可能：
 - 释放资源 → 违反「unknown 不释放」，Node 恢复后同一张卡上跑两个 Sandbox（双分配）；
 - 不释放 → TTL 与续租没有任何可观察效果。
 
@@ -171,7 +171,7 @@ FOR UPDATE SKIP LOCKED LIMIT 1
 
 ### 8. Draining（裁决 16）
 
-Daytona：两个布尔 `unschedulable`、`draining`，放置时都排除；draining runner 连续 3 次检查其沙箱都 `desiredState = DESTROYED` 后下线（`runner.service.ts#L732-L775`、`#L789-L800`）。Coder 无此概念（交给 K8s cordon）。ADR-0014 的 `paused` 已与此同形。**保留。**
+Daytona：两个布尔 `unschedulable`、`draining`，放置时都排除；draining runner 连续 3 次检查其沙箱都 `desiredState = DESTROYED` 后下线（`runner.service.ts#L732-L775`、`#L789-L800`）。Coder 无此概念（交给 K8s cordon）。the operations model 的 `paused` 已与此同形。**保留。**
 
 ---
 
@@ -181,7 +181,7 @@ Daytona：两个布尔 `unschedulable`、`draining`，放置时都排除；drain
 |---|---|---|
 | Compute Lease 的 TTL 与续租 | 应简化 | 与「unknown 不释放」「Node 不按计时判 lost」矛盾，只能空转或导致双分配；留 allocation generation 做 fencing 即可。 |
 | `high` 优先级 | 应简化 | 两家都无用户可选优先级；只留 `system` vs 用户两级（Coder 的「人 vs prebuild」同形）。 |
-| quota 多维（CPU/内存/磁盘/GPU） | 应简化 | Phase 1 只限 GPU 数（可加并发数），与 ADR-0012 无存储配额同口径；Coder 只用一个标量。 |
+| quota 多维（CPU/内存/磁盘/GPU） | 应简化 | Phase 1 只限 GPU 数（可加并发数），与 the persistence model 无存储配额同口径；Coder 只用一个标量。 |
 | quota 降低时取消排队 hold | 应简化 | Coder 降 budget 不追溯；只在 admission 时检查即可。 |
 | 排队无隐式 TTL | 应修改 | Coder 踩过无限 pending 并用 30 分钟 reaper 兜底；绑定在 paused/Unreachable Node 的请求会永远占 hold。 |
 | 无 Sandbox 闲置回收 | 应修改 | 两家都有（15 分钟 / autostop+bump）；硬预留+不抢占下被遗忘的 GPU Sandbox 会永久堵队列。 |

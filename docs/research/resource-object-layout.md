@@ -4,9 +4,9 @@
 
 只用一手来源：官方文档、API 模型、设计文档、源码。英文原文照引，每条结论附链接。没能核实的标「未确认」。
 
-仓库内的现状只作背景，不重新论证：ADR-0012、ADR-0021（CAS 一文件一对象，键 `cas/<owner_id>/sha256/<hex>`，按 owner 去重，预签名 PUT 带 `x-amz-checksum-sha256`，publish 时用 checksum mode 的 `HeadObject` 校验，manifest 最多 1,000,000 条，GC 看数据库引用再过宽限期清扫），`internal/manifest/manifest.go`（`MaxFileSize = 5 << 30`），`internal/objectstore/objectstore.go`，`internal/agent/resources.go`（现在整对象下载，校验后放入缓存），`docs/spec/schema.md`（`resource_version_objects`、`cas_objects`）。JuiceFS 的事实沿用 `workspace-shared-storage-s3.md` §2，厂商的小文件建议沿用 `code-vs-training-data-vendor-practice.md`。
+仓库内的现状只作背景，不重新论证：the persistence model、the CAS model（CAS 一文件一对象，键 `cas/<owner_id>/sha256/<hex>`，按 owner 去重，预签名 PUT 带 `x-amz-checksum-sha256`，publish 时用 checksum mode 的 `HeadObject` 校验，manifest 最多 1,000,000 条，GC 看数据库引用再过宽限期清扫），`internal/manifest/manifest.go`（`MaxFileSize = 5 << 30`），`internal/objectstore/objectstore.go`，`internal/agent/resources.go`（现在整对象下载，校验后放入缓存），`docs/spec/schema.md`（`resource_version_objects`、`cas_objects`）。JuiceFS 的事实沿用 `workspace-shared-storage-s3.md` §2，厂商的小文件建议沿用 `code-vs-training-data-vendor-practice.md`。
 
-**来源说明**：本环境连不上 `docs.aws.amazon.com` 和 `aws.amazon.com`，TLS 被断开。AWS 用户指南改从 AWS 中国区的官方镜像 `docs.amazonaws.cn/en_us/...`（同路径、同内容的 `.md` 版本）读取，下文链接仍给 `docs.aws.amazon.com` 的规范路径。API 层的事实来自 AWS 官方 Smithy 模型 [`aws/api-models-aws` s3-2006-03-01.json](https://github.com/aws/api-models-aws/blob/main/models/s3/service/2006-03-01/s3-2006-03-01.json)。S3 价格页打不开，价格标「未确认」。三个对象存储读的源码版本：Garage tag `v2.4.1`（与 ADR-0021 实测的版本相同）；SeaweedFS `master@a576398`；RustFS `master@4a1d542`（最新 release 是 1.0.5，ADR-0021 测的是 1.0.2）。后两个比实测版本新，所以在已部署的版本上是否同样成立，**未确认**。
+**来源说明**：本环境连不上 `docs.aws.amazon.com` 和 `aws.amazon.com`，TLS 被断开。AWS 用户指南改从 AWS 中国区的官方镜像 `docs.amazonaws.cn/en_us/...`（同路径、同内容的 `.md` 版本）读取，下文链接仍给 `docs.aws.amazon.com` 的规范路径。API 层的事实来自 AWS 官方 Smithy 模型 [`aws/api-models-aws` s3-2006-03-01.json](https://github.com/aws/api-models-aws/blob/main/models/s3/service/2006-03-01/s3-2006-03-01.json)。S3 价格页打不开，价格标「未确认」。三个对象存储读的源码版本：Garage tag `v2.4.1`（与 the CAS model 实测的版本相同）；SeaweedFS `master@a576398`；RustFS `master@4a1d542`（最新 release 是 1.0.5，the CAS model 测的是 1.0.2）。后两个比实测版本新，所以在已部署的版本上是否同样成立，**未确认**。
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### 1.2 三个自托管对象存储
 
-ADR-0021 已经实测：三家都校验预签名 PUT 的 `x-amz-checksum-sha256`，并在 checksum mode 的 `HeadObject` 里返回。下表只补本题需要的能力。
+the CAS model 已经实测：三家都校验预签名 PUT 的 `x-amz-checksum-sha256`，并在 checksum mode 的 `HeadObject` 里返回。下表只补本题需要的能力。
 
 | 能力 | RustFS `master@4a1d542` | Garage `v2.4.1` | SeaweedFS `master@a576398` |
 |---|---|---|---|
@@ -84,7 +84,7 @@ ADR-0021 已经实测：三家都校验预签名 PUT 的 `x-amz-checksum-sha256`
 
 分两种：
 
-- **B1：分块哈希由客户端声明**（对象仍用单次 PUT）。Node 读到一个 4 MiB 单元，可以先拿 manifest 里的块哈希比对，错了就报错。但块哈希是客户端声明的，**Control Plane 无法校验**，违反「不信任未经校验的客户端摘要」。影响只限于这个 owner 自己的版本（键在 owner 命名空间内，ADR-0021），但版本是否「可读」要等到读的时候才知道。对超过 5 GiB 的文件没有帮助。
+- **B1：分块哈希由客户端声明**（对象仍用单次 PUT）。Node 读到一个 4 MiB 单元，可以先拿 manifest 里的块哈希比对，错了就报错。但块哈希是客户端声明的，**Control Plane 无法校验**，违反「不信任未经校验的客户端摘要」。影响只限于这个 owner 自己的版本（键在 owner 命名空间内），但版本是否「可读」要等到读的时候才知道。对超过 5 GiB 的文件没有帮助。
 - **B2：块 = multipart 分段，表由 composite 间接校验。** 大文件用固定段长 P 做 multipart，每个 UploadPart 都带 `x-amz-checksum-sha256`，三家存储都会校验（§1.2）。publish 时用一次 checksum mode 的 `HeadObject` 取回 composite 值，Control Plane 用 manifest 里的分段摘要表自己算 SHA-256(d₁‖…‖dₙ)，两者一致，就说明表里每一项都是对象存储校验过的段摘要（依赖 SHA-256 的抗碰撞性）。不需要 `GetObjectAttributes`，也不需要存储在读分段时返回校验和，所以三家都能用（composite 公式是否与 AWS 一致，**要实测**）。代价：
   - 段长 ≥ 5 MiB，而且要 ≤ 10,000 段：100 GiB 至少要 10.24 MiB 一段，实际取 16 MiB（最大 156 GiB），或 64 MiB（最大 625 GiB）。**FUSE 的校验单位就是段**，也就是 16 MiB，而不是 4 MiB；读放大最多是 C 的 4 倍。
   - 文件地址必须改成「段长 + 分段摘要表」的哈希。整文件 SHA-256 没人校验，不能拿来做去重键。
@@ -93,7 +93,7 @@ ADR-0021 已经实测：三家都校验预签名 PUT 的 `x-amz-checksum-sha256`
 
 ### C. 固定 4 MiB 分块，每块一个内容寻址对象
 
-- 文件按偏移切成 4 MiB 的块，最后一块可以更短；每块是 `cas/<owner_id>/sha256/<块哈希>`，用现有的预签名 PUT 带 `x-amz-checksum-sha256` 上传，publish 时逐块 `HeadObject` 校验。这条链路已在三家存储上实测过（ADR-0021）。
+- 文件按偏移切成 4 MiB 的块，最后一块可以更短；每块是 `cas/<owner_id>/sha256/<块哈希>`，用现有的预签名 PUT 带 `x-amz-checksum-sha256` 上传，publish 时逐块 `HeadObject` 校验。这条链路已在三家存储上实测过。
 - **≤ 4 MiB 的文件只有一块，块哈希 = 文件 SHA-256，键与今天完全一样**。manifest 只需要给 > 4 MiB 的文件加一个 `blocks: [sha256…]` 列表。
 - **读粒度**：恰好是 FUSE 的 4 MiB 单元，一次 GET 取一个对象，取回后立即按块哈希校验。读放大与 A 相同，但每个单元都可校验。
 - **大文件**：一个块远小于 5 GB，不需要 multipart；一个文件有多少块就是多少次单次 PUT。
@@ -117,9 +117,9 @@ ADR-0021 已经实测：三家都校验预签名 PUT 的 `x-amz-checksum-sha256`
 - 低于阈值的文件按路径顺序拼进包（比如 16–64 MiB），manifest 或位置索引记录 `(pack, offset, length, sha256)`；大文件按 C 处理。
 - **读粒度**：一个小文件可以只取它自己的范围（放大为零），也可以取所在包的一个 4 MiB 单元，顺带预取同目录的相邻文件。顺序扫描整个数据集（训练的一个 epoch）的 GET 次数降一到两个数量级。
 - **部分读的校验**：每个文件都有自己的 SHA-256，取回后自校验，现在的 manifest 已经有这个字段。
-- **信任**：与 D 相同。包的摘要可由对象存储校验，偏移由客户端声明。可以这样补：读时校验，不一致就按 ADR-0012「暂时读不到 → unavailable，修复而不删」处理；去重只以包为单位，或者只复用已被 Node 读过并校验的位置。不论哪种，「publish 时一切都已校验」都会降级为「读时校验」，需要在 ADR 里写明。
+- **信任**：与 D 相同。包的摘要可由对象存储校验，偏移由客户端声明。可以这样补：读时校验，不一致就按 the persistence model「暂时读不到 → unavailable，修复而不删」处理；去重只以包为单位，或者只复用已被 Node 读过并校验的位置。不论哪种，「publish 时一切都已校验」都会降级为「读时校验」，需要在 ADR 里写明。
 - **GC**：位置不能进入按内容寻址的 manifest（否则 repack 会改地址），所以要另建位置索引，或者干脆不 repack，接受死空间（restic 默认也容忍 5% 未用）。
-- **按 owner 去重**：包放在 `cas/<owner_id>/…` 下，Control Plane 只给同一 owner 签 URL，ADR-0021 的规则不受影响。
+- **按 owner 去重**：包放在 `cas/<owner_id>/…` 下，Control Plane 只给同一 owner 签 URL，the CAS model 的规则不受影响。
 - **迁移**：旧版本保持单对象；新上传开始打包，于是新旧之间的小文件去重要断一次（全部重传一次）。
 
 ### 关于「不改键，只用 S3 分段校验和」
@@ -187,7 +187,7 @@ C 的 25,600 次单 PUT 与 B2 的 6,400 次 UploadPart 处在同一量级，单
 
 理由，按分量排：
 
-1. **只有 C 和 B2 能在「Control Plane 不读内容、也不信任客户端摘要」的前提下承载 > 5 GiB 的文件。** S3 单次 PUT 最多 5 GB；multipart 下 SHA-256 只能是 composite（§1.1）。C 把问题化解成「每块一次单次 PUT」，用的就是 ADR-0021 已经在三家存储上实测过的那条链路，不新增任何 S3 能力。B2 要新做 multipart 签发与清理，三家的 composite 公式还没实测，校验单位也被 5 MiB 的段长下限和 10,000 段上限推到 16 MiB 以上，和 FUSE 的 4 MiB 缓存单元对不上。
+1. **只有 C 和 B2 能在「Control Plane 不读内容、也不信任客户端摘要」的前提下承载 > 5 GiB 的文件。** S3 单次 PUT 最多 5 GB；multipart 下 SHA-256 只能是 composite（§1.1）。C 把问题化解成「每块一次单次 PUT」，用的就是 the CAS model 已经在三家存储上实测过的那条链路，不新增任何 S3 能力。B2 要新做 multipart 签发与清理，三家的 composite 公式还没实测，校验单位也被 5 MiB 的段长下限和 10,000 段上限推到 16 MiB 以上，和 FUSE 的 4 MiB 缓存单元对不上。
 2. **按需读要可校验，校验单位就必须是一个被存储校验过的对象，或者一张被 composite 证明过的表。** 范围读在 Garage v2.4.1 上不返回任何校验和，SeaweedFS 也不返回；`GetObjectAttributes` 里的每段校验和只有 RustFS 有（§1.2）。C 的块就是 FUSE 的单元，取回即可校验，这与 JuiceFS 用 4 MiB Block、并且 "avoids storage merging to prevent read amplification" 的取舍一致。
 3. **C 对现状是严格的超集，迁移几乎为零。** ≤ 4 MiB 的文件块哈希就是文件哈希，键、`cas_objects` 行、按 owner 去重、`NOT EXISTS` GC 都不变；只有 > 4 MiB 的文件在 manifest 里多一个块列表。现有 > 4 MiB 的整对象可以继续按旧方式整对象下载并校验，下次 publish 再自然切块。
 4. **E 的收益是真实的，但代价落在 orrery 最在意的地方。** 打包能把工作负载 (i) 的请求数降 50–200 倍，可是包内偏移只能由客户端声明；位置不能进按内容寻址的 manifest，于是要建 restic 式的位置索引；repack 要下载再上传，而 Control Plane 不读内容，只能放到 Node 上做（§2 E）。在没有测到瓶颈之前，这些成本不值得付。
@@ -209,7 +209,7 @@ C 的 25,600 次单 PUT 与 B2 的 6,400 次 UploadPart 处在同一量级，单
 | 部署的对象存储对对象数敏感（元数据表膨胀、LIST/GC 太慢），或 HEAD 量成为 Control Plane 的瓶颈 | 大文件改用 B2（16 MiB 段，composite 一次 HEAD）；前提是三家的 SHA-256 composite 公式实测一致 |
 | FUSE 缓存单元改到 ≥ 16 MiB | B2 的校验单位问题消失，B2 与 C 基本打平，可以按对象数来选 |
 | 出现大量「在中间编辑的大文件」版本（例如原地修改的大型 JSONL 或 tar） | 只对大文件做 CDC，每个 chunk 一个对象（casync 式，不打包） |
-| 需要跨 owner 去重 | 不改布局；ADR-0021 的理由依然成立 |
+| 需要跨 owner 去重 | 不改布局；the CAS model 的理由依然成立 |
 
 ---
 

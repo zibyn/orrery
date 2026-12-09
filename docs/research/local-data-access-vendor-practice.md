@@ -8,7 +8,7 @@
 
 - 数据在**沙箱 / 训练作业内部**怎么存放，见 `code-vs-training-data-vendor-practice.md`，本文不重复取证。
 - macOS / Linux 的挂载机制本身（macFUSE、FUSE-T、NFS loopback、FSKit）由另一份调研负责。本文只记录厂商**文档写明**用了哪种机制。
-- orrery 侧的背景是 ADR-0030：不可变的 Resource 在 Node 上经 `orrery-resourcefs` 懒加载挂载，大文件按 4 MiB 分块存储。
+- orrery 侧的背景是 lazy Resources：不可变的 Resource 在 Node 上经 `orrery-resourcefs` 懒加载挂载，大文件按 4 MiB 分块存储。
 
 **来源说明**：`docs.aws.amazon.com` 在本环境不可达（见 `code-vs-training-data-vendor-practice.md` 的来源说明），所以 Mountpoint for Amazon S3 用的是它的 GitHub 仓库 `awslabs/mountpoint-s3`。Lightning AI 的文档站返回 403，所以 Lightning 一节读的是 PyPI 上 `lightning-sdk` 2026.11.10.post0 的源码。
 
@@ -296,7 +296,7 @@
 
 **orrery 的数据形态正适合只读挂载。**
 
-- Resource 不可变、按版本（地址）寻址，对应 hf-mount 的 repo 只读挂载（`--revision` pin 住版本）和 lakeFS Everest 的默认只读（pin commit）。这两家都把只读当作最稳的模式：HF 的 `trees/<commit>.json` 原文写着 "A commit is immutable, so its file list never changes"，ADR-0030 的属性和页缓存也永不过期。
+- Resource 不可变、按版本（地址）寻址，对应 hf-mount 的 repo 只读挂载（`--revision` pin 住版本）和 lakeFS Everest 的默认只读（pin commit）。这两家都把只读当作最稳的模式：HF 的 `trees/<commit>.json` 原文写着 "A commit is immutable, so its file list never changes"，lazy Resources 的属性和页缓存也永不过期。
 - 可写挂载各家都附带强烈警告（last writer wins、退出时才上传、独占使用、不支持 rename 和锁），所以 orrery 如果做本地挂载，应该只挂 Resource 的只读视图。上传仍走显式的 `resource push`（大文件按 4 MiB 分块）。
 - `orrery-resourcefs` 的读路径（manifest 驱动的 inode、分块校验、预签名 GET、LRU 缓存）原则上可以复用到客户端。但在 macOS 上，它要换成或附加一个 NFS 前端，才能做到 hf-mount 那样不需要 kext。这一点交给挂载机制那份调研评估。
 
