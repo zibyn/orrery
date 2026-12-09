@@ -155,7 +155,6 @@ func baseBlock(base *manifest.Entry, i int, size int64) (string, bool) {
 	return "", false
 }
 
-// allBlockRanges is every block of a file of size.
 func allBlockRanges(size int64) []blockRange {
 	count := manifest.BlockCount(size)
 	if count == 0 {
@@ -164,13 +163,11 @@ func allBlockRanges(size int64) []blockRange {
 	return []blockRange{{Start: 0, End: count}}
 }
 
-// haveAllBlocks reports whether have covers every block of a file of size.
 func haveAllBlocks(have []blockRange, size int64) bool {
 	count := manifest.BlockCount(size)
 	return count == 0 || (len(have) == 1 && have[0].Start <= 0 && have[0].End >= count)
 }
 
-// unionRanges is a copy of a with b's ranges added.
 func unionRanges(a, b []blockRange) []blockRange {
 	out := slices.Clone(a)
 	for _, r := range b {
