@@ -6,6 +6,10 @@
 TestVolumePOSIXConformance 105
 TestEgressRules 52
 TestUnavailableVersionRecovers 45
+# TestMCPPublish is an estimate: the ticket-03 worker runs unprivileged and the
+# Agents cannot reach the root-only containerd sockets, so e2e did not run;
+# refresh from a passing PR run.
+TestMCPPublish 40
 TestNodeUnreachableLost 40
 TestPTYMultiIdle 30
 TestUnhealthyRuntime 30
