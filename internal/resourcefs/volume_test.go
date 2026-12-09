@@ -1219,3 +1219,39 @@ func TestVolumeSealWaitsForAWriteInFlight(t *testing.T) {
 		t.Fatalf("the seal lacks %q", want)
 	}
 }
+
+// A commit whose reply was lost must not adopt the next seal's objects: they
+// are not in that upload, and moving them out of Pending loses them, so every
+// later commit is refused as "object missing" (#318).
+func TestVolumeLostCommitReplyKeepsTheNextSealsObjects(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("x", "first")
+	first, _ := v.seal()
+	if err := v.f.setUpload("upload-1", first.Seq); err != nil {
+		t.Fatal(err)
+	}
+	// The reply is lost; the user writes again and the next seal makes a new
+	// object for the file.
+	v.write("x", 0, "second")
+	second, _ := v.seal()
+	if second.Upload != "upload-1" || second.UploadSeq != first.Seq {
+		t.Fatalf("retried commit = %q at %d, want %q at %d", second.Upload, second.UploadSeq, "upload-1", first.Seq)
+	}
+	firstObject, secondObject := digest([]byte("first")), digest([]byte("second"))
+	// The retried commit moves only its own object; the next seal's stays.
+	if err := v.f.committed("gen-1", second.UploadSeq); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.f.st.Pending[secondObject]; !ok {
+		t.Fatal("the retried commit adopted the next seal's object: it will never upload")
+	}
+	if _, ok := v.f.st.Pending[firstObject]; ok {
+		t.Fatal("the committed object is still pending")
+	}
+	if _, err := os.Stat(v.f.objectPath(secondObject)); err != nil {
+		t.Fatalf("the next seal's object left objects/ before its commit: %v", err)
+	}
+	if _, err := os.Stat(v.f.objectPath(firstObject)); err == nil {
+		t.Fatal("the committed object is still in objects/")
+	}
+}
