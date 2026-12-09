@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
@@ -96,14 +97,24 @@ func (f *volumeFS) dirNode(ino uint64) (*vnode, fuse.Status) {
 // nameMax is NAME_MAX: a longer name is ENAMETOOLONG, looked up or made.
 const nameMax = 255
 
+// validName rejects a name that is not one component of a valid UTF-8 path.
+// The metadata log, the handover state and the Generation manifest are JSON,
+// which silently replaces invalid bytes with U+FFFD: two such names would
+// collide and the Volume's commit would be refused forever (runtime.md §17).
 func validName(name string) fuse.Status {
-	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') || !utf8.ValidString(name) {
 		return fuse.EINVAL
 	}
 	if len(name) > nameMax {
 		return errno(syscall.ENAMETOOLONG)
 	}
 	return fuse.OK
+}
+
+// validXattrName rejects a name the metadata log and manifest cannot hold
+// verbatim, for the same reason as validName.
+func validXattrName(name string) bool {
+	return name != "" && utf8.ValidString(name)
 }
 
 func (f *volumeFS) Lookup(_ <-chan struct{}, h *fuse.InHeader, name string, out *fuse.EntryOut) fuse.Status {
@@ -395,6 +406,10 @@ func (f *volumeFS) Mkdir(_ <-chan struct{}, in *fuse.MkdirIn, name string, out *
 }
 
 func (f *volumeFS) Symlink(_ <-chan struct{}, h *fuse.InHeader, target, name string, out *fuse.EntryOut) fuse.Status {
+	// A target the manifest cannot hold verbatim would be replaced with U+FFFD.
+	if !utf8.ValidString(target) {
+		return fuse.EINVAL
+	}
 	f.treeMu.Lock()
 	defer f.treeMu.Unlock()
 	return f.add(h, name, &vnode{Type: manifest.TypeSymlink, Mode: 0o777, Target: target}, out)
@@ -614,6 +629,9 @@ func (f *volumeFS) GetXAttr(_ <-chan struct{}, h *fuse.InHeader, attr string, de
 	if !ok {
 		return 0, fuse.ENOENT
 	}
+	if !validXattrName(attr) {
+		return 0, fuse.EINVAL
+	}
 	v, ok := n.Xattrs[attr]
 	switch {
 	case !ok:
@@ -655,7 +673,7 @@ func (f *volumeFS) SetXAttr(_ <-chan struct{}, in *fuse.SetXAttrIn, attr string,
 	}
 	_, exists := n.Xattrs[attr]
 	switch {
-	case attr == "":
+	case !validXattrName(attr):
 		return fuse.EINVAL
 	case in.Flags&xattrCreate != 0 && exists:
 		return errno(syscall.EEXIST)
@@ -677,6 +695,9 @@ func (f *volumeFS) RemoveXAttr(_ <-chan struct{}, h *fuse.InHeader, attr string)
 	n, ok := f.st.Nodes[h.NodeId]
 	if !ok {
 		return fuse.ENOENT
+	}
+	if !validXattrName(attr) {
+		return fuse.EINVAL
 	}
 	if _, exists := n.Xattrs[attr]; !exists {
 		return fuse.ENOATTR

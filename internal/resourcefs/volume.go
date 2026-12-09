@@ -130,8 +130,10 @@ type volumeState struct {
 	// Seq counts changes; the tree is dirty while it is past CommittedSeq.
 	Seq          uint64 `json:"seq"`
 	CommittedSeq uint64 `json:"committed_seq"`
-	// Pending are sealed objects not yet in a committed Generation.
-	Pending map[string]int64  `json:"pending,omitempty"`
+	// Pending are sealed objects not yet in a committed Generation, each
+	// tagged with the Seq of the seal that produced it: a commit moves only
+	// the objects its own seal made, never a later seal's.
+	Pending map[string]uint64 `json:"pending,omitempty"`
 	NextIno uint64            `json:"next_ino"`
 	Nodes   map[uint64]*vnode `json:"nodes"`
 }
@@ -585,13 +587,14 @@ type frozenFile struct {
 	ino   uint64
 	n     *vnode
 	entry *manifest.Entry
+	seq   uint64 // the seal's Seq, the tag its objects get in Pending
 	once  sync.Once
 	err   error
 }
 
 // hash hashes z unless that has begun, and waits for it; no lock is held.
 func (f *volumeFS) hash(z *frozenFile) error {
-	z.once.Do(func() { z.err = f.sealFile(z.ino, z.n, z.entry) })
+	z.once.Do(func() { z.err = f.sealFile(z.ino, z.n, z.entry, z.seq) })
 	return z.err
 }
 
@@ -639,7 +642,7 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile, []uint64) {
 				}
 				first[k.Ino] = path
 				if n.dirty() {
-					n.frozen = &frozenFile{ino: k.Ino, n: n}
+					n.frozen = &frozenFile{ino: k.Ino, n: n, seq: f.st.Seq}
 					dirty = append(dirty, n.frozen)
 					at = append(at, len(m.Entries))
 				} else {
@@ -669,7 +672,7 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile, []uint64) {
 // sealFile hashes frozen file n into objects/, points n and its manifest
 // entry e at them and thaws n. The write-cache file stays as a clean copy,
 // so the next write copies nothing.
-func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry) error {
+func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64) error {
 	defer func() {
 		f.treeMu.Lock()
 		n.frozen = nil
@@ -699,7 +702,7 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry) error {
 	// shortcut: a seal failing partway leaves the objects it wrote in objects/
 	// outside Pending until the mount is torn down, add them to Pending as
 	// they are written if failed seals start filling the disk.
-	objects := map[string]int64{}
+	objects := map[string]uint64{}
 	var blocks []string
 	for i := range max(manifest.BlockCount(size), 1) {
 		hashing(ino)
@@ -711,12 +714,12 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry) error {
 		if err != nil {
 			return err
 		}
-		objects[digest] = length
+		objects[digest] = seq
 		blocks = append(blocks, digest)
 	}
 	f.treeMu.Lock()
 	if f.st.Pending == nil {
-		f.st.Pending = map[string]int64{}
+		f.st.Pending = map[string]uint64{}
 	}
 	maps.Copy(f.st.Pending, objects)
 	if size > manifest.BlockSize {
@@ -791,7 +794,12 @@ func (f *volumeFS) committed(generationID string, seq uint64) error {
 	if generationID == "" {
 		return nil
 	}
-	for digest := range f.st.Pending {
+	for digest, tag := range f.st.Pending {
+		// A later seal's objects are not in this commit's upload: moving them
+		// out of objects/ would lose them, since Pending no longer names them.
+		if tag > seq {
+			continue
+		}
 		// shortcut: rename needs objects/ and the block cache on one file
 		// system (both are under the data root), copy instead if they split.
 		if err := moveObject(f.objectPath(digest), f.store.path(digest)); err != nil && !errors.Is(err, fs.ErrNotExist) {

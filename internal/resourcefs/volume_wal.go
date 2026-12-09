@@ -562,15 +562,17 @@ func (f *volumeFS) adoptFiles(sized map[uint64]int64) error {
 	}
 	for _, e := range objects {
 		path := filepath.Join(f.dir, "objects", e.Name())
-		info, err := e.Info()
-		if err != nil || strings.HasPrefix(e.Name(), ".tmp-") {
+		if _, err := e.Info(); err != nil || strings.HasPrefix(e.Name(), ".tmp-") {
 			os.Remove(path) //nolint:errcheck // a seal's leftover
 			continue
 		}
 		if f.st.Pending == nil {
-			f.st.Pending = map[string]int64{}
+			f.st.Pending = map[string]uint64{}
 		}
-		f.st.Pending[e.Name()] = info.Size()
+		// Tagged with the promoted Seq: these objects belong to no commit the
+		// log records, so the next commit moves them rather than an older
+		// one's retry.
+		f.st.Pending[e.Name()] = f.st.Seq
 	}
 	return nil
 }

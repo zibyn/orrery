@@ -96,10 +96,15 @@ func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedV
 	var paused []pausedVolume
 	for _, volume := range volumes {
 		p, err := d.pauseVolume(d.volumes[volume])
+		// StopReading is irreversible: a Volume that got that far is served
+		// again even when the handover fails, so it must be in `paused`, or
+		// its requests wait for a successor that never comes.
+		if p.mt != nil {
+			paused = append(paused, p)
+		}
 		if err != nil {
 			return paused, fmt.Errorf("Volume %s: %w", volume, err)
 		}
-		paused = append(paused, p)
 		header, _ := json.Marshal(handoverMount{Volume: volume, Init: p.init, Negotiated: p.negotiated})
 		if _, _, err := conn.WriteMsgUnix(append(header, '\n'), syscall.UnixRights(p.fd), nil); err != nil {
 			return paused, err

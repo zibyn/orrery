@@ -236,6 +236,7 @@ ADR-0031。卷不绑 Node，内容是对象存储里的 Generation（`kind=tree`
   - POSIX ACL：`system.posix_acl_*` 作为扩展属性保存，但不参与权限检查（`default_permissions` 只看 mode）。
   - `flock` 和 `fcntl` 锁由内核处理，只在本 Node 有效（单写者够用）。
   - atime 恒等于 mtime。
+  - 名字、符号链接目标和扩展属性名必须是合法 UTF-8，否则返回 `EINVAL`：卷的元数据日志、交接状态和 Generation manifest 都是 JSON，JSON 会把非法字节替换成 U+FFFD，两个这样的名字会互相覆盖，卷再也提交不了。
   - runsc 下另有这些偏差，都是 gVisor 的 Sentry 自己应答、调用不传到卷上：
     - FIFO 只在 Sentry 里，不落到卷上，也不落到 upperdir，所以不提交，停止后就没了（卷上和 Sandbox 自己的文件系统都一样）；在卷上它的 nlink 读出 2，`link` 它返回 `EOPNOTSUPP`，rename 时它所在的目录看起来是空的。
     - 在卷上 `bind` Unix socket 返回 `EINVAL`，卷上建不了 socket。

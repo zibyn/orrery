@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -136,6 +137,10 @@ func validatePath(path string) error {
 		return fmt.Errorf("%w: path contains NUL", ErrInvalid)
 	case strings.HasPrefix(path, "/"):
 		return fmt.Errorf("%w: %q is absolute", ErrInvalid, path)
+	case !utf8.ValidString(path):
+		// JSON encodes the manifest, which would replace invalid bytes with
+		// U+FFFD: two such paths would collide.
+		return fmt.Errorf("%w: %q is not valid UTF-8", ErrInvalid, path)
 	}
 	for _, segment := range strings.Split(path, "/") {
 		if segment == "" {
@@ -175,7 +180,7 @@ func validateEntry(entry Entry) error {
 			return fmt.Errorf("%w: dir %q carries file fields", ErrInvalid, entry.Path)
 		}
 	case TypeSymlink:
-		if entry.Target == "" || strings.ContainsRune(entry.Target, 0) {
+		if entry.Target == "" || strings.ContainsRune(entry.Target, 0) || !utf8.ValidString(entry.Target) {
 			return fmt.Errorf("%w: symlink %q has no usable target", ErrInvalid, entry.Path)
 		}
 		if entry.Size != nil || entry.SHA256 != "" || entry.Blocks != nil || entry.Executable {

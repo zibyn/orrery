@@ -171,8 +171,16 @@ func TestVolumeReplayResumesAPendingUpload(t *testing.T) {
 	if err := w.f.committed("upload-1", s.Seq); err != nil {
 		t.Fatal(err)
 	}
+	// The replayed objects belong to no commit the log records, so the retry
+	// leaves them pending; the next commit moves them.
+	if _, err := os.Stat(w.f.store.path(digest([]byte("fre")))); err == nil {
+		t.Fatal("the retry moved an object it did not upload")
+	}
+	if err := w.f.committed("gen-2", again.Seq); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(w.f.store.path(digest([]byte("fre")))); err != nil {
-		t.Fatal("a sealed object did not move into the block cache")
+		t.Fatal("the next commit did not move a sealed object into the block cache")
 	}
 }
 

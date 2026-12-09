@@ -24,14 +24,22 @@ func (c *Client) RunExec(ctx context.Context, sandboxID string, req ExecRequest,
 	return c.FollowOutput(ctx, created.ID, io.Discard, io.Discard)
 }
 
-// FollowOutput polls output pages until a page is empty and the Exec is
-// finished, writing frames as they arrive. It is the CLI's original follow
-// loop (api.md §4).
+// FollowOutput polls output pages until a page is empty and the Exec was
+// finished before that read, writing frames as they arrive. It is the CLI's
+// original follow loop (api.md §4).
 // ponytail: polls instead of the follow WebSocket; reuse the socket if 100 ms
 // latency matters.
 func (c *Client) FollowOutput(ctx context.Context, execID string, stdout, stderr io.Writer) (*Exec, error) {
 	var after int64
 	for {
+		// Read the state before the page: the Control Plane sets `finished`
+		// only after the last frame is stored, so a page read after it holds
+		// every remaining frame. Reading the page first lets the final frame
+		// land between the empty page and `finished`, and it is never printed.
+		exec, err := c.GetExec(ctx, execID)
+		if err != nil {
+			return nil, err
+		}
 		frames, err := c.ExecOutput(ctx, execID, after)
 		if err != nil {
 			return nil, err
@@ -41,10 +49,6 @@ func (c *Client) FollowOutput(ctx context.Context, execID string, stdout, stderr
 		}
 		if len(frames) > 0 {
 			continue
-		}
-		exec, err := c.GetExec(ctx, execID)
-		if err != nil {
-			return nil, err
 		}
 		if exec.State == "finished" {
 			return exec, nil

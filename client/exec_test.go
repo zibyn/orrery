@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -90,5 +91,57 @@ func TestRunExecWithoutWaitReturnsImmediately(t *testing.T) {
 	}
 	if e.ID != "e1" || e.State != "pending" {
 		t.Fatalf("Exec = %+v", e)
+	}
+}
+
+// The command's last frame can land after a poll reads the output empty and
+// before the next state read. Reading the state first keeps it, where reading
+// the page first returns finished and drops it (api.md §4).
+func TestFollowOutputKeepsTheFrameWrittenAfterAnEmptyPage(t *testing.T) {
+	var mu sync.Mutex
+	available, finished := false, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/execs/e1/output":
+			mu.Lock()
+			after := r.URL.Query().Get("after")
+			if after == "0" && !available && !finished {
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode([]Frame{})
+				// The command writes its last line and exits right after the
+				// empty page.
+				mu.Lock()
+				available, finished = true, true
+				mu.Unlock()
+				return
+			}
+			if after == "0" && available {
+				available = false
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode([]Frame{{Seq: 0, Stream: "stdout", Data: "last"}})
+				return
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode([]Frame{})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/execs/e1":
+			mu.Lock()
+			state := "running"
+			if finished {
+				state = "finished"
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(Exec{ID: "e1", State: state})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	if _, err := New(srv.URL, "tok").FollowOutput(context.Background(), "e1", &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if got := stdout.String(); got != "last" {
+		t.Fatalf("stdout = %q, want %q", got, "last")
 	}
 }
