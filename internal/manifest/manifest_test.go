@@ -43,6 +43,7 @@ func TestNormalizeSortsAndValidatesParents(t *testing.T) {
 func TestManifestRejectsInvalidPaths(t *testing.T) {
 	cases := []string{
 		"", "/abs", "a//b", "a/./b", "a/../b", "..", ".", "a/", "nul\x00byte",
+		"bad\xffutf8", // JSON would replace the byte with U+FFFD
 	}
 	for _, path := range cases {
 		m := Manifest{Entries: []Entry{
@@ -121,6 +122,7 @@ func TestSymlinkAndDirRules(t *testing.T) {
 	bad := []Entry{
 		{Path: "d", Type: TypeSymlink},                               // missing target
 		{Path: "d", Type: TypeSymlink, Target: ""},                   // empty target
+		{Path: "d", Type: TypeSymlink, Target: "bad\xffutf8"},        // JSON would replace the byte
 		{Path: "d", Type: TypeSymlink, Target: "x", SHA256: digestA}, // file fields
 		{Path: "d", Type: TypeDir, Executable: true},                 // executable on dir
 		{Path: "d", Type: TypeFile, Size: size(1), SHA256: digestA, Target: "x"},

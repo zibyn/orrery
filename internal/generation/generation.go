@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zibyn/orrery/internal/manifest"
 )
@@ -109,8 +110,10 @@ func validateEntry(kind string, e Entry) error {
 		return invalid("%q has mode %o", e.Path, e.Mode)
 	}
 	for name := range e.Xattrs {
-		if name == "" {
-			return invalid("%q has an empty xattr name", e.Path)
+		if name == "" || !utf8.ValidString(name) {
+			// JSON encodes the manifest, which would replace invalid bytes with
+			// U+FFFD: the name could not be read back.
+			return invalid("%q has an empty or non-UTF-8 xattr name", e.Path)
 		}
 	}
 	if e.Opaque && (kind != KindDiff || e.Type != manifest.TypeDir) {

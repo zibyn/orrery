@@ -118,6 +118,8 @@ func TestRejectsInvalidManifests(t *testing.T) {
 	badMode.Mode = 0o10000
 	badXattr := file("xa", 1, digestA)
 	badXattr.Xattrs = map[string][]byte{"": nil}
+	nonUTF8Xattr := file("xb", 1, digestA)
+	nonUTF8Xattr.Xattrs = map[string][]byte{"bad\xffutf8": []byte("v")}
 	cases := map[string]Manifest{
 		"unknown kind":          {Kind: "full", Entries: []Entry{dir("a")}},
 		"whiteout in a tree":    {Kind: KindTree, Entries: []Entry{whiteout}},
@@ -129,6 +131,7 @@ func TestRejectsInvalidManifests(t *testing.T) {
 		"large file w/o blocks": {Kind: KindTree, Entries: []Entry{huge}},
 		"mode beyond 07777":     {Kind: KindTree, Entries: []Entry{badMode}},
 		"empty xattr name":      {Kind: KindTree, Entries: []Entry{badXattr}},
+		"non-UTF-8 xattr name":  {Kind: KindTree, Entries: []Entry{nonUTF8Xattr}},
 		"missing parent":        {Kind: KindDiff, Entries: []Entry{file("a/b", 1, digestA)}},
 		"duplicate path":        {Kind: KindTree, Entries: []Entry{dir("a"), dir("a")}},
 		"whiteout with content": {Kind: KindDiff, Entries: []Entry{func() Entry { e := whiteout; e.SHA256 = digestB; return e }()}},

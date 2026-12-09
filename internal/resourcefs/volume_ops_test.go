@@ -267,3 +267,27 @@ func TestVolumeSparseFiles(t *testing.T) {
 		}
 	}
 }
+
+// The metadata log, the handover state and the Generation manifest are JSON,
+// which replaces invalid UTF-8 with U+FFFD: a name the Volume could not read
+// back is refused at creation, and so is a symlink target and an xattr name
+// (runtime.md §17).
+func TestVolumeRejectsNonUTF8(t *testing.T) {
+	v, _ := newTestVolume(t)
+	bad := "bad\xffutf8"
+	h := hdr(rootID)
+	var out fuse.EntryOut
+	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: h, Mode: syscall.S_IFREG | 0o644}, bad, &out); st != fuse.EINVAL {
+		t.Fatalf("Mknod(%q) = %v, want EINVAL", bad, st)
+	}
+	if st := v.f.Symlink(nil, &h, bad, "link", &out); st != fuse.EINVAL {
+		t.Fatalf("Symlink(target %q) = %v, want EINVAL", bad, st)
+	}
+	if st := v.f.SetXAttr(nil, &fuse.SetXAttrIn{InHeader: h}, bad, []byte("v")); st != fuse.EINVAL {
+		t.Fatalf("SetXAttr(%q) = %v, want EINVAL", bad, st)
+	}
+	// A valid non-ASCII name still works.
+	if st := v.f.Mknod(nil, &fuse.MknodIn{InHeader: h, Mode: syscall.S_IFREG | 0o644}, "文件", &out); !st.Ok() {
+		t.Fatalf("Mknod(valid UTF-8) = %v", st)
+	}
+}
