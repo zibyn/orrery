@@ -17,7 +17,7 @@ const keySize = 32
 
 // Keyring holds every configured key. The first line of the file is the
 // encryption key; all keys decrypt, so rotating a key does not make existing
-// ciphertext unreadable (ADR-0017).
+// ciphertext unreadable.
 type Keyring struct {
 	primary string
 	keys    map[string][]byte

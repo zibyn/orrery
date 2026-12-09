@@ -468,7 +468,7 @@ func schemas() map[string]any {
 		},
 		"CapacityPools": map[string]any{
 			"type":        "object",
-			"description": "CPU cores or memory bytes, split as admission splits them (ADR-0015).",
+			"description": "CPU cores or memory bytes, split as admission splits them.",
 			"required":    []string{"gpu_pool", "general_pool"},
 			"properties": map[string]any{
 				"gpu_pool":     map[string]any{"description": "What the cards reserve (GPU count x per-card share); null on a Node without GPUs.", "anyOf": []any{schemaRef("CapacityPool"), map[string]any{"type": "null"}}},
@@ -765,7 +765,7 @@ func schemas() map[string]any {
 					"required": []string{"count"},
 				},
 				"idle_stop":      map[string]any{"type": "integer"},
-				"conditions":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Current conditions: commit_stalled while a commit is being retried (a stop's stays stopping, a running Sandbox stays ready); changes_lost after the Sandbox's Node was declared lost (ADR-0031)."},
+				"conditions":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Current conditions: commit_stalled while a commit is being retried (a stop's stays stopping, a running Sandbox stays ready); changes_lost after the Sandbox's Node was declared lost."},
 				"volumes":        map[string]any{"type": "array", "items": schemaRef("SandboxVolume")},
 				"commit_pending": map[string]any{"type": "boolean", "description": "A POST /sandboxes/{id}/commit has not finished; GET with wait_for=committed waits for false. Cleared by a stop (its commit covers it) and by a lost Node (with changes_lost)."},
 				"queue_position": map[string]any{"type": "integer", "description": "1-based position in the admission queue while pending."},

@@ -14,7 +14,7 @@ type EgressEntry struct {
 	Port   uint16
 }
 
-// Egress Modes (ADR-0026), the same strings on the API and the Node protocol.
+// Egress Modes, the same strings on the API and the Node protocol.
 const (
 	EgressOpen      = "open"
 	EgressNone      = "none"

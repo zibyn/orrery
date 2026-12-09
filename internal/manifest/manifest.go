@@ -1,6 +1,6 @@
 // Package manifest defines the Resource manifest: a directory tree described
 // by sorted relative paths, file SHA-256 digests, symlink targets and the
-// executable bit (ADR-0012). The Control Plane normalizes a manifest and
+// executable bit. The Control Plane normalizes a manifest and
 // addresses the version by the SHA-256 of its canonical bytes. Only pure
 // functions live here; #86/#87/#89 reuse them.
 package manifest
@@ -19,7 +19,7 @@ import (
 const (
 	// MaxFileSize is the single-file upload limit (defaults.md, 1 TiB).
 	MaxFileSize int64 = 1 << 40
-	// BlockSize splits files larger than it into blocks (ADR-0030); a file of
+	// BlockSize splits files larger than it into blocks; a file of
 	// at most BlockSize is one object.
 	BlockSize int64 = 4 << 20
 	// MaxEntries is the manifest entry limit (defaults.md, 1,000,000).
@@ -52,7 +52,7 @@ type Manifest struct {
 // Target to symlinks; sizes are pointers so a zero-byte file still encodes
 // "size":0. A file over BlockSize lists its block digests in Blocks and its
 // SHA256 is FileAddress(Blocks), filled in by Normalize; a file published
-// before ADR-0030 may be larger without Blocks, its SHA256 the whole file's.
+// before lazy Resources may be larger without Blocks, its SHA256 the whole file's.
 type Entry struct {
 	Path       string   `json:"path"`
 	Type       string   `json:"type"`
@@ -85,7 +85,7 @@ func Normalize(m Manifest) (Manifest, error) {
 	return Manifest{Entries: entries}, nil
 }
 
-// Validate enforces every manifest rule in api.md §3 and ADR-0012.
+// Validate enforces every manifest rule in api.md §3 and the persistence model.
 func Validate(m Manifest) error { return validate(m, MaxEntries) }
 
 func validate(m Manifest, maxEntries int) error {
@@ -215,7 +215,7 @@ func validateBlocks(entry Entry) error {
 }
 
 // RequireBlocks rejects a file over BlockSize without blocks. Validate
-// accepts such legacy entries for versions published before ADR-0030; new
+// accepts such legacy entries for versions published before lazy Resources; new
 // uploads and publishes must split them.
 func RequireBlocks(m Manifest) error {
 	for _, entry := range m.Entries {

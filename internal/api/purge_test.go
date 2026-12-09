@@ -101,7 +101,7 @@ func TestResourceVersionExpired(t *testing.T) {
 
 func TestSnapshotVersionCleanable(t *testing.T) {
 	// A Snapshot deleted mid-build keeps its building version so the build
-	// sweep can still release the Sandbox and Allocation (ADR-0014); terminal
+	// sweep can still release the Sandbox and Allocation; terminal
 	// versions are tombstone garbage.
 	cases := map[string]bool{
 		"building":  false,
@@ -136,7 +136,7 @@ func TestCASSweepable(t *testing.T) {
 	}{
 		{"unreferenced past the grace", casObjectKey{owner: ownerA, sha256: "b"}, old, grace, true},
 		{"referenced by a version", casObjectKey{owner: ownerA, sha256: identical}, old, grace, false},
-		// The CAS key is owner-scoped (ADR-0021): owner A's reference must not
+		// The CAS key is owner-scoped: owner A's reference must not
 		// protect owner B's row for the same content hash.
 		{"the same hash under another owner", casObjectKey{owner: ownerB, sha256: identical}, old, grace, true},
 		{"inside the grace window", casObjectKey{owner: ownerA, sha256: "c"}, fresh, grace, false},

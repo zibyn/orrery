@@ -131,7 +131,7 @@ type ApplyPolarisEventParams struct {
 // Clearing admin and deleting fail closed whenever they land, so a newer Role
 // change never hides an older disable or delete. Event times have second
 // precision, so ties apply but fail closed: an enable never undoes a disable
-// of the same second (ADR-0029). A null disabled keeps disabled_at.
+// of the same second. A null disabled keeps disabled_at.
 func (q *Queries) ApplyPolarisEvent(ctx context.Context, arg ApplyPolarisEventParams) (User, error) {
 	row := q.db.QueryRow(ctx, applyPolarisEvent,
 		arg.Disabled,
@@ -265,7 +265,7 @@ UPDATE sandboxes SET head_generation_id = NULL
 WHERE head_generation_id = $1 AND deleted_at IS NOT NULL
 `
 
-// A deleted Sandbox's head goes with it (ADR-0031).
+// A deleted Sandbox's head goes with it.
 func (q *Queries) ClearDeletedSandboxHead(ctx context.Context, headGenerationID *uuid.UUID) error {
 	_, err := q.db.Exec(ctx, clearDeletedSandboxHead, headGenerationID)
 	return err
@@ -276,7 +276,7 @@ UPDATE volumes SET head_generation_id = NULL
 WHERE head_generation_id = $1 AND state = 'deleted'
 `
 
-// A deleted Volume's head goes with it (ADR-0031).
+// A deleted Volume's head goes with it.
 func (q *Queries) ClearDeletedVolumeHead(ctx context.Context, headGenerationID *uuid.UUID) error {
 	_, err := q.db.Exec(ctx, clearDeletedVolumeHead, headGenerationID)
 	return err
@@ -355,7 +355,7 @@ type CountActiveSandboxResourcesRow struct {
 }
 
 // An open admission request is part of active usage, so the pending state is
-// the quota hold (ADR-0015). Builds are system work and never count (ADR-0021).
+// the quota hold. Builds are system work and never count.
 func (q *Queries) CountActiveSandboxResources(ctx context.Context, ownerID uuid.UUID) (CountActiveSandboxResourcesRow, error) {
 	row := q.db.QueryRow(ctx, countActiveSandboxResources, ownerID)
 	var i CountActiveSandboxResourcesRow
@@ -382,7 +382,7 @@ SELECT count(*)::bigint FROM allocations WHERE node_id = $1
 `
 
 // A Sandbox running, stopping or bound there holds an Allocation on the Node;
-// a stopped one only prefers it and does not block (api.md §3, ADR-0031).
+// a stopped one only prefers it and does not block (api.md §3).
 func (q *Queries) CountNodeNonTerminalSandboxes(ctx context.Context, nodeID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countNodeNonTerminalSandboxes, nodeID)
 	var column_1 int64
@@ -441,7 +441,7 @@ WHERE sandbox_id = $1 AND finished_at IS NULL AND started_at IS NOT NULL
 `
 
 // CountRunningExecs is the Idle Stop view: a pending Exec has not started, so
-// it is not "a running Exec" (ADR-0015). Creating it already reset the clock.
+// it is not "a running Exec". Creating it already reset the clock.
 func (q *Queries) CountRunningExecs(ctx context.Context, sandboxID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countRunningExecs, sandboxID)
 	var count int64
@@ -599,7 +599,7 @@ type CreateBuildSandboxParams struct {
 }
 
 // CreateBuildSandbox is the internal row that carries a Snapshot build's
-// Allocation and Exec (schema.md, ADR-0021). It has no Volume and no
+// Allocation and Exec (schema.md). It has no Volume and no
 // Runtime; secret_env_ct holds the build's Secret snapshot.
 func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandboxParams) (Sandbox, error) {
 	row := q.db.QueryRow(ctx, createBuildSandbox,
@@ -664,7 +664,7 @@ type CreateCLILoginParams struct {
 	MaxPending int64
 }
 
-// CLI logins (ADR-0033)
+// CLI logins
 // CreateCLILogin inserts only while fewer than $4 unexpired rows exist, so the
 // unauthenticated endpoint cannot grow the table without bound.
 func (q *Queries) CreateCLILogin(ctx context.Context, arg CreateCLILoginParams) (int64, error) {
@@ -846,7 +846,7 @@ type CreateMachineUserParams struct {
 
 // Users
 // CreateMachineUser creates a User with no Polaris identity; only
-// orrery-server user-token does (ADR-0029).
+// orrery-server user-token does.
 func (q *Queries) CreateMachineUser(ctx context.Context, arg CreateMachineUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, createMachineUser,
 		arg.ID,
@@ -949,7 +949,7 @@ type CreateOIDCUserParams struct {
 }
 
 // CreateOIDCUser creates the User of a first Polaris login; is_admin comes
-// from the access token's entitlements (ADR-0029).
+// from the access token's entitlements.
 func (q *Queries) CreateOIDCUser(ctx context.Context, arg CreateOIDCUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, createOIDCUser,
 		arg.ID,
@@ -1258,7 +1258,7 @@ type CreateSnapshotParams struct {
 	IdempotencyKey *string
 }
 
-// M4 ticket #88: Snapshots and SnapshotVersions (schema.md, ADR-0012).
+// M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
 func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error) {
 	row := q.db.QueryRow(ctx, createSnapshot,
 		arg.ID,
@@ -1439,7 +1439,7 @@ type CreateVolumeParams struct {
 	IdempotencyKey *string
 }
 
-// Volumes (ADR-0031, api.md §3 "Volume").
+// Volumes (Volumes, api.md §3 "Volume").
 func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Volume, error) {
 	row := q.db.QueryRow(ctx, createVolume,
 		arg.ID,
@@ -1714,7 +1714,7 @@ type DeleteSessionsBySidRow struct {
 }
 
 // DeleteSessionsBySid ends the Sessions issued for one Polaris Session
-// (Back-Channel Logout, ADR-0029).
+// (Back-Channel Logout).
 func (q *Queries) DeleteSessionsBySid(ctx context.Context, sid *string) ([]DeleteSessionsBySidRow, error) {
 	rows, err := q.db.Query(ctx, deleteSessionsBySid, sid)
 	if err != nil {
@@ -2016,7 +2016,7 @@ type FindPublishObjectOwnerParams struct {
 
 // FindPublishObjectOwner answers the Presign PUT question: is sha256 one of
 // the objects of a pending publish assigned to this Node, and which owner's
-// CAS key addresses it (ADR-0021)?
+// CAS key addresses it ?
 func (q *Queries) FindPublishObjectOwner(ctx context.Context, arg FindPublishObjectOwnerParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, findPublishObjectOwner, arg.NodeID, arg.Sha256)
 	var owner_id uuid.UUID
@@ -3638,7 +3638,7 @@ type ListBuildRunsRow struct {
 
 // ListBuildRuns is the build sweep's queue: every build version still tied to
 // a live build sandbox or Exec, terminal versions included, so cleanup is
-// retried until it succeeds (ADR-0014: desired state is the queue).
+// retried until it succeeds (the operations model: desired state is the queue).
 func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error) {
 	rows, err := q.db.Query(ctx, listBuildRuns)
 	if err != nil {
@@ -3998,7 +3998,7 @@ type ListExpiredResourceVersionsRow struct {
 	OwnerID     uuid.UUID
 }
 
-// M4 ticket #90: Retention, CAS sweep and tombstone cleanup (ADR-0012).
+// M4 ticket #90: Retention, CAS sweep and tombstone cleanup.
 // ListExpiredResourceVersions is the ResourceVersion TTL sweep. The handler
 // re-applies the eligibility predicate; the filters here keep the batch small.
 func (q *Queries) ListExpiredResourceVersions(ctx context.Context, arg ListExpiredResourceVersionsParams) ([]ListExpiredResourceVersionsRow, error) {
@@ -4086,7 +4086,7 @@ ORDER BY id
 `
 
 // The Idle Stop sweep's candidates: running Sandboxes with a finite idle
-// period (defaults.md, ADR-0015).
+// period (defaults.md).
 func (q *Queries) ListIdleSandboxes(ctx context.Context) ([]Sandbox, error) {
 	rows, err := q.db.Query(ctx, listIdleSandboxes)
 	if err != nil {
@@ -4149,7 +4149,7 @@ WHERE sandbox_id = $1::uuid
 `
 
 // Legacy directories (#279, migration 000035): Node-local directories from
-// before ADR-0031 that their Node merges at the Sandbox's next Create there.
+// before Volumes that their Node merges at the Sandbox's next Create there.
 // ListLegacyDirNodes is where a Sandbox must start while its own directory or
 // one of its Volumes' is still on a Node.
 func (q *Queries) ListLegacyDirNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
@@ -4371,7 +4371,7 @@ type ListNodeSandboxObjectRefsRow struct {
 //
 // Only objects and manifests of versions mounted by a Sandbox (including a
 // build row later) allocated to this Node may be signed for GET. CAS keys are
-// owner-scoped, so the caller needs the Resource's owner (ADR-0021).
+// owner-scoped, so the caller needs the Resource's owner.
 func (q *Queries) ListNodeSandboxObjectRefs(ctx context.Context, arg ListNodeSandboxObjectRefsParams) ([]ListNodeSandboxObjectRefsRow, error) {
 	rows, err := q.db.Query(ctx, listNodeSandboxObjectRefs, arg.NodeID, arg.Sha256)
 	if err != nil {
@@ -4637,7 +4637,7 @@ WHERE kind = 'user'
   AND (state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
        -- A failed Sandbox can still hold a Runtime; the stop
        -- command runs until the Node observes it gone and the compute is
-       -- released (ADR-0017).
+       -- released.
        OR (state = 'failed'
            AND EXISTS (SELECT 1 FROM allocations a WHERE a.sandbox_id = sandboxes.id)))
 ORDER BY id
@@ -5364,7 +5364,7 @@ type ListSweepableCASObjectsRow struct {
 
 // ListSweepableCASObjects finds objects past the grace window that no version
 // or Generation of the same owner references and no unexpired upload will
-// still write. The owner join is what makes the sweep owner-scoped (ADR-0021).
+// still write. The owner join is what makes the sweep owner-scoped.
 func (q *Queries) ListSweepableCASObjects(ctx context.Context, arg ListSweepableCASObjectsParams) ([]ListSweepableCASObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listSweepableCASObjects, arg.Cutoff, arg.Limit)
 	if err != nil {
@@ -5580,7 +5580,7 @@ const lockGenerationSandbox = `-- name: LockGenerationSandbox :one
 SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes WHERE id = $1 FOR UPDATE
 `
 
-// Generations (ADR-0031, node-protocol.md "Generation 提交").
+// Generations (Volumes, node-protocol.md "Generation 提交").
 // LockGenerationSandbox reads the committing Sandbox under a row lock, so
 // the fence and head checks and the head move are one step.
 func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -5672,7 +5672,7 @@ const lockResource = `-- name: LockResource :one
 SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `
 
-// LockResource serializes current-pointer moves of one Resource (ADR-0012).
+// LockResource serializes current-pointer moves of one Resource.
 func (q *Queries) LockResource(ctx context.Context, id uuid.UUID) (Resource, error) {
 	row := q.db.QueryRow(ctx, lockResource, id)
 	var i Resource
@@ -5754,7 +5754,7 @@ SELECT id, name, email, is_admin, oidc_issuer, oidc_subject, gpu_quota, sandbox_
 `
 
 // LockUser serializes quota checks of one User: concurrent creates and starts
-// cannot both observe the same usage (ADR-0015).
+// cannot both observe the same usage.
 func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, lockUser, id)
 	var i User
@@ -5827,7 +5827,7 @@ WHERE id = $1
 
 // Lost cascades (#95)
 // Declaring a Node lost is irreversible: the Token is cleared, the Node is
-// paused, and lost_at is what deriveNodeStatus reads (ADR-0014).
+// paused, and lost_at is what deriveNodeStatus reads.
 func (q *Queries) MarkNodeLost(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markNodeLost, id)
 	if err != nil {
@@ -6198,7 +6198,7 @@ type NodePlacementRow struct {
 
 // NodePlacement is everything admission needs from one Node in a single round
 // trip: total usage, the GPU-less usage that shares the remainder, and the
-// reported card count that sizes the per-GPU share (ADR-0015).
+// reported card count that sizes the per-GPU share.
 func (q *Queries) NodePlacement(ctx context.Context, nodeID uuid.UUID) (NodePlacementRow, error) {
 	row := q.db.QueryRow(ctx, nodePlacement, nodeID)
 	var i NodePlacementRow
@@ -6510,7 +6510,7 @@ WHERE id = $1 AND deleted_at IS NULL AND lost_at IS NULL RETURNING id, name, tok
 `
 
 // Declaring a Node lost is irreversible, so a lost Node cannot be resumed
-// (api.md §3, ADR-0014).
+// (api.md §3).
 func (q *Queries) ResumeNode(ctx context.Context, id uuid.UUID) (Node, error) {
 	row := q.db.QueryRow(ctx, resumeNode, id)
 	var i Node
@@ -6573,7 +6573,7 @@ SELECT EXISTS (SELECT 1 FROM allocations WHERE sandbox_id = $1)
 `
 
 // SandboxPlaced: an admitted Sandbox holds an Allocation until its Runtime is
-// gone; node_id alone is only where it last ran (ADR-0031).
+// gone; node_id alone is only where it last ran.
 func (q *Queries) SandboxPlaced(ctx context.Context, sandboxID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, sandboxPlaced, sandboxID)
 	var exists bool
@@ -7141,7 +7141,7 @@ WHERE s.state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
 // lost Node those stop with node_lost and changes_lost and start again
 // elsewhere from their head Generation; a deleting one is deleted; build rows
 // fail. Stopped and failed Sandboxes keep their state: their data is the head
-// (api.md §3, ADR-0031). Runs before the Allocations are released.
+// (api.md §3). Runs before the Allocations are released.
 func (q *Queries) StopSandboxesOnNodeLost(ctx context.Context, nodeID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, stopSandboxesOnNodeLost, nodeID)
 	if err != nil {
@@ -7164,7 +7164,7 @@ type SyncOIDCUserParams struct {
 	IsAdmin bool
 }
 
-// SyncOIDCUser copies a returning login's claims onto its User (ADR-0029).
+// SyncOIDCUser copies a returning login's claims onto its User.
 func (q *Queries) SyncOIDCUser(ctx context.Context, arg SyncOIDCUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, syncOIDCUser,
 		arg.ID,
@@ -7200,7 +7200,7 @@ WHERE id = $1 AND deleted_at IS NULL
 `
 
 // Deleting a Node clears its token (bytea NOT NULL, so an empty value, which
-// no token hash matches) and keeps the row as a tombstone (ADR-0014).
+// no token hash matches) and keeps the row as a tombstone.
 func (q *Queries) TombstoneNode(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, tombstoneNode, id)
 	if err != nil {
@@ -7359,7 +7359,7 @@ type UpsertCASObjectParams struct {
 	Size    int64
 }
 
-// CAS objects (owner-scoped, ADR-0021)
+// CAS objects (owner-scoped)
 func (q *Queries) UpsertCASObject(ctx context.Context, arg UpsertCASObjectParams) error {
 	_, err := q.db.Exec(ctx, upsertCASObject, arg.OwnerID, arg.Sha256, arg.Size)
 	return err

@@ -486,7 +486,7 @@ func garbage(t *testing.T, q *store.Queries, id uuid.UUID) bool {
 }
 
 // The workspace field is gone without an alias period; the refusal names its
-// replacement (ADR-0031).
+// replacement.
 func TestSandboxRemovedFieldNamesVolumes(t *testing.T) {
 	a := newVolumeAPI(t)
 	r := a.do(http.MethodPost, "/sandboxes", map[string]any{

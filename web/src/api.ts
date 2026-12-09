@@ -1,5 +1,5 @@
 // The console talks only to the public REST API, authenticated by the Session
-// cookie (ADR-0020, api.md §8).
+// cookie (api.md §8).
 
 export class ApiError extends Error {
   readonly status: number
@@ -183,7 +183,7 @@ export type ManifestEntry = {
   type: 'file' | 'dir' | 'symlink'
   size?: number
   sha256?: string
-  // Block digests of a file over 4 MiB (ADR-0030); such a file is not one object.
+  // Block digests of a file over 4 MiB; such a file is not one object.
   blocks?: string[]
   executable?: boolean
   target?: string
@@ -248,7 +248,7 @@ export type CapacityPool = {
   allocated: number
 }
 
-// CPU cores or memory bytes, split as admission splits them (ADR-0015).
+// CPU cores or memory bytes, split as admission splits them.
 // gpu_pool is null on a Node without GPUs.
 export type CapacityPools = {
   gpu_pool: CapacityPool | null

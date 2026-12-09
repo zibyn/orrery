@@ -66,7 +66,7 @@ func TestCoreCapabilitiesEnforced(t *testing.T) {
 	}
 }
 
-// ADR-0009: Local Runtime reports process/mount namespace unsupported and the
+// the Runtime Provider contract: Local Runtime reports process/mount namespace unsupported and the
 // caller accepts that by requesting runtime: local, so that fact must not make
 // the Node unavailable. Every other required capability still applies.
 func TestCoreEnforcedByProvider(t *testing.T) {

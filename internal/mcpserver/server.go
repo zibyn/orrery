@@ -1,4 +1,4 @@
-// Package mcpserver serves the MCP Tool API (api.md §7, ADR-0022) over the
+// Package mcpserver serves the MCP Tool API (api.md §7) over the
 // public Go SDK client.
 package mcpserver
 

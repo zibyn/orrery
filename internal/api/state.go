@@ -17,7 +17,7 @@ const (
 )
 
 // SandboxKind distinguishes a caller's Sandbox from the internal row a
-// Snapshot build runs (ADR-0021).
+// Snapshot build runs.
 type SandboxKind string
 
 const (

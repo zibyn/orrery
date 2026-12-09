@@ -135,7 +135,7 @@ func validResourceMount(mount string) bool {
 
 // mountResources has the daemon mount every version the Sandbox uses and
 // records them as <sandbox>/resources/<mount> symlinks. Only the manifest is
-// read now; objects are fetched when read (ADR-0030).
+// read now; objects are fetched when read.
 func (r *Runtime) mountResources(ctx context.Context, id uuid.UUID, resources []resourceMount) (string, error) {
 	addresses := make([]string, 0, len(resources))
 	for _, resource := range resources {
@@ -296,7 +296,7 @@ func (p runtimePresigner) PresignGenerations(ctx context.Context, ids []string) 
 }
 
 // removeLegacyResourceCache deletes the eager path's object cache and version
-// trees (before ADR-0030). Tree directories are 0555, so they are made
+// trees (before lazy Resources). Tree directories are 0555, so they are made
 // writable first.
 func removeLegacyResourceCache(dataRoot string) {
 	for _, dir := range []string{"objects", "versions"} {
@@ -308,7 +308,7 @@ func removeLegacyResourceCache(dataRoot string) {
 			return nil
 		})
 		if err := os.RemoveAll(path); err != nil {
-			slog.Warn("remove the pre-ADR-0030 Resource cache", "path", path, "error", err)
+			slog.Warn("remove the legacy Resource cache", "path", path, "error", err)
 		}
 	}
 }

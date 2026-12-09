@@ -1,4 +1,4 @@
--- Polaris is the only identity provider (ADR-0029): no password, no login
+-- Polaris is the only identity provider: no password, no login
 -- type. A User is Polaris-linked (issuer and subject) or a machine User
 -- (neither). Migrate refuses this file while a User who logs in is unlinked.
 ALTER TABLE users DROP CONSTRAINT users_password_hash_only_for_password;

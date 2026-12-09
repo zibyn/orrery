@@ -31,7 +31,7 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 }
 
 // Migrate runs forward-only migrations under pg_advisory_xact_lock. There are
-// no down migrations: rollback is restoring a backup (ADR-0014).
+// no down migrations: rollback is restoring a backup.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, dsn, issuer string) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -67,7 +67,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dsn, issuer string) error 
 }
 
 // dropPasswordsVersion is the migration that drops password_hash and
-// login_type (ADR-0029).
+// login_type.
 const dropPasswordsVersion = 29
 
 // refuseUnlinkedUsers stops the password drop while a User who logs in is not

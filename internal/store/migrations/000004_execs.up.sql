@@ -1,4 +1,4 @@
--- M1 ticket #51: non-PTY Execs with durable logs (ADR-0015, ADR-0019).
+-- M1 ticket #51: non-PTY Execs with durable logs.
 
 CREATE TABLE execs (
     id                  uuid PRIMARY KEY,
@@ -21,7 +21,7 @@ CREATE TABLE execs (
     stored_seq          bigint NOT NULL DEFAULT 0,
     generation          bigint NOT NULL,
     idempotency_key     text,
-    -- Derivable state, never written (ADR-0015).
+    -- Derivable state, never written.
     state               text GENERATED ALWAYS AS (
         CASE
             WHEN finished_at IS NOT NULL THEN 'finished'

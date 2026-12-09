@@ -29,7 +29,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// The first SIGTERM exits gracefully; a second one forces (ADR-0014).
+	// The first SIGTERM exits gracefully; a second one forces.
 	go func() {
 		<-ctx.Done()
 		stop()

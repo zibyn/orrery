@@ -60,7 +60,7 @@ type Config struct {
 	AdmissionTimeout time.Duration
 	// BuildCPU and BuildMemory are a Snapshot build's resource ceiling
 	// (defaults.md, deployment; 4 CPU + 8 GiB). Builds do not count toward
-	// User Quota (ADR-0021).
+	// User Quota.
 	BuildCPU    float64
 	BuildMemory int64
 	// BuildTimeout bounds a Snapshot build from admission to completion
@@ -79,14 +79,14 @@ type Config struct {
 	// ORRERY_URL in every Exec and the base of the OIDC redirect_uri
 	// (defaults.md).
 	AccessURL string
-	// OIDC is Polaris, the only identity provider (ADR-0029). Every field is
+	// OIDC is Polaris, the only identity provider. Every field is
 	// required.
 	OIDC OIDCConfig
 	// S3 is the object store. An empty Endpoint turns object storage off, and
 	// Presign then answers with an error.
 	S3 S3Config
 	// RegistryAddr is the Node-reachable address of the platform OCI registry
-	// (ADR-0014), e.g. "127.0.0.1:15000". Empty means no registry is deployed.
+	// e.g. "127.0.0.1:15000". Empty means no registry is deployed.
 	RegistryAddr string
 	// RegistryPushAddr is the address the Control Plane pushes imports to.
 	// It differs from RegistryAddr inside a container, where 127.0.0.1 is the
@@ -146,7 +146,7 @@ type OIDCConfig struct {
 }
 
 // errRemovedSignupPolicy names where allow_signups and email_domains went.
-const errRemovedSignupPolicy = "removed: who may use Orrery is decided in Polaris by turning on require Role for the Orrery Application (ADR-0029)"
+const errRemovedSignupPolicy = "removed: who may use Orrery is decided in Polaris by turning on require Role for the Orrery Application"
 
 // oidcKey is one OIDC configuration key and whether it is set.
 type oidcKey struct {
@@ -154,7 +154,7 @@ type oidcKey struct {
 	set  bool
 }
 
-// checkOIDCKeys enforces ADR-0029 on either configuration source: every
+// checkOIDCKeys enforces Polaris on either configuration source: every
 // removed key is unset and every required key is set.
 func checkOIDCKeys(removed, required []oidcKey) error {
 	for _, k := range removed {
@@ -315,7 +315,7 @@ func parsePlatformSnapshots(raw string) ([]PlatformSnapshot, error) {
 	return snapshots, nil
 }
 
-// loadOIDC reads Polaris, the deployment's only identity provider (ADR-0029).
+// loadOIDC reads Polaris, the deployment's only identity provider.
 func (c *Config) loadOIDC() error {
 	c.OIDC.IssuerURL = os.Getenv("ORRERY_OIDC_ISSUER_URL")
 	c.OIDC.ClientID = os.Getenv("ORRERY_OIDC_CLIENT_ID")

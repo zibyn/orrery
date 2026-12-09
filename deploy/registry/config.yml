@@ -1,4 +1,4 @@
-# The platform OCI registry (ADR-0014). It uses the same bucket as the
+# The platform OCI registry. It uses the same bucket as the
 # Control Plane, under /registry, and redirects blob downloads to the object
 # store. regionendpoint is the address Nodes reach: distribution signs the 307
 # redirect with it, so it must not be the Compose-internal service name.

@@ -9,7 +9,7 @@
 - **Resource**：内容寻址的稳定产物，由 Workspace `publish` 或 CLI 上传产生。
 - **多用户与凭据**：API Token、Session、OIDC、User Quota、Secret 和审计记录。
 
-完整术语以 [`GLOSSARY.md`](GLOSSARY.md) 为准；架构决策见 [`docs/adr/`](docs/adr/)。
+完整术语以 [`GLOSSARY.md`](GLOSSARY.md) 为准；架构决策见 [`docs/spec/`](docs/spec/)。
 
 ## 架构
 
@@ -75,7 +75,7 @@ curl -fsS -X POST https://cp.example.com/api/v1/sandboxes \
 
 ### MCP Tool API
 
-`orrery mcp` 通过 stdio 提供 MCP 工具（ADR-0022；工具清单与语义见 `docs/spec/api.md` §7）。凭据解析与其它子命令一致。诊断信息写 stderr，stdout 只有协议帧。
+`orrery mcp` 通过 stdio 提供 MCP 工具（工具清单与语义见 `docs/spec/api.md` §7）。凭据解析与其它子命令一致。诊断信息写 stderr，stdout 只有协议帧。
 
 Claude Code：
 
@@ -123,7 +123,7 @@ make e2e       # 起 PostgreSQL + Control Plane，跑黑盒 e2e，再清理
 make e2e-console  # 同一部署上跑 Playwright
 ```
 
-`make e2e` 需要 Docker（Control Plane 的 compose 栈）和用到的镜像；测试里的 Agent 是 containerd Node，所以要以 root 运行，并像生产 Node 一样跑着 Agent 私有的 `orrery-containerd` 和 `orrery-buildkitd`（ADR-0028），PATH 上有 `ctr` 和 `buildctl`，构建场景另需 `ORRERY_E2E_BUILDKIT=unix:///run/orrery/buildkit/buildkitd.sock`（CI 的做法见 `scripts/ci-e2e-node.sh`，它用 install.sh 的配置和 unit 起这两个服务，不动宿主的 containerd）。它自带 compose 项目，不会碰现有部署。修改 proto 后 `make proto`，修改 SQL 后 `make sqlc`。
+`make e2e` 需要 Docker（Control Plane 的 compose 栈）和用到的镜像；测试里的 Agent 是 containerd Node，所以要以 root 运行，并像生产 Node 一样跑着 Agent 私有的 `orrery-containerd` 和 `orrery-buildkitd`，PATH 上有 `ctr` 和 `buildctl`，构建场景另需 `ORRERY_E2E_BUILDKIT=unix:///run/orrery/buildkit/buildkitd.sock`（CI 的做法见 `scripts/ci-e2e-node.sh`，它用 install.sh 的配置和 unit 起这两个服务，不动宿主的 containerd）。它自带 compose 项目，不会碰现有部署。修改 proto 后 `make proto`，修改 SQL 后 `make sqlc`。
 
 仓库布局：
 
@@ -137,15 +137,14 @@ make e2e-console  # 同一部署上跑 Playwright
 | `proto/` | Node Agent gRPC 协议 |
 | `deploy/` | compose、安装脚本、release 配置 |
 | `e2e/` | 黑盒场景测试 |
-| `docs/` | 规格、ADR、调研与部署指南 |
+| `docs/` | 规格、调研与部署指南 |
 
 ## 文档
 
 - [`GLOSSARY.md`](GLOSSARY.md)：领域词汇，代码和文档都以此为准。
-- [`docs/adr/`](docs/adr/)：架构决策记录（ADR-0009 起）。
 - [`docs/spec/`](docs/spec/)：`api.md`（REST 语义权威）、`schema.md`、`runtime.md`、`node-protocol.md`、`defaults.md`。
 - [`docs/research/`](docs/research/)：与 Coder、Daytona 等厂商的一手资料对比。
 - [`docs/deploy.md`](docs/deploy.md)：部署、TLS、升级与回滚。
 - [`AGENTS.md`](AGENTS.md)、[`docs/agents/`](docs/agents/)：agent 协作约定。
 
-`GLOSSARY.md`、`docs/adr/` 和 `docs/spec/` 是锁定的规格：规格是事实来源，代码跟随规格。规格本身有问题时先开 issue，再改文档，最后改代码。
+`GLOSSARY.md` 和 `docs/spec/` 是锁定的规格：规格是事实来源，代码跟随规格。规格本身有问题时先开 issue，再改文档，最后改代码。

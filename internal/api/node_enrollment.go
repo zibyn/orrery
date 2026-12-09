@@ -25,7 +25,7 @@ type nodeService struct {
 	s *Server
 }
 
-// nodeServer builds the `node` listener (ADR-0014). It always uses TLS; the
+// nodeServer builds the `node` listener. It always uses TLS; the
 // certificate is deployment configuration.
 func (s *Server) nodeServer() (*grpc.Server, net.Listener, error) {
 	if s.cfg.NodeTLSCert == "" || s.cfg.NodeTLSKey == "" {

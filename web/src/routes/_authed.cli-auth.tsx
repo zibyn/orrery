@@ -13,7 +13,7 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/comp
 import { useLocale } from '@/lib/i18n'
 import { m } from '@/paraglide/messages'
 
-// orrery login lands here with ?code= (ADR-0033). Nothing is created until
+// orrery login lands here with ?code=. Nothing is created until
 // the User clicks Approve, so opening or refreshing the page is harmless; the
 // token itself goes straight to the polling CLI and never shows here.
 export const Route = createFileRoute('/_authed/cli-auth')({

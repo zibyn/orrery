@@ -31,7 +31,7 @@ type CreatedToken = createdTokenDTO
 const userTokenActor = "orrery-server user-token"
 
 // UserToken mints an API Token from the server host, without the network API
-// or Polaris (ADR-0029). It is the only path that creates a machine User and
+// or Polaris. It is the only path that creates a machine User and
 // the break-glass path for a Polaris-linked one.
 func (s *Server) UserToken(ctx context.Context, opts UserTokenOptions) (CreatedToken, error) {
 	if (opts.Name == "") == (opts.Sub == "") {

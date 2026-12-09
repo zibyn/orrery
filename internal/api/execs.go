@@ -255,7 +255,7 @@ func (s *Server) handleCreateExec(w http.ResponseWriter, r *http.Request, p *pri
 		return
 	}
 	// The owner's Secrets reach whoever creates the Exec, an admin included,
-	// so their names are audited; never a value (ADR-0013).
+	// so their names are audited; never a value.
 	if names := referencedSecretNames(secretEnv); len(names) > 0 {
 		s.audit(ctx, p, "sandbox.exec.create", "sandbox", sandboxID.String(), map[string]any{
 			"exec": exec.ID.String(), "owner": sb.OwnerID.String(), "secrets": names,

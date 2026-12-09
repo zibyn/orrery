@@ -16,12 +16,12 @@ import (
 )
 
 // The Reconciler derives commands from desired state on every tick; the
-// desired-state tables are the queue, there is no command table (ADR-0014).
+// desired-state tables are the queue, there is no command table.
 // A NOTIFY only shortens the wait.
 const (
 	reconcileInterval = time.Second
 	reconcileChannel  = "orrery_reconcile"
-	// reconcileLockID guards the sweep across replicas (ADR-0014).
+	// reconcileLockID guards the sweep across replicas.
 	reconcileLockID = 724001
 )
 
@@ -147,7 +147,7 @@ func (r *reconciler) once(ctx context.Context) {
 }
 
 // execs derives StartExec and CancelExec from the unavoidable truth of the
-// execs table: Active rows are the queue (ADR-0014).
+// execs table: Active rows are the queue.
 func (r *reconciler) execs(ctx context.Context) {
 	rows, err := r.s.q.ListActiveExecs(ctx)
 	if err != nil {
@@ -410,7 +410,7 @@ func (r *reconciler) stopForDelete(ctx context.Context, sb store.Sandbox) {
 }
 
 // placed reports whether the Sandbox holds an Allocation, so a Runtime may run
-// on its Node; node_id alone is only where it last ran (ADR-0031). On a read
+// on its Node; node_id alone is only where it last ran. On a read
 // error the step waits for the next sweep.
 func (r *reconciler) placed(ctx context.Context, sb store.Sandbox) (bool, error) {
 	if sb.NodeID == nil {
@@ -481,7 +481,7 @@ func (r *reconciler) publishSandboxes(ctx context.Context) {
 
 // idleExpired reports whether a ready Sandbox has been idle long enough to
 // stop. A running Exec or a live data-plane connection is activity, and a
-// Sandbox without any activity yet starts its idle clock now (ADR-0015).
+// Sandbox without any activity yet starts its idle clock now.
 func idleExpired(lastActivity time.Time, hasActivity bool, idleSeconds int32, now time.Time, activeExecs, liveConnections int) bool {
 	if idleSeconds <= 0 || !hasActivity || activeExecs > 0 || liveConnections > 0 {
 		return false
@@ -592,7 +592,7 @@ type agentConn struct {
 }
 
 // close ends the Control stream; the handler returns UNAUTHENTICATED so the
-// Agent clears its identity (ADR-0014).
+// Agent clears its identity.
 func (c *agentConn) close() {
 	c.once.Do(func() { close(c.done) })
 }
@@ -637,7 +637,7 @@ func (h *nodeHub) capabilitiesReported(c *agentConn) {
 
 // currentReports hides the stored Capabilities of a Node whose live stream has
 // not reported yet, so placement waits for the fresh self-check as on first
-// registration (ADR-0014). The slice is modified in place and returned.
+// registration. The slice is modified in place and returned.
 func (h *nodeHub) currentReports(nodes []store.Node) []store.Node {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -650,7 +650,7 @@ func (h *nodeHub) currentReports(nodes []store.Node) []store.Node {
 }
 
 // close ends a Node's live stream, if any, so the Agent reconnects with a
-// cleared Token and is refused (ADR-0014).
+// cleared Token and is refused.
 func (h *nodeHub) close(nodeID uuid.UUID) {
 	h.mu.Lock()
 	conn := h.conns[nodeID]

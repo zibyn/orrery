@@ -133,9 +133,9 @@ func (s *Server) handleResumeNode(w http.ResponseWriter, r *http.Request, p *pri
 	s.setNodePaused(w, r, p, false)
 }
 
-// setNodePaused flips the server-side flag (ADR-0017). A paused Node takes no
+// setNodePaused flips the server-side flag. A paused Node takes no
 // Sandbox (restarted ones included) and no build; running
-// Sandboxes are undisturbed (api.md §3, ADR-0031).
+// Sandboxes are undisturbed (api.md §3).
 func (s *Server) setNodePaused(w http.ResponseWriter, r *http.Request, p *principal, paused bool) {
 	id, ok := pathUUID(r, "id")
 	if !ok {
@@ -177,15 +177,15 @@ func (s *Server) setNodePaused(w http.ResponseWriter, r *http.Request, p *princi
 }
 
 // nodeLost reports whether the Node was declared lost. The declaration is
-// irreversible (ADR-0014): the token is gone and lost_at is set.
+// irreversible: the token is gone and lost_at is set.
 func nodeLost(node store.Node) bool {
 	return node.LostAt.Valid
 }
 
-// handleDeleteNode leaves a tombstone (api.md §3, ADR-0014): the Node must be
+// handleDeleteNode leaves a tombstone (api.md §3): the Node must be
 // paused with no Sandbox running, stopping or bound there, build rows
 // included. The token is cleared, the GPU rows are removed and the
-// directories still waiting there from before ADR-0031 are lost; the row
+// directories still waiting there from before Volumes are lost; the row
 // stays because Sandboxes still reference it.
 func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, p *principal) {
 	id, ok := pathUUID(r, "id")
@@ -246,7 +246,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, p *pri
 		return
 	}
 	// A still-connected Agent gets UNAUTHENTICATED and drops its identity
-	// (ADR-0014).
+	//
 	s.reconcile.hub.close(id)
 	s.changed(ctx) // the sweep resends MeshPeers without this Node
 	s.audit(ctx, p, "node.delete", "node", id.String(), nil)
@@ -288,7 +288,7 @@ func (s *Server) nodeToDTO(ctx context.Context, node store.Node, now time.Time) 
 }
 
 // handleDeclareNodeLost is the explicit admin act that makes a Node lost
-// (ADR-0014). It is refused while the Node is reachable: liveness, not Runtime
+// It is refused while the Node is reachable: liveness, not Runtime
 // health, decides. The whole cascade commits in one transaction.
 func (s *Server) handleDeclareNodeLost(w http.ResponseWriter, r *http.Request, p *principal) {
 	id, ok := pathUUID(r, "id")
@@ -327,7 +327,7 @@ func (s *Server) handleDeclareNodeLost(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	// A still-connected Agent must learn it is no longer authorized and clear
-	// its identity (ADR-0014).
+	// its identity.
 	s.reconcile.hub.close(id)
 	s.changed(ctx) // the sweep resends MeshPeers without this Node
 	s.audit(ctx, p, "node.declare_lost", "node", id.String(), nil)
@@ -358,7 +358,7 @@ func declareNodeLost(ctx context.Context, q *store.Queries, id uuid.UUID) error 
 		{"stop Sandboxes", func() (int64, error) { return q.StopSandboxesOnNodeLost(ctx, id) }},
 		{"release GPU allocations", func() (int64, error) { return q.DeleteGPUAllocationsOnNodeLost(ctx, id) }},
 		{"release allocations", func() (int64, error) { return q.DeleteAllocationsOnNodeLost(ctx, id) }},
-		{"drop directories from before ADR-0031", func() (int64, error) { return q.DeleteNodeLegacyDirs(ctx, id) }},
+		{"drop directories from before Volumes", func() (int64, error) { return q.DeleteNodeLegacyDirs(ctx, id) }},
 		{"fail builds", func() (int64, error) { return q.FailBuildsOnNodeLost(ctx, &id) }},
 		{"fail publishes", func() (int64, error) { return q.FailPublishesOnNodeLost(ctx, &id) }},
 	}
@@ -372,7 +372,7 @@ func declareNodeLost(ctx context.Context, q *store.Queries, id uuid.UUID) error 
 
 // nodeReachable is liveness, not health: a fresh heartbeat or an open Agent
 // stream. An unhealthy Runtime is still reachable, so declaring that Node lost
-// is refused with conflict; a lost Node is never reachable again (ADR-0014).
+// is refused with conflict; a lost Node is never reachable again.
 func nodeReachable(node store.Node, connected bool, now time.Time) bool {
 	if node.LostAt.Valid {
 		return false
@@ -386,9 +386,9 @@ func nodeReady(node store.Node, now time.Time) bool {
 	return status == "ready"
 }
 
-// deriveNodeStatus computes the read-time status (api.md §3, ADR-0014).
+// deriveNodeStatus computes the read-time status (api.md §3).
 // `ready` is fully schedulable; `paused` takes no new work but keeps running
-// what it runs (ADR-0017, ADR-0031). `outdated` is
+// what it runs. `outdated` is
 // accepted but flagged; `unavailable` covers a stale heartbeat, a Runtime that
 // cannot take work and a missing required Capability, and only then is reason
 // non-nil, naming which.

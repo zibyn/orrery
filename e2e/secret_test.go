@@ -14,7 +14,7 @@ import (
 )
 
 // TestSecrets walks a Secret through the CLI and checks that the value is
-// write-only and validated (ADR-0013, ADR-0017, ticket #74).
+// write-only and validated (ticket #74).
 func TestSecrets(t *testing.T) {
 	admin := adminToken(t)
 	cli := newCLIRunner(t, admin)
@@ -55,7 +55,7 @@ func TestSecrets(t *testing.T) {
 		}
 	}
 
-	// Reserved names and the 24 KiB cap are rejected (ADR-0017).
+	// Reserved names and the 24 KiB cap are rejected.
 	status, body := call(t, http.MethodPut, "/api/v1/secrets/LD_PRELOAD", admin, map[string]string{"value": "x"})
 	if status != http.StatusBadRequest {
 		t.Fatalf("reserved Secret name: %d %s, want 400", status, body)
@@ -96,7 +96,7 @@ func TestSecrets(t *testing.T) {
 }
 
 // TestSecretQuota drives the 50-Secret cap through the handler, not just the
-// predicate (ADR-0017).
+// predicate.
 func TestSecretQuota(t *testing.T) {
 	admin := adminToken(t)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
@@ -192,7 +192,7 @@ func TestSecretInject(t *testing.T) {
 		t.Fatalf("wait_for=ready: %d %s", status, body)
 	}
 
-	// The create Audit Record names the Secrets, never a value (ADR-0013).
+	// The create Audit Record names the Secrets, never a value.
 	status, body = call(t, http.MethodGet,
 		"/api/v1/audit?action=sandbox.create&target="+sb.ID, admin, nil)
 	if status != http.StatusOK {
@@ -287,7 +287,7 @@ func TestSecretInject(t *testing.T) {
 // TestExecSecretInject: an Exec's own secrets reach its environment, a Secret
 // updated while the Sandbox runs reaches the next Exec, and the values are
 // kept out of the stored env and stdin, the copy cleared once the Exec ends
-// (api.md §4, ADR-0032).
+// (api.md §4).
 func TestExecSecretInject(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)

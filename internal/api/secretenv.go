@@ -123,7 +123,7 @@ func (s *Server) writeSecretSnapshot(w http.ResponseWriter, ctx context.Context,
 }
 
 // referencedSecretNames is the distinct Secret names a Sandbox was created
-// with, for the Audit Record. Never a value (ADR-0013).
+// with, for the Audit Record. Never a value.
 func referencedSecretNames(snapshot secretEnvSnapshot) []string {
 	seen := make(map[string]struct{}, len(snapshot))
 	names := make([]string, 0, len(snapshot))
@@ -187,7 +187,7 @@ func (s *Server) checkSecretEnv(w http.ResponseWriter, refs secretEnvSnapshot) b
 // secretEnvNameProblem applies the Secret name rules to an environment
 // variable name in a Sandbox's or an Exec's secrets mapping. The platform injects these
 // variables, so the same reserved names are off limits (ticket #75,
-// ADR-0017).
+// the whole-system model).
 func secretEnvNameProblem(name string) (code, detail string) {
 	if !validDisplayName(name) || strings.ContainsAny(name, "=\x00") {
 		return "invalid_request", "secrets keys must be non-empty, trimmed, and contain no '=' or NUL"

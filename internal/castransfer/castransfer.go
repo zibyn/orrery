@@ -1,6 +1,6 @@
 // Package castransfer moves CAS objects through presigned URLs. The Control
 // Plane signs the URL with the object's checksum, so the writer declares it and
-// the reader verifies what it received (ADR-0021).
+// the reader verifies what it received.
 package castransfer
 
 import (

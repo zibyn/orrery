@@ -485,7 +485,7 @@ func (s *Server) publishVolumes(ctx context.Context) {
 
 // volumePublishManifest is the Resource manifest of the provenance path in
 // its Generation. Mode, owner, mtime and xattrs are dropped: a Resource keeps
-// only the executable bit (ADR-0012). A hard link becomes a copy of its file.
+// only the executable bit. A hard link becomes a copy of its file.
 func (s *Server) volumePublishManifest(ctx context.Context, row store.ListPendingVolumePublishesRow) (manifest.Manifest, error) {
 	var prov volumeProvenance
 	if err := json.Unmarshal(row.Provenance, &prov); err != nil || prov.Source != "volume" {
@@ -515,7 +515,7 @@ func (s *Server) volumePublishManifest(ctx context.Context, row store.ListPendin
 		var relative string
 		switch {
 		case e.Type == generation.TypeFIFO:
-			continue // a Resource has no FIFOs (ADR-0012)
+			continue // a Resource has no FIFOs
 		case base == ".":
 			relative = p
 		case p == base:

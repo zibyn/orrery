@@ -1,5 +1,5 @@
 // Package objectstore is the Control Plane's S3-compatible object store client
-// (docs/spec/defaults.md "对象存储布局", ADR-0021). Nodes never touch it
+// (docs/spec/defaults.md "对象存储布局", the CAS model). Nodes never touch it
 // directly: they receive presigned URLs through the Presign RPC.
 package objectstore
 
@@ -83,7 +83,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 	}, nil
 }
 
-// CASKey is the owner-scoped content address (ADR-0021).
+// CASKey is the owner-scoped content address.
 func CASKey(ownerID, sha256hex string) string {
 	return "cas/" + ownerID + "/sha256/" + sha256hex
 }
@@ -94,7 +94,7 @@ func ManifestKey(ownerID, address string) string {
 }
 
 // PresignPutURL signs an upload with the declared checksum, so the store
-// rejects bytes that do not match it (ADR-0021).
+// rejects bytes that do not match it.
 func (s *Store) PresignPutURL(ctx context.Context, ownerID, sha256hex string) (string, error) {
 	raw, err := hex.DecodeString(sha256hex)
 	if err != nil || len(raw) != 32 {
@@ -142,7 +142,7 @@ func (s *Store) DeleteManifest(ctx context.Context, ownerID, address string) err
 }
 
 // DeleteCASObject removes one owner-scoped object. The GC deletes the object
-// before its row, so a crash in between retries cleanly (ADR-0012).
+// before its row, so a crash in between retries cleanly.
 func (s *Store) DeleteCASObject(ctx context.Context, ownerID, sha256hex string) error {
 	return s.delete(ctx, CASKey(ownerID, sha256hex))
 }

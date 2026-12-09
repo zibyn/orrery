@@ -61,7 +61,7 @@ export const Route = createFileRoute('/_authed/admin/users')({
 })
 
 // People come from Polaris and machine Users from `orrery-server user-token`
-// (ADR-0029), so the console only lists, sets quotas and deletes.
+// so the console only lists, sets quotas and deletes.
 function UsersPage() {
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { user: me } = Route.useRouteContext()

@@ -41,7 +41,7 @@ export function buildExecPollInterval(state: ExecState | undefined): number | fa
   return state === 'pending' ? LIST_INTERVAL_MS : false
 }
 
-// Platform Snapshots come only from deployment configuration (ADR-0021), so
+// Platform Snapshots come only from deployment configuration, so
 // the console shows write controls only on owned Snapshots.
 export function snapshotIsWritable(snapshot: Snapshot | undefined): boolean {
   return !!snapshot && snapshot.owner_id !== null

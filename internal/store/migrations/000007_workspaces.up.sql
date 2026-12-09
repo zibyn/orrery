@@ -1,7 +1,7 @@
 -- M1 ticket #59: persistent Workspaces, Workspace Attachments and Idle Stop.
 
 -- The Attachment row is released on stop, so the Sandbox remembers which
--- Workspace and mode it mounts across stops (ADR-0018).
+-- Workspace and mode it mounts across stops.
 ALTER TABLE sandboxes
     ADD COLUMN workspace_id uuid REFERENCES workspaces (id) ON DELETE RESTRICT,
     ADD COLUMN workspace_mode text NOT NULL DEFAULT 'rw'

@@ -19,7 +19,7 @@ type readLinkFS interface {
 
 // Walk builds a normalized Manifest for the tree rooted at base inside fsys.
 // Symlinks are recorded and never followed, empty directories and the
-// executable bit survive, and devices/FIFOs/sockets are rejected (ADR-0012).
+// executable bit survive, and devices/FIFOs/sockets are rejected.
 // When base is a directory the directory itself is not an entry; a file or
 // symlink base is published under its own name. Files over BlockSize get
 // Blocks. objects maps each object digest (file or block) to the bytes an

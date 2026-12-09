@@ -50,7 +50,7 @@ func TestAdmissionQueueAndDeadline(t *testing.T) {
 	setSandboxQuota(t, admin, before.Sandboxes.Used+2)
 
 	// On a GPU Node, GPU-less Sandboxes share only the quarter of the CPU the
-	// per-GPU shares leave (ADR-0015).
+	// per-GPU shares leave.
 	fill := cores
 	if len(node.GPUs) > 0 {
 		fill = cores / 4

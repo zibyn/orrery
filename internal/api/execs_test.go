@@ -37,7 +37,7 @@ func TestValidExecCwd(t *testing.T) {
 
 // An Exec's own secrets name the Sandbox owner's Secrets, resolve once at
 // creation, and override the Sandbox's of the same name in StartExec
-// (api.md §4, ADR-0032).
+// (api.md §4).
 func TestCreateExecSecrets(t *testing.T) {
 	dsn := os.Getenv("ORRERY_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -210,7 +210,7 @@ func TestCreateExecSecrets(t *testing.T) {
 
 	// The owner's Secrets reach whoever creates the Exec, so its creation is
 	// audited with the caller, the owner and the Secret names, never a value
-	// (ADR-0013). Concurrent requests with one key are one Exec: the others
+	// Concurrent requests with one key are one Exec: the others
 	// replay it, through the lookup or the insert's conflict, and write nothing.
 	t.Run("audit", func(t *testing.T) {
 		putSecret("audit-tok", "audit-value")

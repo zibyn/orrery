@@ -1,5 +1,5 @@
 # The Web and Go stages run on the build platform and cross-compile, so a
-# multi-arch build emulates only the final stage (ADR-0023).
+# multi-arch build emulates only the final stage.
 FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /web
 RUN npm install -g pnpm@12.4.2

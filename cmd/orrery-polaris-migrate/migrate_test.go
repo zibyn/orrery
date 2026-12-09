@@ -23,7 +23,7 @@ import (
 
 const hash = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA"
 
-// preSwitchVersion is the last migration before ADR-0029 drops login_type and
+// preSwitchVersion is the last migration before Polaris drops login_type and
 // password_hash: the script only ever runs against that schema.
 const preSwitchVersion = 26
 

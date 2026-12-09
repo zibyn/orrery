@@ -546,7 +546,7 @@ func (r *Runtime) handleArchivePut(w http.ResponseWriter, req *http.Request) {
 var errTooLarge = errors.New("file exceeds 5 GiB")
 
 // writeAtomic writes to a temporary file in the target's directory and renames
-// it into place, so readers never observe a half-written file (ADR-0018,
+// it into place, so readers never observe a half-written file (the tunnel model,
 // file-transfer-mechanics-and-path-safety.md §9).
 //
 // ponytail: a crash between create and rename can leave a .orrery-tmp-* file;

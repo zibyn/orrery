@@ -23,7 +23,7 @@ func writeConfigYAML(t *testing.T, body string) string {
 	return path
 }
 
-// testOIDCYAML is the required oidc block (ADR-0029); every loadable file needs it.
+// testOIDCYAML is the required oidc block; every loadable file needs it.
 const testOIDCYAML = "oidc: {issuer_url: https://idp.test, client_id: c, client_secret: s, audience: api://orrery, webhook_secret: w}\n"
 
 // setTestOIDCEnv sets the environment-only equivalent of testOIDCYAML.
@@ -40,7 +40,7 @@ func setTestOIDCEnv(t *testing.T) {
 	t.Setenv("ORRERY_OIDC_WEBHOOK_SECRET", "w")
 }
 
-// ADR-0029: Polaris is the only login, so every oidc key is required, and the
+// Polaris: Polaris is the only login, so every oidc key is required, and the
 // signup policy that moved to Polaris fails loudly instead of being ignored.
 func TestLoadConfigYAMLRequiresPolaris(t *testing.T) {
 	base := "database: {host: h, user: u, password: p, name: n}\ns3: {secret_key: s}\n"

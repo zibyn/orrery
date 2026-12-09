@@ -16,7 +16,7 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// Snapshot import (api.md §3, ADR-0021). The Control Plane copies a whole
+// Snapshot import (api.md §3). The Control Plane copies a whole
 // index into the platform registry while keeping its digest; the copy runs
 // in-process, so a restart turns a still-building import into a failed one.
 
@@ -239,7 +239,7 @@ func (s *Server) handleDeleteSnapshot(w http.ResponseWriter, r *http.Request, p 
 		s.internal(w, "delete Snapshot", err)
 		return
 	}
-	// Versions stay until #90's GC finds them unreferenced (ADR-0012).
+	// Versions stay until #90's GC finds them unreferenced.
 	s.audit(r.Context(), p, "snapshot.delete", "snapshot", snap.ID.String(), map[string]any{"name": snap.Name})
 	writeJSON(w, http.StatusAccepted, snapshotToDTO(deleted))
 }

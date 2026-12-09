@@ -15,13 +15,13 @@ import (
 )
 
 // recordSandboxObserved applies what the Agent saw with the generation fence:
-// an observation from an older generation is dropped (ADR-0015).
+// an observation from an older generation is dropped.
 func (n *nodeService) recordSandboxObserved(ctx context.Context, nodeID uuid.UUID, obs *nodev1.SandboxObserved) {
 	id, err := uuid.Parse(obs.SandboxId)
 	if err != nil {
 		return
 	}
-	// Only the Node the Sandbox is bound to may report on it (ADR-0010).
+	// Only the Node the Sandbox is bound to may report on it.
 	sb, err := n.s.q.GetSandbox(ctx, id)
 	if err != nil || sb.NodeID == nil || *sb.NodeID != nodeID {
 		return

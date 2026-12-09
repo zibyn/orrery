@@ -40,7 +40,7 @@ import { useLocale } from '@/lib/i18n'
 import { m } from '@/paraglide/messages'
 
 // Every page under _authed needs a Session. A 401 sends the browser to the
-// login page with the current location as ?return= (ADR-0020).
+// login page with the current location as ?return=.
 export const Route = createFileRoute('/_authed')({
   beforeLoad: async ({ context, location }) => {
     try {

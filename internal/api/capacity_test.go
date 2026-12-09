@@ -7,7 +7,7 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// The pools on GET /capacity are the ones admission enforces (ADR-0015): when a
+// The pools on GET /capacity are the ones admission enforces: when a
 // pool shows nothing left, the matching admits check refuses one more unit.
 func TestCapacityPools(t *testing.T) {
 	const gib = int64(1) << 30

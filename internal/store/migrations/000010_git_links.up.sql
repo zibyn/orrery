@@ -1,4 +1,4 @@
--- M3 ticket #79: Git Account Links, stored encrypted (ADR-0013, schema.md).
+-- M3 ticket #79: Git Account Links, stored encrypted (schema.md).
 
 CREATE TABLE git_links (
     user_id          uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,

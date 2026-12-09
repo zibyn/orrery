@@ -77,7 +77,7 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 const commitSandboxMinor = 8
 
 // commitCapable reports whether a Node's Agent understands CommitSandbox; an
-// older one would ignore it and commit_pending would never clear (ADR-0014).
+// older one would ignore it and commit_pending would never clear.
 func commitCapable(node store.Node) bool {
 	return node.ProtoMinor != nil && *node.ProtoMinor >= commitSandboxMinor
 }

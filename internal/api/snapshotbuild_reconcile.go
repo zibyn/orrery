@@ -20,7 +20,7 @@ import (
 
 // builds derives BuildSnapshot and build cleanup from snapshot_versions. It is
 // the build counterpart of the execs sweep: the desired-state tables are the
-// queue (ADR-0014).
+// queue.
 func (r *reconciler) builds(ctx context.Context) {
 	rows, err := r.s.q.ListBuildRuns(ctx)
 	if err != nil {

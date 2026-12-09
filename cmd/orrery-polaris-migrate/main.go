@@ -1,5 +1,5 @@
 // Command orrery-polaris-migrate links an existing deployment's Users to
-// Polaris before Orrery switches to it (ADR-0029). It is one-off and safe to
+// Polaris before Orrery switches to it. It is one-off and safe to
 // rerun; see docs/polaris-migration.md.
 package main
 

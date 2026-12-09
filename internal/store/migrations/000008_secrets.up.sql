@@ -1,4 +1,4 @@
--- M3 ticket #74: caller Secrets, stored encrypted (ADR-0013, ADR-0017).
+-- M3 ticket #74: caller Secrets, stored encrypted.
 
 CREATE TABLE secrets (
     id         uuid PRIMARY KEY,

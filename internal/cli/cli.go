@@ -16,7 +16,7 @@ import (
 	orreryclient "github.com/zibyn/orrery/client"
 )
 
-// The external CLI speaks only the public REST API (ADR-0017).
+// The external CLI speaks only the public REST API.
 type fileConfig struct {
 	APIURL string `json:"api_url"`
 	Token  string `json:"token"`
@@ -179,7 +179,7 @@ examples:
 `)
 }
 
-// runLogin gets the CLI a named API Token through a device login (ADR-0033):
+// runLogin gets the CLI a named API Token through a device login:
 // it prints a console link and a short code, the User approves it in any
 // browser, and the CLI polls until the server hands over the token. It never
 // opens a browser itself, since the CLI usually runs on a remote machine.

@@ -423,7 +423,7 @@ func (s *Server) handleCreateResourceVersion(w http.ResponseWriter, r *http.Requ
 
 	// Verify every object with HeadObject in checksum mode. A version is
 	// published only when all of them exist with the declared digest
-	// (ADR-0012).
+	//
 	validated := make([]string, 0, len(manifest.FileObjects(m)))
 	for _, object := range manifest.FileObjects(m) {
 		validated = append(validated, object.SHA256)
@@ -480,7 +480,7 @@ func (s *Server) handleCreateResourceVersion(w http.ResponseWriter, r *http.Requ
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.q.WithTx(tx)
-	// Serialize pointer moves of one Resource (ADR-0012), and re-check under
+	// Serialize pointer moves of one Resource, and re-check under
 	// the lock that a concurrent DELETE has not tombstoned it since the read.
 	if _, err := q.LockResource(ctx, resource.ID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

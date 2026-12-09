@@ -1,20 +1,20 @@
 # 公开 REST API
 
-REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径、错误码和约定；逐字段的 OpenAPI 文档由代码生成，以本文为准。数字默认值以 `defaults.md` 为准。
+REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和约定；逐字段的 OpenAPI 文档由代码生成，以本文为准。数字默认值以 `defaults.md` 为准。
 
 ## 1. 约定
 
 - **前缀**：`/api/v1`。`api` 监听面上另有 `/metrics`（`admin`）、端口转发子域名（§6）和 `/` 下的 Web 控制台（§8）。
 - **ID**：服务端生成的 UUIDv7，不带类型前缀。Sandbox 的 `name` 每个 User 内唯一，只用于过滤，不进路径。
-- **认证**：`Authorization: Bearer <token>`，或者浏览器的 Session cookie。API Token 形如 `orr_<id>_<secret>`；服务端按 id 取行，比较 secret 的哈希（`schema.md`）。前缀便于 secret scanning。User 在 Polaris 被停用（`disabled_at` 非空）期间，它的 Session 和 API Token 都按 `401` 拒绝（ADR-0029）。
-- **Session cookie**：`orrery_session; HttpOnly; Secure; SameSite=Lax; Path=/`，不带 `Domain`，端口转发子域名收不到。值的格式同 API Token，对应 `api_tokens` 里 `kind=session` 的一行。cookie 与 Bearer 等价；用 cookie 认证时，非安全方法要过 `http.CrossOriginProtection`，WebSocket 升级要求 `Origin` 等于 `api` 自己的源（ADR-0020）。
+- **认证**：`Authorization: Bearer <token>`，或者浏览器的 Session cookie。API Token 形如 `orr_<id>_<secret>`；服务端按 id 取行，比较 secret 的哈希（`schema.md`）。前缀便于 secret scanning。User 在 Polaris 被停用（`disabled_at` 非空）期间，它的 Session 和 API Token 都按 `401` 拒绝。
+- **Session cookie**：`orrery_session; HttpOnly; Secure; SameSite=Lax; Path=/`，不带 `Domain`，端口转发子域名收不到。值的格式同 API Token，对应 `api_tokens` 里 `kind=session` 的一行。cookie 与 Bearer 等价；用 cookie 认证时，非安全方法要过 `http.CrossOriginProtection`，WebSocket 升级要求 `Origin` 等于 `api` 自己的源。
 - **Scope**：`read_only` 只能 `GET`，也不能 attach PTY（`GET /execs/{id}/pty`）或开端口隧道（`GET /sandboxes/{id}/ports/{port}/tunnel`）：这两个 WebSocket 会写入 Sandbox；`user` 能操作自己的资源；`admin` 另能调用标 **admin** 的接口。Session 的 scope 是 `user`，admin User 是 `admin`；Session 的 admin 权限始终随 User 当前的 admin 状态，不受创建时 scope 限制。
 - **存在性**：非 owner 访问别人的资源一律 `404 not_found`，不透露是否存在。`admin` 可读写所有资源。
 - **创建**返回 `201` 和初始状态的资源；**动作**（`POST /{资源}/{id}/{动词}`）返回 `202` 和当前资源；删除用 `DELETE`，返回 `202`，资源进入 `deleting`。
 - **幂等**：创建接口接受 `Idempotency-Key` 请求头，按 (User, 接口, key) 唯一（接口含路径参数，所以沙箱下的创建按 (Sandbox, key) 唯一），重复请求返回已有资源，不比较请求体；key 保留 24 小时。例外是 `POST /enrollment-packets`：响应里的 secret 只存哈希，重试拿不回旧值，只能新发一个，所以不读该头。
 - **等待**：`GET /sandboxes/{id}?wait_for=<state>` 最多挂起 60 秒，到期返回当前状态，不报错。`wait_for=committed` 等的是 `commit_pending` 变为假。
 - **分页**：`?limit=`（默认 50，上限 200）和不透明的 `?cursor=`；响应 `{items, next_cursor}`。
-- **条件更新**：`If-Match` 只用于移动 Resource 的 current 指针（ADR-0012）。
+- **条件更新**：`If-Match` 只用于移动 Resource 的 current 指针。
 
 ## 2. 错误
 
@@ -46,7 +46,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /users` · `GET /users/{id}` · `PATCH /users/{id}` · `DELETE /users/{id}` | **admin**。User 带 `machine`：没有 Polaris 身份的 Machine User 为 `true`。`PATCH` 只改 `{name?, email?}`；admin 身份来自 Polaris 的 `orrery:admin`，Machine User 的来自 `user-token --admin`。API 不能建 User：人在首次 Polaris 登录时建号，Machine User 只由服务器上的 `orrery-server user-token --name` 建（ADR-0029）。第一个 admin 用 `user-token --sub` 或 `--name --admin` 拿 token |
+| `GET /users` · `GET /users/{id}` · `PATCH /users/{id}` · `DELETE /users/{id}` | **admin**。User 带 `machine`：没有 Polaris 身份的 Machine User 为 `true`。`PATCH` 只改 `{name?, email?}`；admin 身份来自 Polaris 的 `orrery:admin`，Machine User 的来自 `user-token --admin`。API 不能建 User：人在首次 Polaris 登录时建号，Machine User 只由服务器上的 `orrery-server user-token --name` 建。第一个 admin 用 `user-token --sub` 或 `--name --admin` 拿 token |
 | `PUT /users/{id}/quota` | **admin**。`{gpus, sandboxes}` |
 | `GET /users/me` · `GET /users/me/quota` | quota 返回上限与当前用量 |
 | `POST /users/me/tokens` · `GET /users/me/tokens` · `DELETE /users/me/tokens/{id}` | `{name, scope, expires_at?}`；`scope: admin` 只能由有 admin 权限的凭据（admin User 的 Session 或 `admin` scope 的 token）申请；明文只在创建响应里出现一次；列表带 `kind`（`token`/`session`）和 `last_used_at`，发起请求的那个凭据带 `current: true`，Session 也能单独吊销 |
@@ -56,16 +56,16 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 | 方法与路径 | 说明 |
 |---|---|
 | `DELETE /sessions/current` | 退出登录，删掉当前 Session |
-| `POST /cli-logins` | 不需要认证，`orrery login` 调用（ADR-0033）。返回 `{device_code, user_code, verification_uri, expires_in, interval}`：`device_code` 是密钥，只用来轮询；`user_code` 是 8 个辅音字母 `XXXX-XXXX`；`verification_uri` 是控制台的 `/cli-auth`，CLI 打印它加 `?code=<user_code>`，不打开浏览器。未过期的登录超过上限（`defaults.md`）时返回 `429` |
+| `POST /cli-logins` | 不需要认证，`orrery login` 调用。返回 `{device_code, user_code, verification_uri, expires_in, interval}`：`device_code` 是密钥，只用来轮询；`user_code` 是 8 个辅音字母 `XXXX-XXXX`；`verification_uri` 是控制台的 `/cli-auth`，CLI 打印它加 `?code=<user_code>`，不打开浏览器。未过期的登录超过上限（`defaults.md`）时返回 `429` |
 | `POST /cli-logins/approve` | 需要登录。`{user_code}`，大小写、空格和 `-` 不计。把未过期、未授权的登录记到调用方 User 名下，返回 `204`；没有这样的登录返回 `404`。只做标记，不生成 token |
 | `POST /cli-logins/token` | 不需要认证，CLI 每 `interval` 秒调一次。`{device_code}`：未授权返回 `{status: "pending"}`；已授权时在这次请求里给授权的 User 生成一个 `user` scope 的命名 API Token，删除这次登录，返回 `{status: "approved", token}`，只返回这一次；过期、不存在或已领取返回 `404` |
 | `GET /oidc/login?return=` | 302 到 IdP（authorization code + PKCE），`state` 和 verifier 存在 HttpOnly cookie 里 |
-| `GET /oidc/account` | 302 到 Polaris 账号中心 `{issuer}/account?client_id=`，控制台的「编辑资料」链接指向这里（ADR-0029） |
-| `GET /oidc/callback` | 只按 (`issuer`, `sub`) 匹配 User，匹配不到就建号，用部署默认 Quota（ADR-0029）。每次登录都从 claims 复制 name 和 email：name 被占用时用 `sub` 消歧，email 被占用时保留已存的值。用 `oidc.audience` 校验 code exchange 拿到的 access token，`entitlements` 含 `orrery:admin` 就设 `is_admin`，否则清掉；access token 无效或 audience 不对时 `400`。Session 记下 ID token 的 `sid`。已停用的 User 返回 `403`，不发 Session。成功后设 Session cookie 并 302 回 `return` |
-| `POST /polaris/backchannel-logout` | 不需要认证，Polaris 调用（ADR-0029）。表单字段 `logout_token`，用 Polaris Go SDK 校验（`aud` = `oidc.client_id`），删掉 `sid` 与之相同的所有 Session，同一 User 的其他 Session 和 API Token 不受影响。没有匹配的 Session 也返回 `200`；token 无效、过期、audience 不对或未签名时 `400`；Polaris discovery 失败时 `503 unavailable`，Polaris 会重试 |
-| `POST /polaris/webhook` | Polaris 的 User 事件（ADR-0029）。按 Standard Webhooks 校验 `webhook-id`、`webhook-timestamp`、`webhook-signature`（HMAC-SHA256，密钥为 `oidc.webhook_secret`，`whsec_` 前缀后是 base64，否则按原字节），时间戳偏差超过 5 分钟或签名不符返回 `401`。按 (`oidc.issuer_url`, `data.sub`) 找 User：`user.disabled` 设 `disabled_at`，`user.enabled` 清掉，`user.deleted` 逻辑删除，`user.updated` 的 `changed` 含 `roles` 时清掉 `is_admin`（下次登录重新判定）。每个应用的事件写审计记录。未知 `sub`、未知类型、比已应用事件更早的事件、Machine User 一律 `204` 并忽略；Polaris 会重试任何非 2xx。已应用过的 `webhook-id`（Polaris 重试时不变）再次送达时 `204` 且不改任何东西，不写审计、不动 `updated_at`。事件时间只到秒且投递乱序：同一秒的事件照常应用，但 `user.enabled` 不会撤销同一秒的 `user.disabled`，无论谁先到（fail closed）。每个事件（含 `user.deleted` 的逻辑删除）在一个事务里应用，失败不留痕迹，重试会重新应用 |
+| `GET /oidc/account` | 302 到 Polaris 账号中心 `{issuer}/account?client_id=`，控制台的「编辑资料」链接指向这里 |
+| `GET /oidc/callback` | 只按 (`issuer`, `sub`) 匹配 User，匹配不到就建号，用部署默认 Quota。每次登录都从 claims 复制 name 和 email：name 被占用时用 `sub` 消歧，email 被占用时保留已存的值。用 `oidc.audience` 校验 code exchange 拿到的 access token，`entitlements` 含 `orrery:admin` 就设 `is_admin`，否则清掉；access token 无效或 audience 不对时 `400`。Session 记下 ID token 的 `sid`。已停用的 User 返回 `403`，不发 Session。成功后设 Session cookie 并 302 回 `return` |
+| `POST /polaris/backchannel-logout` | 不需要认证，Polaris 调用。表单字段 `logout_token`，用 Polaris Go SDK 校验（`aud` = `oidc.client_id`），删掉 `sid` 与之相同的所有 Session，同一 User 的其他 Session 和 API Token 不受影响。没有匹配的 Session 也返回 `200`；token 无效、过期、audience 不对或未签名时 `400`；Polaris discovery 失败时 `503 unavailable`，Polaris 会重试 |
+| `POST /polaris/webhook` | Polaris 的 User 事件。按 Standard Webhooks 校验 `webhook-id`、`webhook-timestamp`、`webhook-signature`（HMAC-SHA256，密钥为 `oidc.webhook_secret`，`whsec_` 前缀后是 base64，否则按原字节），时间戳偏差超过 5 分钟或签名不符返回 `401`。按 (`oidc.issuer_url`, `data.sub`) 找 User：`user.disabled` 设 `disabled_at`，`user.enabled` 清掉，`user.deleted` 逻辑删除，`user.updated` 的 `changed` 含 `roles` 时清掉 `is_admin`（下次登录重新判定）。每个应用的事件写审计记录。未知 `sub`、未知类型、比已应用事件更早的事件、Machine User 一律 `204` 并忽略；Polaris 会重试任何非 2xx。已应用过的 `webhook-id`（Polaris 重试时不变）再次送达时 `204` 且不改任何东西，不写审计、不动 `updated_at`。事件时间只到秒且投递乱序：同一秒的事件照常应用，但 `user.enabled` 不会撤销同一秒的 `user.disabled`，无论谁先到（fail closed）。每个事件（含 `user.deleted` 的逻辑删除）在一个事务里应用，失败不留痕迹，重试会重新应用 |
 
-**Volume**（ADR-0031）
+**Volume**
 
 | 方法与路径 | 说明 |
 |---|---|
@@ -85,7 +85,7 @@ REST/OpenAPI 是唯一语义权威（ADR-0015）。本文锁定资源、路径�
 | `GET /sandboxes` | 过滤：`owner`（admin）、`state`、`label`、`node`、`has_gpu` |
 | `GET /sandboxes/{id}` | 支持 `?wait_for=` |
 | `DELETE /sandboxes/{id}` | 先取消正在跑的 Exec，再删除；它的 Generation 和上次运行它的 Node 上的缓存一并删除（`DropSandboxDisk`），持有的卷随之释放 |
-| `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（ADR-0012、`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
+| `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
 | `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`；它所在 Node 的 Agent 协议 minor 低于 8（不认识 `CommitSandbox`）时也返回 `409`，detail 说明须先升级这台 Node 的 Agent，`commit_requested` 不增加（`node-protocol.md`）。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
 | `POST /sandboxes/{id}/start` · `POST /sandboxes/{id}/stop` | `start` 重新进入 `pending` |
 | `POST /sandboxes/{id}/execs` · `GET /sandboxes/{id}/execs` | 见 §4 |
@@ -107,9 +107,9 @@ egress?: {mode: open|none|allowlist, allow?: [CIDR[:port]]}   # 不写等于 {mo
 links?: {from: [sandbox_id], ports?: [port]}   # Sandbox Link：允许哪些自己的 Sandbox 连进来；写了就只有这些来源能连进来。不写时没有入站链，别的 Node 上的 Sandbox 经 Mesh 连不进来，同一 Node 上的连不连得进来取决于运维是否在 Egress Rules 的 `deny` 里列了 Sandbox 子网（`defaults.md`，`runtime.md` §13）
 ```
 
-Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装的包、`/workspace` 里的文件）跨 stop 和 start 保留，删除 Sandbox 时才删；停止时提交为 Generation，之后可以在任意可行的 Node 上启动（ADR-0031，`runtime.md` §16）。`/workspace` 是普通目录，是 Exec 的默认 cwd。
+Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装的包、`/workspace` 里的文件）跨 stop 和 start 保留，删除 Sandbox 时才删；停止时提交为 Generation，之后可以在任意可行的 Node 上启动（Volumes，`runtime.md` §16）。`/workspace` 是普通目录，是 Exec 的默认 cwd。
 
-`volumes`（ADR-0031）：
+`volumes`：
 
 - `path` 是绝对路径，规范化后不能是 `/`，不能落在 `/resources`、`/proc`、`/sys`、`/dev`、`/.orrery` 之下，彼此不能互相包含；可以是 `/workspace`，这时卷盖住根文件系统里的 `/workspace`。不合规返回 `400`。
 - 一个卷同一时间只被一个 Sandbox 持有，总是读写：从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时卷被别人持有返回 `409`。没有只读挂载：要共享，就把卷 publish 成 Resource 再挂载。
@@ -117,14 +117,14 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`links`（不写时不返回）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
 
-`runtime`（ADR-0009）：
+`runtime`：
 
-- `container` 只放到 containerd Node 上（runc 和 runsc 都算），`local` 只放到 Local Node 上；重启后仍作为准入约束。Isolation Runtime 不能在请求里选；要全部跑在 gVisor 下，就只注册 runsc Node（ADR-0026）。
+- `container` 只放到 containerd Node 上（runc 和 runsc 都算），`local` 只放到 Local Node 上；重启后仍作为准入约束。Isolation Runtime 不能在请求里选；要全部跑在 gVisor 下，就只注册 runsc Node。
 - `local` 带了 `snapshot` 或 `resources` 时返回 `422 unsupported`。
-- Local 上没有 `/workspace`：cwd 是 Sandbox 工作目录在宿主上的路径，也写在环境变量 `ORRERY_WORKSPACE` 里；Exec 的 `cwd` 相对于这个路径，停止后保留的只有这个目录。卷不挂到 `path`，而是 `ORRERY_VOLUMES` 指向的目录下每个卷名一个子目录。同样没有 `/resources`：`ORRERY_RESOURCES` 指向一个目录，其中每个 `<mount>` 是一个只读的 Resource 版本（ADR-0030）。
+- Local 上没有 `/workspace`：cwd 是 Sandbox 工作目录在宿主上的路径，也写在环境变量 `ORRERY_WORKSPACE` 里；Exec 的 `cwd` 相对于这个路径，停止后保留的只有这个目录。卷不挂到 `path`，而是 `ORRERY_VOLUMES` 指向的目录下每个卷名一个子目录。同样没有 `/resources`：`ORRERY_RESOURCES` 指向一个目录，其中每个 `<mount>` 是一个只读的 Resource 版本。
 - Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之间没有隔离（文件、信号、loopback 端口都互通），只给可信的内部用户用。GPU 可见性为 `best_effort` 时也接受。
 
-`egress`（ADR-0026）：
+`egress`：
 
 - 它是调用方的 Egress Mode，只能在 Egress Rules 允许的范围内再收窄。实际生效的 Egress Policy 按 Egress Rules `allow` → Egress Rules `deny` → Mode 的顺序求出（`runtime.md` §13）；Rules 的 `allow` 对 `none` 和 `allowlist` 也生效。
 - `open`：Rules 之外全部放行。`none`：Rules `allow` 之外全部丢弃。`allowlist`：Rules 之外只放行 `allow` 所列条目。
@@ -132,13 +132,13 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 - 创建后不可改，存在 Sandbox 上，每次 start 原样重新应用。Egress Rules 变了，只影响此后创建或 start 的 Sandbox。
 - `mode` 不是 `open` 时，只放到 `egress_policy` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 就返回 `422 unsupported`。`runtime: local` 带这样的 `egress` 同样是 `422 unsupported`。`open` 不约束放置。
 
-`links`（ADR-0027）：
+`links`：
 
 - 声明在**被连接的一方**（目标）上：`from` 里的 Sandbox 可以连目标的 `ports`；不写 `ports` 表示所有 TCP 和 UDP 端口。来源和目标在同一 Node 或不同 Node 都行，跨 Node 时走 Node Mesh。
 - 这一对之间的流量不受来源的 Egress Mode 和运维的 Egress Rules 约束；双方其余的流量照旧受各自 Egress Policy 约束。目标收到的其他一切连接（包括 Node 自己的进程）都被丢弃。
 - 校验：`from` 非空，每个 id 都必须是调用方自己的、未删除的 Sandbox，否则 `400 invalid_request`（别人的 Sandbox 与不存在同样处理）；来源是 `runtime: local` 时 `422 unsupported`；`ports` 每项 1–65535；`from` 和 `ports` 的项数上限见 `defaults.md`。
 - 创建后不可改。来源被删除后，那一项就不再匹配任何地址。
-- 只放到 `sandbox_links` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 返回 `422 unsupported`，`runtime: local` 带 `links` 同样是 `422 unsupported`。放置时目标只考虑与每个已放置来源的 Node 相同或有 Mesh 通路的 Node；反过来，来源晚于目标放置时，也只考虑与每个已放置目标的 Node 相同或有通路的 Node（`runtime.md` §15）。候选之中优先已放置的另一端所在的 Node。还在 `pending` 的另一端不约束放置；重新启动的 Sandbox 和新建的一样按这条规则放置（ADR-0031）。
+- 只放到 `sandbox_links` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 返回 `422 unsupported`，`runtime: local` 带 `links` 同样是 `422 unsupported`。放置时目标只考虑与每个已放置来源的 Node 相同或有 Mesh 通路的 Node；反过来，来源晚于目标放置时，也只考虑与每个已放置目标的 Node 相同或有通路的 Node（`runtime.md` §15）。候选之中优先已放置的另一端所在的 Node。还在 `pending` 的另一端不约束放置；重新启动的 Sandbox 和新建的一样按这条规则放置。
 - 地址不做 DNS，也不写 `/etc/hosts`：调用方用 `GET /sandboxes/{id}` 的 `address`，目标重启后要重新读。
 
 **Exec**：`GET /execs/{id}` · `POST /execs/{id}/cancel` · `GET /execs/{id}/output` · `GET /execs/{id}/pty`，见 §4。
@@ -154,16 +154,16 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 Node 的 `status_reason` 说明它为什么 `unavailable`：`heartbeat_stale`（心跳过期或从未上报）、`runtime_unhealthy`、`capability_missing`（缺少必需的 Runtime Capability）；其余状态时为 `null`。
 
-**容量**（ADR-0015）：`cpu`、`memory` 是 Resource Allocation，不是使用率，形如 `{gpu_pool: {total, allocated}, general_pool: {total, allocated}}`，划分与准入一致：`gpu_pool.total` = GPU 数 × 每卡份额，`general_pool.total` = 扣除宿主预留后的可分配量 − `gpu_pool.total`；`allocated` 分别是有 GPU、无 GPU 的 Sandbox 的 Allocation 之和。没有 GPU 的 Node `gpu_pool` 为 `null`，`general_pool` 即全部可分配量。CPU 单位是核，内存是字节。`disk` 是 `{total, free, watermark}`（字节、字节、比例），没有 `allocated`：磁盘按观测到的剩余空间与 watermark 把关。尚未上报硬件的 Node 这三项都是 `null`。
+**容量**：`cpu`、`memory` 是 Resource Allocation，不是使用率，形如 `{gpu_pool: {total, allocated}, general_pool: {total, allocated}}`，划分与准入一致：`gpu_pool.total` = GPU 数 × 每卡份额，`general_pool.total` = 扣除宿主预留后的可分配量 − `gpu_pool.total`；`allocated` 分别是有 GPU、无 GPU 的 Sandbox 的 Allocation 之和。没有 GPU 的 Node `gpu_pool` 为 `null`，`general_pool` 即全部可分配量。CPU 单位是核，内存是字节。`disk` 是 `{total, free, watermark}`（字节、字节、比例），没有 `allocated`：磁盘按观测到的剩余空间与 watermark 把关。尚未上报硬件的 Node 这三项都是 `null`。
 
 Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经在运行的不受影响。
 
-**宣告 lost**（ADR-0014）：
+**宣告 lost**：
 
 - Node 当前可达时返回 `409`。
 - 不可撤回：同时清空 Node Token 并置 `paused`。Agent 重连时收到 `UNAUTHENTICATED`，清掉本地身份；这台宿主只能作为新 Node 重新注册。
 - 级联在一个事务里完成：
-  - 这台 Node 上运行中、`stopping` 和已绑定到这台 Node 的 `pending` 的 Sandbox 变成 `stopped`，cause 为 `node_lost`，挂上 `changes_lost`，释放 Allocation、GPU 和卷的持有；之后 `start` 从各自的 head Generation 在别处启动（ADR-0031）。已经 `stopped` 的不受影响，它们的数据在 head Generation 里；`deleting` 的直接变成 `deleted`；
+  - 这台 Node 上运行中、`stopping` 和已绑定到这台 Node 的 `pending` 的 Sandbox 变成 `stopped`，cause 为 `node_lost`，挂上 `changes_lost`，释放 Allocation、GPU 和卷的持有；之后 `start` 从各自的 head Generation 在别处启动。已经 `stopped` 的不受影响，它们的数据在 head Generation 里；`deleting` 的直接变成 `deleted`；
   - 未结束的 Exec 以 `node_lost` 结束；
   - 进行中的构建变成 `failed/node_lost`；
   - 进行中的 publish：对应的 ResourceVersion 变成 `failed`，cause 为 `node_lost`。
@@ -184,10 +184,10 @@ Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经
 | `POST /resources/{id}/versions` | `{upload_id}`：对每个对象（文件或块）做 `HeadObject`（`ChecksumMode`），并按块列表算出大文件的 `sha256`；全部存在且一致就发布 `ready` 的 ResourceVersion 并移动 current 指针，否则 `409` 并列出问题对象 |
 | `GET /resources/{id}/versions` · `GET /resources/{id}/versions/{v}` | |
 | `GET /resources/{id}/versions/{v}/manifest` | 返回规范化的 manifest |
-| `POST /resources/{id}/versions/{v}/downloads` | `{sha256[], filename?}` → 预签名 GET。`sha256` 是对象的摘要：不超过 4 MiB 的文件，或大文件的块。`filename` 只能配一个 sha256，只用于整个是一个对象的文件，是单段名字，对象存储按它返回 `Content-Disposition: attachment`，浏览器存成这个名字而不是 sha256；tar 由 CLI 在本地拼装，Control Plane 不读内容（ADR-0012） |
+| `POST /resources/{id}/versions/{v}/downloads` | `{sha256[], filename?}` → 预签名 GET。`sha256` 是对象的摘要：不超过 4 MiB 的文件，或大文件的块。`filename` 只能配一个 sha256，只用于整个是一个对象的文件，是单段名字，对象存储按它返回 `Content-Disposition: attachment`，浏览器存成这个名字而不是 sha256；tar 由 CLI 在本地拼装，Control Plane 不读内容 |
 | `PUT /resources/{id}/current` | `{version}`，可带 `If-Match` |
 
-manifest 的条目是 `{path, type: file|dir|symlink, size?, sha256?, blocks?, executable?, target?}`：权限只记可执行位，空目录保留，最多 1,000,000 条。超过 4 MiB 的文件带 `blocks`：按 4 MiB 切分后各块的 sha256，按顺序排列，最后一块可以更短（ADR-0030）。这种文件的 `sha256` 由服务端按 `SHA-256("orrery-blocks-v1\n" ‖ 各块 32 字节原始摘要按序拼接)` 计算，客户端提交时不填。加前缀，是为了不与内容恰好等于这串摘要的小文件撞上。ADR-0030 之前发布的版本里，大文件没有 `blocks`，`sha256` 是整个文件的摘要。服务端规范化后，规范化 manifest 的 sha256 就是地址。publish 单个文件，得到只含这一个条目的树。
+manifest 的条目是 `{path, type: file|dir|symlink, size?, sha256?, blocks?, executable?, target?}`：权限只记可执行位，空目录保留，最多 1,000,000 条。超过 4 MiB 的文件带 `blocks`：按 4 MiB 切分后各块的 sha256，按顺序排列，最后一块可以更短。这种文件的 `sha256` 由服务端按 `SHA-256("orrery-blocks-v1\n" ‖ 各块 32 字节原始摘要按序拼接)` 计算，客户端提交时不填。加前缀，是为了不与内容恰好等于这串摘要的小文件撞上。之前发布的版本里，大文件没有 `blocks`，`sha256` 是整个文件的摘要。服务端规范化后，规范化 manifest 的 sha256 就是地址。publish 单个文件，得到只含这一个条目的树。
 
 ResourceVersion 的 `state`：`pending → ready | failed`，另有 `unavailable`（对象在对象存储上 404）。对象缺失时上传会再次为它签发 PUT，重新上传同样的内容即修复：之后任何一次发布校验通过该对象，引用它的 `unavailable` 版本复查后回到 `ready`。
 
@@ -206,7 +206,7 @@ ResourceVersion 的 `state`：`pending → ready | failed`，另有 `unavailable
 - **删除 Snapshot**：写墓碑；被引用的版本保留到最后一个引用消失，然后删掉 registry 里的 manifest。名字只在未删除的 Snapshot 间唯一。
 - **删除 SnapshotVersion**：写墓碑，返回 `202`，此后它不出现在 API 里。purge 删掉 registry 里的 manifest，再删这一行；同一 Snapshot 的其他版本仍用同一 digest 时保留 manifest。删除 manifest 失败时下一轮重试。
 - **平台 Snapshot**：来自部署配置的 `platform_snapshots`（`defaults.md`），出现在每个 User 的 `GET /snapshots` 里；对它增删改返回 `403`。
-- **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_snapshots` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像（ADR-0021）。
+- **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_snapshots` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像。
 - **build**：
   - `dockerfile` 是文本；没有默认构建上下文。
   - `contexts?: {name: resource[@version]}`，创建时解析为具体版本，作为命名上下文传入。
@@ -234,7 +234,7 @@ stdin?: string        # 一次性写入后关闭；PTY 模式下忽略
 pty?: {rows, cols}    # 带上就是 PTY 模式
 ```
 
-`secrets`（ADR-0032）：
+`secrets`：
 
 - 按名字引用 Sandbox owner 的 Secret，与请求者是谁无关。
 - 创建 Exec 时解析一次，值加密存在 Exec 上（`schema.md`），不进 `env` 和 `stdin`。之后改了 Secret，下一个 Exec 就拿到新值，Sandbox 不用重启。
@@ -245,7 +245,7 @@ pty?: {rows, cols}    # 带上就是 PTY 模式
 
 Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`pending`、`running`、`canceling`、`finished`）；`result: {cause, exit_code?, signal?}`；`log_truncated`。
 
-`cause` 的取值：`exited`、`canceled`、`timed_out`、`oom_killed`、`runtime_lost`、`node_lost`、`pty_idle`、`start_failed`。`start_failed` 表示命令从未开始，可以重试（ADR-0015）。在 runsc Node 上撞到内存上限，Exec 报 `oom_killed`，但也可能整个 Sandbox 随之停止（`stopped/runtime_lost`，runtime.md §9）。
+`cause` 的取值：`exited`、`canceled`、`timed_out`、`oom_killed`、`runtime_lost`、`node_lost`、`pty_idle`、`start_failed`。`start_failed` 表示命令从未开始，可以重试。在 runsc Node 上撞到内存上限，Exec 报 `oom_killed`，但也可能整个 Sandbox 随之停止（`stopped/runtime_lost`，runtime.md §9）。
 
 **输出**（仅限非 PTY）：`GET /execs/{id}/output?after=<offset>` 返回一页 `[{seq, stream, data, encoding?}]`。`offset` 是上一帧末尾在 Node 记录里的字节偏移（`seq + 5 + len(data)`，base64 帧按解码后的长度算）；首屏省略或传 `0`。`stream` 取 `stdout`、`stderr`、`truncated` 之一。`data` 是 UTF-8 文本，Exec Supervisor 只在字符边界上切分；遇到非法字节时，该帧带 `encoding: base64`。加 `&follow=true` 就升级为 WebSocket，推送同样的帧，Exec 结束后以一条 `{type: "result", ...}` 帧收尾。
 
@@ -253,7 +253,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 ## 5. 文件
 
-挂在 Sandbox 下，访问它自己的文件系统（ADR-0031）。路径参数 `path` 相对于 `/workspace`，以 `/` 开头时是根文件系统里的绝对路径（Local 上一律相对 Sandbox 工作目录的宿主路径）。卷和 Resource 的挂载点下不可访问（`400`）：卷用 `/volumes/{id}/files`，Resource 用 manifest 接口。前提条件：Sandbox 必须是 `ready`，否则 `409`；Node 不可达返回 `503`。
+挂在 Sandbox 下，访问它自己的文件系统。路径参数 `path` 相对于 `/workspace`，以 `/` 开头时是根文件系统里的绝对路径（Local 上一律相对 Sandbox 工作目录的宿主路径）。卷和 Resource 的挂载点下不可访问（`400`）：卷用 `/volumes/{id}/files`，Resource 用 manifest 接口。前提条件：Sandbox 必须是 `ready`，否则 `409`；Node 不可达返回 `503`。
 
 | 方法与路径 | 说明 |
 |---|---|
@@ -278,7 +278,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 ## 7. MCP Tool API
 
-工具集手写精选，不按 OpenAPI 生成；长时间跑的 Exec 用 handle 加轮询；没有 PTY 工具（ADR-0022）。
+工具集手写精选，不按 OpenAPI 生成；长时间跑的 Exec 用 handle 加轮询；没有 PTY 工具。
 
 **传输与认证**
 
@@ -371,7 +371,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 ## 8. Web 控制台
 
-独立源码，构建成静态文件后嵌进 `orrery-server`，由 `api` 监听面在 `/` 下提供，与 `/api/v1` 同源，不开 CORS。它只调用本文列出的接口，用 Session cookie 认证（ADR-0020）。范围以下面的页面清单为准，不追求与每个 operation 对等；清单外的操作用 CLI。
+独立源码，构建成静态文件后嵌进 `orrery-server`，由 `api` 监听面在 `/` 下提供，与 `/api/v1` 同源，不开 CORS。它只调用本文列出的接口，用 Session cookie 认证。范围以下面的页面清单为准，不追求与每个 operation 对等；清单外的操作用 CLI。
 
 技术栈与构建：
 
@@ -387,8 +387,8 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 | 页面 | 用到的接口 |
 |---|---|
-| 登录 `/login?return=` | `GET /oidc/login`，只有「使用 Polaris 登录」（ADR-0029） |
-| CLI 授权 `/cli-auth?code=` | `POST /cli-logins/approve`：页面预填 `code`，提示与终端核对，点「授权」才调用；打开或刷新页面不生成任何东西，token 不在页面上出现。不在侧边栏里，只由 `orrery login` 打印的链接进入（ADR-0033） |
+| 登录 `/login?return=` | `GET /oidc/login`，只有「使用 Polaris 登录」 |
+| CLI 授权 `/cli-auth?code=` | `POST /cli-logins/approve`：页面预填 `code`，提示与终端核对，点「授权」才调用；打开或刷新页面不生成任何东西，token 不在页面上出现。不在侧边栏里，只由 `orrery login` 打印的链接进入 |
 | Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。resources、secrets、labels 用 CLI |
 | Exec | `GET /sandboxes/{id}/execs`、`output?follow=true` 跟随、`POST /execs/{id}/cancel` |
 | 终端 | `POST /sandboxes/{id}/execs` 带 `pty`，argv 默认 `["/bin/sh", "-l"]`，可改；然后 `GET /execs/{id}/pty`。不提供非 PTY 的运行表单 |
@@ -403,7 +403,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 ## 9. SDK
 
-两个 SDK 都手写（ADR-0017）。
+两个 SDK 都手写。
 
 - **Go**：
   - 公开包 `github.com/zibyn/orrery/client`，用 `client.New(baseURL, token)` 创建。

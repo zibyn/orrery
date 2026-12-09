@@ -44,7 +44,7 @@ type NodeClient interface {
 	// ExecOutput is one stream per Exec: frames up, acknowledgements down.
 	ExecOutput(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[OutputBatch, OutputAck], error)
 	// Tunnel is a reverse-dialled raw byte stream, opened when Control sends
-	// OpenTunnel (ADR-0018).
+	// OpenTunnel.
 	Tunnel(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[TunnelFrame, TunnelFrame], error)
 	// Presign issues object store URLs for this Node (node-protocol.md
 	// "Presign"). It is authenticated by the Node Token.
@@ -55,7 +55,7 @@ type NodeClient interface {
 	SubmitManifest(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ManifestChunk, ManifestAck], error)
 	// SubmitGeneration streams the changed entries of a Sandbox's filesystem or
 	// a Volume and opens an upload; the reply lists the objects still missing
-	// (node-protocol.md "Generation 提交", ADR-0031).
+	// (node-protocol.md "Generation 提交", Volumes).
 	SubmitGeneration(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[GenerationChunk, GenerationAck], error)
 	// CommitGeneration verifies an upload's manifest and objects and advances
 	// the head Generation in one transaction.
@@ -180,7 +180,7 @@ type NodeServer interface {
 	// ExecOutput is one stream per Exec: frames up, acknowledgements down.
 	ExecOutput(grpc.BidiStreamingServer[OutputBatch, OutputAck]) error
 	// Tunnel is a reverse-dialled raw byte stream, opened when Control sends
-	// OpenTunnel (ADR-0018).
+	// OpenTunnel.
 	Tunnel(grpc.BidiStreamingServer[TunnelFrame, TunnelFrame]) error
 	// Presign issues object store URLs for this Node (node-protocol.md
 	// "Presign"). It is authenticated by the Node Token.
@@ -191,7 +191,7 @@ type NodeServer interface {
 	SubmitManifest(grpc.ClientStreamingServer[ManifestChunk, ManifestAck]) error
 	// SubmitGeneration streams the changed entries of a Sandbox's filesystem or
 	// a Volume and opens an upload; the reply lists the objects still missing
-	// (node-protocol.md "Generation 提交", ADR-0031).
+	// (node-protocol.md "Generation 提交", Volumes).
 	SubmitGeneration(grpc.ClientStreamingServer[GenerationChunk, GenerationAck]) error
 	// CommitGeneration verifies an upload's manifest and objects and advances
 	// the head Generation in one transaction.

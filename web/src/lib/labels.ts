@@ -98,7 +98,7 @@ export function runtimeLabel(runtime: string): string {
   return runtime
 }
 
-// A User is either linked to a Polaris identity or a machine User (ADR-0029).
+// A User is either linked to a Polaris identity or a machine User.
 export function identityLabel(user: { machine: boolean }): string {
   return user.machine ? m.identity_machine() : m.identity_polaris()
 }

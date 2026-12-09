@@ -1,5 +1,5 @@
 // Every request the console makes must stay on its own origin, except a
-// port-forward URL the Gateway hands out (api.md §8, ADR-0020). The Playwright
+// port-forward URL the Gateway hands out (api.md §8). The Playwright
 // suite imports this so the whitelist assertion and the module share one rule.
 export type ConsoleScope = {
   origin: string

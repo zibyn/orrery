@@ -20,7 +20,7 @@ func TestKeys(t *testing.T) {
 }
 
 // A presigned PUT must carry x-amz-checksum-sha256 as a signed header, so the
-// store rejects bytes that do not match (ADR-0021). This is checked offline:
+// store rejects bytes that do not match. This is checked offline:
 // presigning makes no request.
 func TestPresignPutSignsChecksum(t *testing.T) {
 	store, err := New(context.Background(), Config{

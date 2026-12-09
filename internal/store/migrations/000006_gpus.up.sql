@@ -1,4 +1,4 @@
--- M1 ticket #57: whole-GPU allocation (ADR-0015).
+-- M1 ticket #57: whole-GPU allocation.
 
 -- The Node's per-GPU CPU and memory share, recomputed from the heartbeat:
 -- (allocatable x 3/4) / card count (defaults.md).

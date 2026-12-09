@@ -31,7 +31,7 @@ export function assertConsoleScope(requests: string[]): void {
 
 // mintSession creates (or reuses) the machine User called username and mints a
 // Session for it with orrery-server user-token --session: e2e never runs
-// Polaris (ADR-0029).
+// Polaris.
 export function mintSession(username: string): string {
   const file = process.env.ORRERY_E2E_COMPOSE_FILE
   const project = process.env.ORRERY_E2E_COMPOSE_PROJECT

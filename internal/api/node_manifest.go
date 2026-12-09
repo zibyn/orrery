@@ -71,7 +71,7 @@ func (a *manifestAccumulator) finish() (manifest.Manifest, error) {
 
 // verifyObjects checks every object (whole file or block) with head, the
 // store's checksum-mode HeadObject, and lists those that are missing or hold
-// other bytes (ADR-0012, ADR-0030).
+// other bytes.
 func verifyObjects(objects []manifest.FileObject, head func(string) (string, error)) ([]badObject, error) {
 	bad := []badObject{}
 	for _, object := range objects {
@@ -231,7 +231,7 @@ func (n *nodeService) handlePublishCommandResult(ctx context.Context, node store
 		return
 	}
 
-	// Verify every object with HeadObject checksum mode (ADR-0012). Any error
+	// Verify every object with HeadObject checksum mode. Any error
 	// fails the version rather than leaving it stuck pending: the Reconciler
 	// would not redeliver a command the Node already reported.
 	if n.s.objects == nil || pending.Address == nil {
@@ -299,7 +299,7 @@ func (s *Server) finishPublish(ctx context.Context, versionID, resourceID, owner
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.q.WithTx(tx)
-	// Serialize pointer moves of one Resource (ADR-0012: last to become ready
+	// Serialize pointer moves of one Resource (the persistence model: last to become ready
 	// wins).
 	if _, err := q.LockResource(ctx, resourceID); err != nil {
 		s.log.Error("lock Resource for publish", "resource_id", resourceID, "error", err)

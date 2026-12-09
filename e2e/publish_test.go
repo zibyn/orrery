@@ -116,7 +116,7 @@ func writeExpectedTree(t *testing.T) string {
 }
 
 // TestPublishFromSandbox is the "publish-from-sandbox" acceptance scenario
-// (#87, ADR-0031): a ready Sandbox publishes a path of its filesystem; the
+// (#87): a ready Sandbox publishes a path of its filesystem; the
 // version becomes ready, moves the current pointer, and pulls back byte for
 // byte (including the executable bit, a symlink and an empty directory).
 func TestPublishFromSandbox(t *testing.T) {

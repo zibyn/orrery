@@ -1,5 +1,5 @@
 -- Polaris event times have second precision and deliveries are unordered
--- (ADR-0029). polaris_disabled_at is the time of the last user.disabled
+-- polaris_disabled_at is the time of the last user.disabled
 -- applied, so a user.enabled of the same second cannot undo it.
 ALTER TABLE users ADD COLUMN polaris_disabled_at timestamptz;
 

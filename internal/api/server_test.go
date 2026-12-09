@@ -20,7 +20,7 @@ func TestUnknownEndpointsReturnProblemJSON(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/nope"},
 		{http.MethodPost, "/api/v1/users/me/quota"},
-		// Polaris is the only identity provider (ADR-0029): no password login,
+		// Polaris is the only identity provider: no password login,
 		// no password changes, no admin-created Users.
 		{http.MethodPost, "/api/v1/sessions"},
 		{http.MethodPut, "/api/v1/users/me/password"},

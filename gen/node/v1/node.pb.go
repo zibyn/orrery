@@ -363,7 +363,7 @@ type ManifestEntry struct {
 	Executable bool   `protobuf:"varint,5,opt,name=executable,proto3" json:"executable,omitempty"`
 	Target     string `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`
 	// Block digests of a file over 4 MiB, in order; its sha256 is then empty
-	// and computed by the Control Plane (ADR-0030).
+	// and computed by the Control Plane.
 	Blocks        []string `protobuf:"bytes,7,rep,name=blocks,proto3" json:"blocks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -996,7 +996,7 @@ func (x *Hello) GetMesh() *Mesh {
 	return nil
 }
 
-// Mesh is this Node's place in the Node Mesh (ADR-0027).
+// Mesh is this Node's place in the Node Mesh.
 type Mesh struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Base64 WireGuard public key.
@@ -2865,7 +2865,7 @@ type CreateSandbox struct {
 	// name@sha256:... pinned image digest.
 	ImageDigest string  `protobuf:"bytes,4,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
 	Limits      *Limits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
-	// Whole cards, named by their platform UUID (ADR-0015). The Agent attaches
+	// Whole cards, named by their platform UUID. The Agent attaches
 	// them with CDI and fails a readback that does not show them (runtime.md §9).
 	GpuUuids []string `protobuf:"bytes,7,rep,name=gpu_uuids,json=gpuUuids,proto3" json:"gpu_uuids,omitempty"`
 	// Resource versions to fetch into the Node cache and mount read-only at
@@ -3471,7 +3471,7 @@ type StartExec struct {
 	TimeoutSeconds int64                  `protobuf:"varint,9,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
 	LogCap         int64                  `protobuf:"varint,10,opt,name=log_cap,json=logCap,proto3" json:"log_cap,omitempty"`
 	Stdin          []byte                 `protobuf:"bytes,11,opt,name=stdin,proto3" json:"stdin,omitempty"`
-	// Set for a PTY Exec; its output travels only over the tunnel (ADR-0017).
+	// Set for a PTY Exec; its output travels only over the tunnel.
 	Pty *PtySpec `protobuf:"bytes,12,opt,name=pty,proto3" json:"pty,omitempty"`
 	// PTY idle reap after the last Attachment detaches (defaults.md, 300 s).
 	PtyIdleSeconds int64 `protobuf:"varint,13,opt,name=pty_idle_seconds,json=ptyIdleSeconds,proto3" json:"pty_idle_seconds,omitempty"`
@@ -3865,7 +3865,7 @@ func (x *OutputAck) GetStoredSeq() int64 {
 type HelloAck struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Accepted bool                   `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	// Docker config.json auth document for the platform registry (ADR-0014);
+	// Docker config.json auth document for the platform registry;
 	// empty when the deployment has no registry.
 	RegistryCredential string `protobuf:"bytes,2,opt,name=registry_credential,json=registryCredential,proto3" json:"registry_credential,omitempty"`
 	// The deployment's Egress Rules, passed through as written (defaults.md

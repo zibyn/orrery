@@ -7,7 +7,7 @@ import (
 	orreryclient "github.com/zibyn/orrery/client"
 )
 
-// runNode is the admin Node lifecycle surface (api.md §3, ADR-0014).
+// runNode is the admin Node lifecycle surface (api.md §3).
 // declare-lost clears the Token and cascades; pause/resume is the placement
 // switch; delete requires a paused, drained Node and leaves a tombstone.
 func runNode(c *client, args []string, stderr io.Writer) error {

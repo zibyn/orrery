@@ -152,7 +152,7 @@ function AccountPage() {
         description={m.account_description({ name: user.name })}
         actions={
           <>
-            {/* Profile edits live in Polaris (ADR-0029); the server knows its URL. */}
+            {/* Profile edits live in Polaris; the server knows its URL. */}
             {!user.machine && (
               <a href="/api/v1/oidc/account" className={cn(buttonVariants({ variant: 'outline' }))}>
                 <UserPen data-icon="inline-start" />

@@ -14,7 +14,7 @@ func inspectSandboxRuntime(id string) ([]byte, error) {
 	return sandboxCommand("containers", "info", "orrery-"+id).CombinedOutput()
 }
 
-// ctrCommand is ctr against the Agent's own containerd (ADR-0028).
+// ctrCommand is ctr against the Agent's own containerd.
 // ORRERY_E2E_CTR replaces it whole with one executable, for example a wrapper
 // that runs ctr on the Node host over SSH.
 func ctrCommand() []string {

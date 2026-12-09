@@ -106,7 +106,7 @@ func TestUnhealthyRuntime(t *testing.T) {
 	waitForNodeReady(t, admin, offlineName)
 }
 
-// TestVersionGate is #93's "version-gate" scenario (ADR-0014): a newer minor
+// TestVersionGate is #93's "version-gate" scenario: a newer minor
 // and a different major are both refused with incompatible, and the refusal
 // does not cost the Agent its identity.
 func TestVersionGate(t *testing.T) {
@@ -148,7 +148,7 @@ func TestVersionGate(t *testing.T) {
 	}
 
 	// The same token still connects with a compatible Hello: an incompatible
-	// handshake never invalidates the Node identity (ADR-0014).
+	// handshake never invalidates the Node identity.
 	ack, err := rawHello(t, client, identity.NodeID, identity.NodeToken, nodeproto.Major, nodeproto.Minor)
 	if err != nil {
 		t.Fatalf("the identity was lost after an incompatible Hello: %v", err)
@@ -195,7 +195,7 @@ func sandboxContainerLabel(t *testing.T, sandboxID, key string) string {
 	return info.Labels[key]
 }
 
-// TestRetireNode is #94's "retire-node" scenario (#39, ADR-0014). There is no
+// TestRetireNode is #94's "retire-node" scenario (#39). There is no
 // eviction: a running Sandbox's data leaves a Node the way a caller moves data
 // — publish it to a Resource, restore it into a Sandbox on another Node. Only
 // a paused Node with no non-terminal Sandbox can be deleted; the row stays as
@@ -227,7 +227,7 @@ func TestRetireNode(t *testing.T) {
 		"printf 'retire me\\n' > /workspace/data.txt\nchmod -R a+rwX /workspace")
 
 	// A stopped Sandbox only prefers its Node and does not block deleting it
-	// (ADR-0031); it is stopped before the pause, which takes no restarts.
+	// it is stopped before the pause, which takes no restarts.
 	sbStopped := getSandbox(t, admin, createReadySandbox(t, admin, fmt.Sprintf("retire-stop-%d", suffix), 128<<20))
 	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sbStopped.ID+"/stop", admin, nil); status != http.StatusAccepted {
 		t.Fatalf("stop second Sandbox: %d %s", status, data)
@@ -235,7 +235,7 @@ func TestRetireNode(t *testing.T) {
 	waitForSandboxState(t, admin, sbStopped.ID, "stopped", 60*time.Second)
 
 	cli := newCLIRunner(t, admin)
-	// Pause and resume are the admin switch (ADR-0017). A paused Node takes no
+	// Pause and resume are the admin switch. A paused Node takes no
 	// new Sandbox but keeps running ones.
 	cli.run(t, "", "node", "pause", old.ID)
 	if got := getNode(t, admin, old.ID); got.Status != "paused" {

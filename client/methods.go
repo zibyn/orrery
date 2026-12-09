@@ -30,7 +30,7 @@ func (c *Client) Me(ctx context.Context) (*User, error) {
 	return &out, err
 }
 
-// StartCLILogin opens a device login (ADR-0033); it needs no token.
+// StartCLILogin opens a device login; it needs no token.
 func (c *Client) StartCLILogin(ctx context.Context) (*CLILogin, error) {
 	var out CLILogin
 	err := c.do(ctx, http.MethodPost, "/api/v1/cli-logins", nil, nil, &out, "")

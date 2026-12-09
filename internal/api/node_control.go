@@ -55,7 +55,7 @@ func (n *nodeService) Control(stream nodev1.Node_ControlServer) error {
 	if err := stream.Send(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_HelloAck{
 		HelloAck: &nodev1.HelloAck{
 			Accepted: true,
-			// The deployment credential for the platform registry (ADR-0014).
+			// The deployment credential for the platform registry.
 			RegistryCredential: n.s.cfg.RegistryCredential,
 			EgressRules:        &nodev1.EgressRules{Allow: n.s.cfg.EgressAllow, Deny: n.s.cfg.EgressDeny},
 		},
@@ -197,7 +197,7 @@ func (n *nodeService) recordHeartbeat(ctx context.Context, id uuid.UUID, heartbe
 }
 
 // perGPUShare splits three quarters of the allocatable CPU and memory evenly
-// across the Node's cards (defaults.md, ADR-0015). The remaining quarter is
+// across the Node's cards (defaults.md). The remaining quarter is
 // what GPU-less Sandboxes may use.
 func perGPUShare(heartbeat *nodev1.Heartbeat, cards int) (cpu float64, memory int64) {
 	if cards <= 0 {

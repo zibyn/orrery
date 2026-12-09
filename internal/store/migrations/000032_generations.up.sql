@@ -1,4 +1,4 @@
--- ADR-0031: a Sandbox's filesystem is committed as Generations. Volumes (#277)
+-- Volumes: a Sandbox's filesystem is committed as Generations. Volumes (#277)
 -- add generations.volume_id, its exactly-one check, and volumes.head_generation_id.
 
 CREATE TABLE generations (

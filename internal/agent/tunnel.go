@@ -23,7 +23,7 @@ import (
 )
 
 // openTunnel dials the Tunnel RPC and serves the Agent's internal HTTP over it
-// (ADR-0018). The Control Plane forwards one request per tunnel: the Gateway
+// The Control Plane forwards one request per tunnel: the Gateway
 // hijacks the client connection and copies bytes.
 func (r *Runtime) openTunnel(ctx context.Context, tunnelID string) error {
 	conn, cancel, err := r.dialTunnel(ctx, tunnelID)
@@ -113,7 +113,7 @@ const tunnelDrainTimeout = 10 * time.Second
 // dialSandboxPort starts a forwarder inside the Sandbox and connects to it.
 // An already running forwarder for the same port is reused. Local Runtime has
 // no network namespace: its processes share the host loopback, so the Agent
-// dials it directly (ADR-0009).
+// dials it directly.
 func (r *Runtime) dialSandboxPort(ctx context.Context, sandboxID uuid.UUID, port int) (net.Conn, error) {
 	if r.provider == ProviderLocal {
 		return (&net.Dialer{}).DialContext(ctx, "tcp",
@@ -229,7 +229,7 @@ func (r *Runtime) waitPTYDetached(ctx context.Context, id string) {
 
 // servePTY relays one attachment. Output arrives on the same ctl.sock
 // connection: the Supervisor writes the ring replay and then live bytes, so a
-// reattach restores the screen (ADR-0017).
+// reattach restores the screen.
 func servePTY(ws *websocket.Conn, ctl net.Conn, dir string) {
 	defer ws.Close() //nolint:errcheck // connection lifetime
 	if ctl == nil {

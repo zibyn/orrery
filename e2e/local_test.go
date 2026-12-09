@@ -35,7 +35,7 @@ func TestLocalRuntime(t *testing.T) {
 		t.Fatalf("runtime_provider = %v, want local (capabilities %v)", got, node.Capabilities)
 	}
 	values := capabilityValues(node)
-	// ADR-0009's Local posture. Only the self-checked boundaries are enforced.
+	// the Runtime Provider contract's Local posture. Only the self-checked boundaries are enforced.
 	if values["process_mount_namespace"] != "unsupported" {
 		t.Errorf("process_mount_namespace = %q, want unsupported", values["process_mount_namespace"])
 	}
@@ -43,7 +43,7 @@ func TestLocalRuntime(t *testing.T) {
 	if values["resource_mount"] != "enforced" {
 		t.Errorf("resource_mount = %q, want enforced", values["resource_mount"])
 	}
-	// No netns, so Egress Rules do not apply (ADR-0026).
+	// No netns, so Egress Rules do not apply.
 	if values["egress_policy"] != "unsupported" {
 		t.Errorf("egress_policy = %q, want unsupported", values["egress_policy"])
 	}
@@ -102,7 +102,7 @@ func TestLocalRuntime(t *testing.T) {
 	}
 
 	// Resources: the unprivileged Exec reads the version mount through the
-	// $ORRERY_RESOURCES/<mount> symlink (runtime.md §10, ADR-0030), and the
+	// $ORRERY_RESOURCES/<mount> symlink (runtime.md §10), and the
 	// link directory goes with the Sandbox.
 	resourceName := fmt.Sprintf("local-res-%d", time.Now().UnixNano())
 	resourceSrc := t.TempDir()
@@ -127,7 +127,7 @@ func TestLocalRuntime(t *testing.T) {
 		t.Fatalf("the deleted Sandbox's Resource links are %s", strings.TrimSpace(out))
 	}
 
-	// Every User on a Local Node shares the one configured uid (ADR-0009).
+	// Every User on a Local Node shares the one configured uid.
 	whoami := createExec(t, admin, sb.ID, map[string]any{"argv": []string{"id", "-un"}})
 	stdout, _, _, result = followExec(t, admin, whoami.ID, 30*time.Second)
 	if result.Cause != "exited" || *result.ExitCode != 0 {

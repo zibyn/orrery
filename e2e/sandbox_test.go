@@ -181,7 +181,7 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 }
 
-// TestLimitsReadbackMismatch is ADR-0009's readback: the kernel keeps
+// TestLimitsReadbackMismatch is the Runtime Provider contract's readback: the kernel keeps
 // memory.max in whole pages, so a limit one byte past a page reads back
 // differently and the creation fails instead of running with another limit.
 func TestLimitsReadbackMismatch(t *testing.T) {
@@ -284,7 +284,7 @@ func (b *lockedBuffer) String() string {
 }
 
 // capabilityReports counts the Control streams on which this Agent sent its
-// Runtime Capabilities; admission places on the Node only after that (ADR-0014).
+// Runtime Capabilities; admission places on the Node only after that.
 func (p *agentProcess) capabilityReports() int {
 	return strings.Count(p.log.String(), "capabilities reported")
 }
