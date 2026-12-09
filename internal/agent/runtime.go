@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/castransfer"
 	"github.com/zibyn/orrery/internal/registry"
 	"github.com/zibyn/orrery/internal/supervisor"
 )
@@ -89,6 +90,9 @@ type Runtime struct {
 	// commit running Sandboxes' filesystems and Volumes periodically.
 	volumes      volumeMounter
 	runningLoops runningLoops
+	// uploads bounds this Node's object PUTs and reserves half its slots for
+	// high-priority work (defaults.md "Node 并发对象上传").
+	uploads *uploadGate
 	// commitLocks holds each Sandbox's commitLock.
 	commitLocks sync.Map
 	// commitRequests is each Sandbox's last CommitSandbox request committed.
@@ -119,6 +123,7 @@ func newRuntime(provider, dataRoot, nodeID string) *Runtime {
 		buildDone:      make(map[string]struct{}),
 		managed:        make(map[string]int64),
 		resourceRefs:   &resourceRefs{},
+		uploads:        newUploadGate(castransfer.MaxUploads),
 	}
 }
 

@@ -212,7 +212,7 @@ func (r *Runtime) commitVolumesRunning(ctx context.Context, id uuid.UUID, genera
 	lock.Lock()
 	defer lock.Unlock()
 	for _, v := range volumes {
-		if err := r.commitVolumeOnce(ctx, generation, v.ID); err != nil && ctx.Err() == nil {
+		if err := r.commitVolumeOnce(ctx, generation, v.ID, uploadLow); err != nil && ctx.Err() == nil {
 			slog.Warn("periodic Volume commit", "sandbox_id", id, "volume_id", v.ID, "error", err)
 		}
 	}
@@ -260,7 +260,7 @@ func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation in
 	volumes := readVolumeRecord(r.dataRoot, id)
 	for _, v := range volumes {
 		log := slog.With("sandbox_id", id, "volume_id", v.ID)
-		err := retryCommit(ctx, "Volume "+v.ID, log, func() error { return r.commitVolumeOnce(ctx, generation, v.ID) }, retrying)
+		err := retryCommit(ctx, "Volume "+v.ID, log, func() error { return r.commitVolumeOnce(ctx, generation, v.ID, uploadHigh) }, retrying)
 		if err != nil {
 			return err
 		}
@@ -278,7 +278,9 @@ func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation in
 // daemon seals its dirty files into objects, the Agent uploads what the
 // store lacks, and the Control Plane advances the Volume's head under the
 // holder's fence. A Volume unchanged since its last commit sends nothing.
-func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string) error {
+// priority is uploadLow for a periodic commit and uploadHigh for a stop or an
+// explicit one.
+func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string, priority uploadPriority) error {
 	if r.client == nil {
 		return errors.New("the Node is not connected")
 	}
@@ -286,11 +288,11 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 	if err != nil {
 		return err
 	}
-	return r.submitVolume(ctx, gen, volume, s)
+	return r.submitVolume(ctx, gen, volume, s, priority)
 }
 
 // submitVolume uploads a seal and makes it the Volume's head.
-func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed) error {
+func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed, priority uploadPriority) error {
 	if s.Upload != "" {
 		// A commit whose reply was lost: retry it before building on it.
 		// shortcut: after a lost reply CommitSandbox's Volume is resealed here,
@@ -344,7 +346,7 @@ func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s 
 			sources[d] = manifest.Source{Path: d, Size: info.Size()}
 		}
 	}
-	if err := r.uploadGeneration(ctx, root, ack, sources, encoded); err != nil {
+	if err := r.uploadGeneration(ctx, root, ack, sources, encoded, priority); err != nil {
 		return err
 	}
 	if err := r.volumes.SetVolumeUpload(ctx, volume, ack.GetUploadId(), s.Seq); err != nil {
