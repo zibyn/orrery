@@ -284,8 +284,6 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 		return err
 	}
 	if ok {
-		// A periodic commit is background work: it uses the low-priority half
-		// of the Node's upload slots, like a periodic Volume commit.
 		priority := uploadHigh
 		if mode == commitPeriodic {
 			priority = uploadLow
@@ -488,8 +486,7 @@ func submitOutcome(err error) error {
 }
 
 // uploadGeneration uploads the objects the store lacks from root, then the
-// manifest of the open upload. priority decides which half of the Node's
-// upload slots it may use.
+// manifest of the open upload.
 func (r *Runtime) uploadGeneration(ctx context.Context, root *os.Root, ack *nodev1.GenerationAck, objects map[string]manifest.Source, encoded []byte, priority uploadPriority) error {
 	if err := r.uploadPublishObjects(ctx, root, ack.GetMissingSha256(), objects, priority); err != nil {
 		return err

@@ -90,9 +90,7 @@ type Runtime struct {
 	// commit running Sandboxes' filesystems and Volumes periodically.
 	volumes      volumeMounter
 	runningLoops runningLoops
-	// uploads bounds this Node's object PUTs and reserves half its slots for
-	// high-priority work (defaults.md "Node 并发对象上传").
-	uploads *uploadGate
+	uploads      *uploadGate
 	// commitLocks holds each Sandbox's commitLock.
 	commitLocks sync.Map
 	// commitRequests is each Sandbox's last CommitSandbox request committed.

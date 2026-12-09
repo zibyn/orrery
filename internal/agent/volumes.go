@@ -278,8 +278,7 @@ func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation in
 // daemon seals its dirty files into objects, the Agent uploads what the
 // store lacks, and the Control Plane advances the Volume's head under the
 // holder's fence. A Volume unchanged since its last commit sends nothing.
-// priority is uploadLow for a periodic commit and uploadHigh for a stop or an
-// explicit one.
+// priority is uploadLow for a periodic commit and uploadHigh for a stop.
 func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string, priority uploadPriority) error {
 	if r.client == nil {
 		return errors.New("the Node is not connected")

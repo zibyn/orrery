@@ -189,8 +189,6 @@ func TestUploadObjectsRefusesAnUnknownObject(t *testing.T) {
 	}
 }
 
-// The gate keeps half its slots for high-priority uploads: low-priority ones
-// fill their half and wait, and a high-priority upload still gets a slot.
 func TestUploadGateReservesSlotsForHighPriority(t *testing.T) {
 	gate := newUploadGate(4)
 	acquire := func(p uploadPriority) func() {
@@ -211,9 +209,9 @@ func TestUploadGateReservesSlotsForHighPriority(t *testing.T) {
 	}
 
 	low1, low2 := acquire(uploadLow), acquire(uploadLow)
-	refused(uploadLow) // the low half is taken
+	refused(uploadLow)
 	high1, high2 := acquire(uploadHigh), acquire(uploadHigh)
-	refused(uploadHigh) // every slot is taken
+	refused(uploadHigh)
 	high1()
 	acquire(uploadHigh)() // the freed slot serves high priority
 	low1()
