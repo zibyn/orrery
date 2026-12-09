@@ -583,6 +583,71 @@ func (s *server) fileDelete(ctx context.Context, _ *sdk.CallToolRequest, in file
 	return okResult(map[string]any{"ok": true})
 }
 
+// Resources.
+
+type resourceListInput struct {
+	Limit  int    `json:"limit"`
+	Cursor string `json:"cursor"`
+}
+
+func (s *server) resourceList(ctx context.Context, _ *sdk.CallToolRequest, in resourceListInput) (*sdk.CallToolResult, error) {
+	list, err := s.c.ListResources(ctx, in.Limit, in.Cursor)
+	if err != nil {
+		return fail(err)
+	}
+	if list.Items == nil {
+		list.Items = []client.Resource{}
+	}
+	return okResult(list)
+}
+
+type resourceVersionsInput struct {
+	ResourceID string `json:"resource_id"`
+	Limit      int    `json:"limit"`
+	Cursor     string `json:"cursor"`
+}
+
+func (in *resourceVersionsInput) validate() error {
+	if in.ResourceID == "" {
+		return fmt.Errorf("resource_id is required")
+	}
+	return nil
+}
+
+func (s *server) resourceVersions(ctx context.Context, _ *sdk.CallToolRequest, in resourceVersionsInput) (*sdk.CallToolResult, error) {
+	list, err := s.c.ListResourceVersions(ctx, in.ResourceID, in.Limit, in.Cursor)
+	if err != nil {
+		return fail(err)
+	}
+	if list.Items == nil {
+		list.Items = []client.ResourceVersion{}
+	}
+	return okResult(list)
+}
+
+type resourceVersionInput struct {
+	ResourceID string `json:"resource_id"`
+	Version    string `json:"version"`
+}
+
+func (in *resourceVersionInput) validate() error {
+	if in.ResourceID == "" {
+		return fmt.Errorf("resource_id is required")
+	}
+	if in.Version == "" {
+		return fmt.Errorf("version is required")
+	}
+	return nil
+}
+
+func (s *server) resourceVersion(ctx context.Context, _ *sdk.CallToolRequest, in resourceVersionInput) (*sdk.CallToolResult, error) {
+	version, err := s.c.GetResourceVersion(ctx, in.ResourceID, in.Version)
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(version)
+}
+
 type portURLInput struct {
 	SandboxID string `json:"sandbox_id"`
 	Port      int    `json:"port"`

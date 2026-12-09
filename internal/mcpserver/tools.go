@@ -140,6 +140,55 @@ var execCancelSchema = json.RawMessage(fmt.Sprintf(`{
   "required": ["exec_id", "state"]
 }`, execResultSchema))
 
+const resourceSchema = `{
+  "type": "object",
+  "description": "A Resource.",
+  "properties": {
+    "id": {"type": "string"},
+    "name": {"type": "string"},
+    "current_version_id": {"type": ["string", "null"]},
+    "created_at": {"type": "string"},
+    "deleted_at": {"type": ["string", "null"]}
+  },
+  "required": ["id", "name", "created_at"]
+}`
+
+var resourceListSchema = json.RawMessage(fmt.Sprintf(`{
+  "type": "object",
+  "properties": {
+    "items": {"type": "array", "items": %s},
+    "next_cursor": {"type": ["string", "null"]}
+  },
+  "required": ["items"]
+}`, resourceSchema))
+
+// resourceVersionSchema is shared with the publish tools.
+var resourceVersionSchema = json.RawMessage(`{
+  "type": "object",
+  "description": "One published version of a Resource.",
+  "properties": {
+    "id": {"type": "string"},
+    "resource_id": {"type": "string"},
+    "address": {"type": ["string", "null"]},
+    "size": {"type": "integer"},
+    "state": {"type": "string"},
+    "cause": {"type": ["string", "null"]},
+    "provenance": {"type": ["object", "null"]},
+    "created_at": {"type": "string"},
+    "expires_at": {"type": ["string", "null"]}
+  },
+  "required": ["id", "resource_id", "size", "state", "created_at"]
+}`)
+
+var resourceVersionListSchema = json.RawMessage(fmt.Sprintf(`{
+  "type": "object",
+  "properties": {
+    "items": {"type": "array", "items": %s},
+    "next_cursor": {"type": ["string", "null"]}
+  },
+  "required": ["items"]
+}`, resourceVersionSchema))
+
 const sandboxID = `"sandbox_id": {"type": "string", "description": "The Sandbox id."}`
 const pathProp = `"path": {"type": "string", "description": "Path relative to /workspace, or absolute in the Sandbox's filesystem; Volume and Resource mount points are refused."}`
 
@@ -381,6 +430,40 @@ func (s *server) register(srv *sdk.Server) {
 		OutputSchema: json.RawMessage(`{"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}`),
 		Annotations:  &sdk.ToolAnnotations{IdempotentHint: true, DestructiveHint: boolPtr(true)},
 	}, s.fileDelete)
+
+	addTool(srv, &sdk.Tool{
+		Name:        "resource_list",
+		Title:       "List Resources",
+		Description: "List the caller's Resources.",
+		InputSchema: objectSchema(`
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+    "cursor": {"type": "string"}`, ""),
+		OutputSchema: resourceListSchema,
+		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, s.resourceList)
+
+	addTool(srv, &sdk.Tool{
+		Name:        "resource_versions",
+		Title:       "List Resource Versions",
+		Description: "List the Versions of a Resource.",
+		InputSchema: objectSchema(`
+    "resource_id": {"type": "string", "description": "The Resource id."},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+    "cursor": {"type": "string"}`, `"resource_id"`),
+		OutputSchema: resourceVersionListSchema,
+		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, s.resourceVersions)
+
+	addTool(srv, &sdk.Tool{
+		Name:        "resource_version",
+		Title:       "Get Resource Version",
+		Description: "Read one Resource Version; poll it until its state is no longer pending.",
+		InputSchema: objectSchema(`
+    "resource_id": {"type": "string", "description": "The Resource id."},
+    "version": {"type": "string", "description": "The ResourceVersion id."}`, `"resource_id", "version"`),
+		OutputSchema: resourceVersionSchema,
+		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, s.resourceVersion)
 
 	addTool(srv, &sdk.Tool{
 		Name:  "port_url",
