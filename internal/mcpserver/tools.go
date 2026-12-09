@@ -197,7 +197,7 @@ const pathProp = `"path": {"type": "string", "description": "Path relative to /w
 // documents its own path semantics.
 func publishProps(pathDescription string) string {
 	return fmt.Sprintf(`"path": {"type": "string", "description": %q},
-    "resource": {"type": "string", "description": "Resource name or id; a name creates the Resource."},
+    "resource": {"type": "string", "description": "Resource name; created when absent."},
     "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 300, "default": 30, "description": "How long this call waits for the version to leave pending; it does not cancel the publish."}`, pathDescription)
 }
 
@@ -466,7 +466,7 @@ func (s *server) register(srv *sdk.Server) {
 	addTool(srv, &sdk.Tool{
 		Name:        "resource_version",
 		Title:       "Get Resource Version",
-		Description: "Read one Resource Version; poll it until its state is no longer pending.",
+		Description: "Read one Resource Version; call it again until its state is no longer pending.",
 		InputSchema: objectSchema(`
     "resource_id": {"type": "string", "description": "The Resource id."},
     "version": {"type": "string", "description": "The ResourceVersion id."}`, `"resource_id", "version"`),

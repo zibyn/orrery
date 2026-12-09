@@ -352,7 +352,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - 分别对应 `GET /resources`、`GET /resources/{id}/versions`、`GET /resources/{id}/versions/{version}`，分页参数原样透传。
   - `resource_version` 是发布后的轮询入口；版本进入 `ready`、`failed` 或 `unavailable` 时立即返回。
 - `sandbox_publish{sandbox_id, path, resource, wait_seconds}` / `volume_publish{volume_id, path, resource, wait_seconds}`：
-  - `resource` 是名字或 id；名字不存在时创建 Resource。
+  - `resource` 是 Resource 名字；名字不存在时创建 Resource。
   - `sandbox_publish` 要求 Sandbox 是 `ready`，`path` 相对 `/workspace`，以 `/` 开头时是 Sandbox 根文件系统里的绝对路径。`volume_publish` 的 `path` 相对卷根，发布卷最近一次提交的内容，不经 Node。
   - 卷和 Resource 的挂载点下的路径返回 `400`。
   - 两个工具都是写操作：创建版本并移动 current 指针，不幂等。
