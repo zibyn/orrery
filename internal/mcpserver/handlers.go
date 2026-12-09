@@ -583,6 +583,181 @@ func (s *server) fileDelete(ctx context.Context, _ *sdk.CallToolRequest, in file
 	return okResult(map[string]any{"ok": true})
 }
 
+// Resources.
+
+type resourceListInput struct {
+	Limit  int    `json:"limit"`
+	Cursor string `json:"cursor"`
+}
+
+func (s *server) resourceList(ctx context.Context, _ *sdk.CallToolRequest, in resourceListInput) (*sdk.CallToolResult, error) {
+	list, err := s.c.ListResources(ctx, in.Limit, in.Cursor)
+	if err != nil {
+		return fail(err)
+	}
+	if list.Items == nil {
+		list.Items = []client.Resource{}
+	}
+	return okResult(list)
+}
+
+type resourceVersionsInput struct {
+	ResourceID string `json:"resource_id"`
+	Limit      int    `json:"limit"`
+	Cursor     string `json:"cursor"`
+}
+
+func (in *resourceVersionsInput) validate() error {
+	if in.ResourceID == "" {
+		return fmt.Errorf("resource_id is required")
+	}
+	return nil
+}
+
+func (s *server) resourceVersions(ctx context.Context, _ *sdk.CallToolRequest, in resourceVersionsInput) (*sdk.CallToolResult, error) {
+	list, err := s.c.ListResourceVersions(ctx, in.ResourceID, in.Limit, in.Cursor)
+	if err != nil {
+		return fail(err)
+	}
+	if list.Items == nil {
+		list.Items = []client.ResourceVersion{}
+	}
+	return okResult(list)
+}
+
+type resourceVersionInput struct {
+	ResourceID string `json:"resource_id"`
+	Version    string `json:"version"`
+}
+
+func (in *resourceVersionInput) validate() error {
+	if in.ResourceID == "" {
+		return fmt.Errorf("resource_id is required")
+	}
+	if in.Version == "" {
+		return fmt.Errorf("version is required")
+	}
+	return nil
+}
+
+func (s *server) resourceVersion(ctx context.Context, _ *sdk.CallToolRequest, in resourceVersionInput) (*sdk.CallToolResult, error) {
+	version, err := s.c.GetResourceVersion(ctx, in.ResourceID, in.Version)
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(version)
+}
+
+// publishInput is shared by sandbox_publish and volume_publish.
+type publishInput struct {
+	Path        string `json:"path"`
+	Resource    string `json:"resource"`
+	WaitSeconds *int   `json:"wait_seconds"`
+}
+
+func (in *publishInput) validate() error {
+	if in.Path == "" {
+		return fmt.Errorf("path is required")
+	}
+	if in.Resource == "" {
+		return fmt.Errorf("resource is required")
+	}
+	if in.WaitSeconds != nil && (*in.WaitSeconds < 0 || *in.WaitSeconds > waitLimit) {
+		return fmt.Errorf("wait_seconds must be between 0 and %d", waitLimit)
+	}
+	return nil
+}
+
+func (in *publishInput) waitSeconds() int {
+	if in.WaitSeconds == nil {
+		return 30
+	}
+	return *in.WaitSeconds
+}
+
+// waitForResourceVersion reads the version immediately, then polls until it
+// leaves pending or the deadline passes. On timeout it returns the pending
+// version so the caller can keep polling resource_version.
+func (s *server) waitForResourceVersion(ctx context.Context, resourceID, versionID string, waitSeconds int) (*client.ResourceVersion, error) {
+	deadline := time.Now().Add(time.Duration(waitSeconds) * time.Second)
+	for {
+		version, err := s.c.GetResourceVersion(ctx, resourceID, versionID)
+		if err != nil {
+			return nil, err
+		}
+		if version.State != "pending" || !time.Now().Before(deadline) {
+			return version, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+type sandboxPublishInput struct {
+	SandboxID string `json:"sandbox_id"`
+	publishInput
+}
+
+func (in *sandboxPublishInput) validate() error {
+	if err := requireSandboxID(in.SandboxID); err != nil {
+		return err
+	}
+	return in.publishInput.validate()
+}
+
+func (s *server) sandboxPublish(ctx context.Context, _ *sdk.CallToolRequest, in sandboxPublishInput) (*sdk.CallToolResult, error) {
+	created, err := s.c.PublishSandbox(ctx, in.SandboxID, in.Path, in.Resource)
+	if err != nil {
+		return fail(err)
+	}
+	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
+	if err != nil {
+		// The version already exists; a transient poll failure must not make
+		// the agent publish again and create a second version. Return the
+		// pending version so the caller keeps its id and can resume polling
+		// resource_version. A canceled call means the client is gone, so
+		// report that instead of a false success.
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return okResult(created)
+	}
+	return okResult(version)
+}
+
+type volumePublishInput struct {
+	VolumeID string `json:"volume_id"`
+	publishInput
+}
+
+func (in *volumePublishInput) validate() error {
+	if in.VolumeID == "" {
+		return fmt.Errorf("volume_id is required")
+	}
+	return in.publishInput.validate()
+}
+
+func (s *server) volumePublish(ctx context.Context, _ *sdk.CallToolRequest, in volumePublishInput) (*sdk.CallToolResult, error) {
+	created, err := s.c.PublishVolume(ctx, in.VolumeID, in.Path, in.Resource)
+	if err != nil {
+		return fail(err)
+	}
+	version, err := s.waitForResourceVersion(ctx, created.ResourceID, created.ID, in.waitSeconds())
+	if err != nil {
+		// See sandboxPublish: keep the created version id across a transient
+		// poll failure so a retry does not create a second version, but do
+		// not report success once the client is gone.
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return okResult(created)
+	}
+	return okResult(version)
+}
+
 type portURLInput struct {
 	SandboxID string `json:"sandbox_id"`
 	Port      int    `json:"port"`

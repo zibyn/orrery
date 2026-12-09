@@ -293,7 +293,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 - `tools/list` 的顺序固定，并标为可缓存。
 - 提供 server `instructions`，用一小段话说明典型流程：`sandbox_create` → `exec_run` → `exec_output` → `sandbox_delete`。
 
-**工具清单**（共 18 个，名字都是 snake_case）
+**工具清单**（共 23 个，名字都是 snake_case）
 
 | 工具 | 对应 REST | annotations |
 |---|---|---|
@@ -312,6 +312,11 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 | `file_mkdir` | `POST …/files/mkdir` | idempotent，destructive=false |
 | `file_move` | `POST …/files/move` | destructive |
 | `file_delete` | `DELETE …/files` | idempotent，destructive |
+| `resource_list` | `GET /resources` | readOnly |
+| `resource_versions` | `GET /resources/{id}/versions` | readOnly |
+| `resource_version` | `GET /resources/{id}/versions/{version}` | readOnly |
+| `sandbox_publish` | `POST /sandboxes/{id}/publish`，然后轮询版本 | destructive |
+| `volume_publish` | `POST /volumes/{id}/publish`，然后轮询版本 | destructive |
 | `port_url` | `POST …/ports/{port}/ticket` | readOnly=false，destructive=false |
 
 每个工具都要有：
@@ -343,6 +348,16 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - 上限 1 MiB。
   - UTF-8 内容返回 text content；`image/*` 返回 image content；其它二进制放进 `structuredContent.content_base64`，并标出 `encoding: base64`。
 - `file_write{sandbox_id, path, content, encoding: text|base64}`：上限 1 MiB。
+- `resource_list{limit, cursor}` / `resource_versions{resource_id, limit, cursor}` / `resource_version{resource_id, version}`：
+  - 分别对应 `GET /resources`、`GET /resources/{id}/versions`、`GET /resources/{id}/versions/{version}`，分页参数原样透传。
+  - `resource_version` 是发布后的轮询入口；版本进入 `ready`、`failed` 或 `unavailable` 时立即返回。
+- `sandbox_publish{sandbox_id, path, resource, wait_seconds}` / `volume_publish{volume_id, path, resource, wait_seconds}`：
+  - `resource` 是 Resource 名字；名字不存在时创建 Resource。
+  - `sandbox_publish` 要求 Sandbox 是 `ready`，`path` 相对 `/workspace`，以 `/` 开头时是 Sandbox 根文件系统里的绝对路径。`volume_publish` 的 `path` 相对卷根，发布卷最近一次提交的内容，不经 Node。
+  - 卷和 Resource 的挂载点下的路径返回 `400`。
+  - 两个工具都是写操作：创建版本并移动 current 指针，不幂等。
+  - 调用后最多等 `wait_seconds`（默认 30，上限 300，`0` 立即返回），每 200 ms 轮询 `GET /resources/{id}/versions/{version}`；`ready` / `failed` / `unavailable` 立即返回，仍 `pending` 就返回版本 id，调用方用 `resource_version` 继续轮询。
+  - 返回值是 `client.ResourceVersion`（含 `resource_id`），不额外包一层 `{resource, version}`。
 - 不提供 tar 归档工具，大文件和归档走 CLI。
 - `port_url{sandbox_id, port}`：返回带票据的 URL，交给人在浏览器里打开；在描述里写明票据 1 分钟内有效。
 
