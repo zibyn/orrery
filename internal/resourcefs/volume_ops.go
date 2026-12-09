@@ -268,10 +268,17 @@ func (f *volumeFS) truncate(ino uint64, size int64) fuse.Status {
 		return fuse.EIO
 	}
 	f.treeMu.Lock()
-	defer f.treeMu.Unlock()
 	n.Size, n.Mtime = size, now()
 	f.wrote(n)
+	mtime := n.Mtime
 	f.logSize(ino)
+	f.treeMu.Unlock()
+	if n.file != nil {
+		if err := setFileMtime(n.file, mtime); err != nil {
+			// The truncate and its log are done; replay takes the logged mtime.
+			f.log.Warn("set a Volume file's mtime", "error", err)
+		}
+	}
 	return fuse.OK
 }
 
@@ -307,9 +314,9 @@ func (f *volumeFS) SetAttr(_ <-chan struct{}, in *fuse.SetAttrIn, out *fuse.Attr
 	}
 	defer f.localBlocks(&out.Attr) // after the tree lock is released
 	f.treeMu.Lock()
-	defer f.treeMu.Unlock()
 	n, ok := f.st.Nodes[in.NodeId]
 	if !ok {
+		f.treeMu.Unlock()
 		return fuse.ENOENT
 	}
 	if mode, ok := in.GetMode(); ok {
@@ -324,15 +331,35 @@ func (f *volumeFS) SetAttr(_ <-chan struct{}, in *fuse.SetAttrIn, out *fuse.Attr
 	if in.Valid&fuse.FATTR_KILL_SUIDGID != 0 {
 		n.Mode &^= syscall.S_ISUID | syscall.S_ISGID
 	}
+	mtime, setMtime := int64(0), false
 	if in.Valid&fuse.FATTR_MTIME_NOW != 0 {
-		n.Mtime = now()
-	} else if mtime, ok := in.GetMTime(); ok {
-		n.Mtime = mtime.UnixNano()
+		mtime, setMtime = now(), true
+	} else if t, ok := in.GetMTime(); ok {
+		mtime, setMtime = t.UnixNano(), true
+	}
+	if setMtime {
+		n.Mtime = mtime
 	}
 	f.changed(n)
 	f.logChange(nil, in.NodeId)
 	out.SetTimeout(volumeTTL)
 	f.fill(in.NodeId, n, &out.Attr)
+	f.treeMu.Unlock()
+	// The write-cache file carries the mtime a replay reads, so keep it equal.
+	if setMtime {
+		n.mu.RLock()
+		file := n.file
+		if file != nil {
+			err := setFileMtime(file, mtime)
+			n.mu.RUnlock()
+			if err != nil {
+				f.log.Error("set a Volume file's mtime", "error", err)
+				return fuse.EIO
+			}
+		} else {
+			n.mu.RUnlock()
+		}
+	}
 	return fuse.OK
 }
 
@@ -888,36 +915,59 @@ func (f *volumeFS) Fallocate(_ <-chan struct{}, in *fuse.FallocateIn) fuse.Statu
 		return fuse.ToStatus(err)
 	}
 	f.treeMu.Lock()
-	defer f.treeMu.Unlock()
 	if in.Mode&keep == 0 {
 		n.Size = max(n.Size, off+length)
 	}
 	n.Mtime = now()
 	f.wrote(n)
+	mtime := n.Mtime
 	f.logSize(in.NodeId)
+	f.treeMu.Unlock()
+	if n.file != nil {
+		if err := setFileMtime(n.file, mtime); err != nil {
+			// The fallocate and its log are done; replay takes the logged mtime.
+			f.log.Warn("set a Volume file's mtime", "error", err)
+		}
+	}
 	return fuse.OK
 }
 
 // syncFile is fsync(2); a test makes one slow.
 var syncFile = (*os.File).Sync
 
-// Fsync makes the file durable on the Node: its write-cache file, then its
-// attributes and every change logged before them. It does not wait for a
-// commit (runtime.md §17).
+// setFileMtime makes file's mtime mtime, as futimens(2): the write-cache
+// file carries a regular file's mtime, so a replay adopts it. x/sys/unix has
+// no Futimens, so this is utimensat(2) on the open file (AT_EMPTY_PATH).
+func setFileMtime(file *os.File, mtime int64) error {
+	ts := []unix.Timespec{unix.NsecToTimespec(mtime), unix.NsecToTimespec(mtime)}
+	return unix.UtimesNanoAt(int(file.Fd()), "", ts, unix.AT_EMPTY_PATH)
+}
+
+// Fsync makes the file durable on the Node: its write-cache file, with its
+// mtime, then every change logged before it. It does not wait for a commit
+// (runtime.md §17). A regular file's size and mtime live in the write-cache
+// file, so no attribute record is appended.
 func (f *volumeFS) Fsync(_ <-chan struct{}, in *fuse.FsyncIn) fuse.Status {
 	n, unlock, st := f.lockContent(in.NodeId, false, noCopy)
 	if !st.Ok() {
 		return st
 	}
+	f.treeMu.Lock()
+	mtime := n.Mtime
+	f.treeMu.Unlock()
 	if n.file != nil {
+		// Durable with the content below; replay takes the larger of it and
+		// any logged mtime.
+		if err := setFileMtime(n.file, mtime); err != nil {
+			unlock()
+			f.log.Error("set a Volume file's mtime", "error", err)
+			return fuse.EIO
+		}
 		if err := syncFile(n.file); err != nil {
 			unlock()
 			return fuse.EIO
 		}
 	}
-	f.treeMu.Lock()
-	f.logSize(in.NodeId)
-	f.treeMu.Unlock()
 	unlock()
 	return f.FsyncDir(nil, in)
 }

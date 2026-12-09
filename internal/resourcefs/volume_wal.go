@@ -34,10 +34,12 @@ import (
 //
 // Replay takes the newest checkpoint and applies the records after it in
 // order, stopping at the first torn one: the tree as of the last flush or
-// later. A write-cache file data/<ino> is always the file's content: a copy
-// up is synced before it is, and a seal's clean copies and objects before
-// the checkpoint naming them (one syncfs), so a crash loses
-// unsynced writes, never content a commit or an fsync had.
+// later. A write-cache file data/<ino> is always the file's content and
+// carries a regular file's size and mtime: a copy up is synced before it is,
+// an fsync makes the file's mtime the in-memory one before syncing it, and a
+// seal's clean copies and objects before the checkpoint naming them (one
+// syncfs), so a crash loses unsynced writes, never content a commit or an
+// fsync had.
 
 // walName sets one directory entry: Ino 0 removes it.
 type walName struct {
@@ -47,7 +49,7 @@ type walName struct {
 }
 
 // walNode is an inode's metadata after a change. Size is set only by a
-// truncate, fallocate or fsync: a write's size is the write-cache file's.
+// truncate or fallocate: a write's size is the write-cache file's.
 type walNode struct {
 	Ino    uint64            `json:"ino"`
 	Type   string            `json:"type,omitempty"`
@@ -102,8 +104,12 @@ type volumeLog struct {
 	flushMu sync.Mutex
 	mu      sync.Mutex
 	open    map[int]*os.File
-	dirty   bool // a segment was created since wal/ was synced
-	data    bool // a write-cache file was created since data/ was synced
+	// appended counts records appended to the open segments, and a segment
+	// creation; flushed is its value at the last successful sync.
+	appended uint64
+	flushed  uint64
+	dirty    bool // a segment was created since wal/ was synced
+	data     bool // a write-cache file was created since data/ was synced
 	// err is an append's failure: no flush succeeds until a checkpoint after
 	// errSeg, the segment it failed in, has what the lost record had.
 	err    error
@@ -142,6 +148,7 @@ func (w *volumeLog) create(n int) (*os.File, error) {
 	}
 	w.mu.Lock()
 	w.open[n], w.dirty = file, true
+	w.appended++
 	w.mu.Unlock()
 	return file, nil
 }
@@ -164,6 +171,9 @@ func openLog(dir string) (*volumeLog, error) {
 	if w.cur == nil {
 		return nil, errNoLog
 	}
+	// Records already in the file were not synced by the dead daemon: make the
+	// first flush after a replay sync the segment.
+	w.appended = 1
 	return w, nil
 }
 
@@ -191,7 +201,11 @@ func (f *volumeFS) appendLog(r walRecord) {
 		}
 		f.wal.errSeg = f.wal.curN
 		f.wal.mu.Unlock()
+		return
 	}
+	f.wal.mu.Lock()
+	f.wal.appended++
+	f.wal.mu.Unlock()
 }
 
 // node is ino's metadata for a record; an inode already freed has nlink 0.
@@ -227,12 +241,17 @@ func (f *volumeFS) logSize(ino uint64) {
 	f.appendLog(walRecord{Nodes: []walNode{n}})
 }
 
+// syncSegment is fsync(2) of a WAL segment; a test counts them.
+var syncSegment = (*os.File).Sync
+
 // flushLog makes every record appended so far durable, then removes the
-// write-cache files of the inodes they freed; no lock is held.
+// write-cache files of the inodes they freed; no lock is held. With nothing
+// appended since the last sync it syncs no segment.
 func (f *volumeFS) flushLog() error {
 	w := f.wal
 	w.flushMu.Lock()
 	w.mu.Lock()
+	appended, flushed := w.appended, w.flushed
 	files := make([]*os.File, 0, len(w.open))
 	for _, file := range w.open {
 		files = append(files, file)
@@ -240,9 +259,14 @@ func (f *volumeFS) flushLog() error {
 	dirty, data, freed, err := w.dirty, w.data, w.freed, w.err
 	w.dirty, w.data, w.freed = false, false, nil
 	w.mu.Unlock()
+	if appended == flushed && !dirty && !data && err == nil {
+		w.flushMu.Unlock()
+		f.dropFreed(freed)
+		return nil
+	}
 	for _, file := range files {
 		// A segment closed meanwhile was deleted behind a durable checkpoint.
-		if serr := file.Sync(); err == nil && !errors.Is(serr, os.ErrClosed) {
+		if serr := syncSegment(file); err == nil && !errors.Is(serr, os.ErrClosed) {
 			err = serr
 		}
 	}
@@ -251,6 +275,13 @@ func (f *volumeFS) flushLog() error {
 	}
 	if err == nil && data {
 		err = syncDir(filepath.Join(filepath.Dir(w.dir), "data"))
+	}
+	if err == nil {
+		// Appends that raced the sync are past this count: the next flush
+		// syncs them.
+		w.mu.Lock()
+		w.flushed = appended
+		w.mu.Unlock()
 	}
 	w.flushMu.Unlock()
 	if err != nil {
@@ -390,7 +421,8 @@ func hasLog(dir string) bool {
 // replayVolumeFS rebuilds a Volume a dead daemon served from its directory
 // (runtime.md §17 "元数据日志"): the newest checkpoint, then every record
 // after it up to the first torn one. Write-cache files are matched by inode;
-// a file's size is its last logged one, else its write-cache file's.
+// a file's size and mtime are its write-cache file's, else its last logged
+// ones.
 func replayVolumeFS(volume, dir string, s *store, log *slog.Logger) (*volumeFS, error) {
 	w := &volumeLog{dir: walDir(dir)}
 	segs, err := segments(w.dir)
@@ -412,8 +444,9 @@ func replayVolumeFS(volume, dir string, s *store, log *slog.Logger) (*volumeFS, 
 	st.Nodes, st.NextIno = layOut(b.Entries, b.Inos)
 	st.NextIno = max(st.NextIno, b.NextIno)
 	sized := map[uint64]int64{}
+	mtimed := map[uint64]int64{}
 	for i, n := range segs[start:] {
-		good, torn, err := replaySegment(w.segPath(n), &st, sized)
+		good, torn, err := replaySegment(w.segPath(n), &st, sized, mtimed)
 		if err != nil {
 			return nil, err
 		}
@@ -434,7 +467,7 @@ func replayVolumeFS(volume, dir string, s *store, log *slog.Logger) (*volumeFS, 
 		os.Remove(w.basePath(old)) //nolint:errcheck // superseded
 	}
 	f := &volumeFS{RawFileSystem: fuse.NewDefaultRawFileSystem(), dir: dir, store: s, log: log, st: st}
-	if err := f.adoptFiles(sized); err != nil {
+	if err := f.adoptFiles(sized, mtimed); err != nil {
 		return nil, err
 	}
 	os.Remove(volumeStatePath(dir)) //nolint:errcheck // a stale handover copy
@@ -446,7 +479,7 @@ func replayVolumeFS(volume, dir string, s *store, log *slog.Logger) (*volumeFS, 
 
 // replaySegment applies one segment's records to st and returns how far
 // they were whole, and whether a torn one ended them.
-func replaySegment(path string, st *volumeState, sized map[uint64]int64) (int64, bool, error) {
+func replaySegment(path string, st *volumeState, sized, mtimed map[uint64]int64) (int64, bool, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, false, nil
@@ -474,14 +507,14 @@ func replaySegment(path string, st *volumeState, sized map[uint64]int64) (int64,
 		if err := json.Unmarshal(data, &rec); err != nil {
 			return good, true, nil
 		}
-		apply(st, rec, sized)
+		apply(st, rec, sized, mtimed)
 		good += int64(len(head) + len(data))
 	}
 }
 
 // apply replays one record onto st. An inode it names for the first time is
 // new: a file is an empty write-cache file until data/<ino> says otherwise.
-func apply(st *volumeState, r walRecord, sized map[uint64]int64) {
+func apply(st *volumeState, r walRecord, sized, mtimed map[uint64]int64) {
 	for _, name := range r.Names {
 		dir, ok := st.Nodes[name.Dir]
 		if !ok {
@@ -506,6 +539,7 @@ func apply(st *volumeState, r walRecord, sized map[uint64]int64) {
 		if m.Size != nil {
 			sized[m.Ino] = *m.Size
 		}
+		mtimed[m.Ino] = m.Mtime
 	}
 	if c := r.Commit; c != nil {
 		st.Upload, st.UploadSeq = c.Upload, c.Seq
@@ -519,9 +553,10 @@ func apply(st *volumeState, r walRecord, sized map[uint64]int64) {
 }
 
 // adoptFiles frees the inodes no name holds, takes each surviving file's
-// write-cache file as its content (dirty: writes after the last seal are
-// not logged) and every sealed object not yet committed as pending.
-func (f *volumeFS) adoptFiles(sized map[uint64]int64) error {
+// write-cache file as its content, size and mtime (dirty: writes after the
+// last seal are not logged) and every sealed object not yet committed as
+// pending.
+func (f *volumeFS) adoptFiles(sized, mtimed map[uint64]int64) error {
 	for ino, n := range f.st.Nodes {
 		if ino != rootID && n.Nlink == 0 {
 			delete(f.st.Nodes, ino)
@@ -536,6 +571,7 @@ func (f *volumeFS) adoptFiles(sized map[uint64]int64) error {
 	if err != nil {
 		return err
 	}
+	hasData := make(map[uint64]bool, len(files))
 	for _, e := range files {
 		ino, err := strconv.ParseUint(e.Name(), 10, 64)
 		n, ok := f.st.Nodes[ino]
@@ -547,11 +583,26 @@ func (f *volumeFS) adoptFiles(sized map[uint64]int64) error {
 		if err != nil {
 			return err
 		}
-		size, ok := sized[ino]
-		if !ok {
-			size = info.Size()
+		hasData[ino] = true
+		n.Local, n.SHA256, n.Blocks = true, "", nil
+		// The write-cache file is the content, so its size wins: a logged
+		// truncate or fallocate size can be stale after later writes.
+		n.Size = info.Size()
+		n.Mtime = info.ModTime().UnixNano()
+		if t := mtimed[ino]; t > n.Mtime {
+			n.Mtime = t
 		}
-		n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, size
+	}
+	for ino, n := range f.st.Nodes {
+		if hasData[ino] || n.Type != manifest.TypeFile {
+			continue
+		}
+		if size, ok := sized[ino]; ok {
+			n.Size = size
+		}
+		if t, ok := mtimed[ino]; ok {
+			n.Mtime = t
+		}
 	}
 	// Replayed changes are not counted as the dead daemon counted them: the
 	// tree is dirty, past any sequence a commit recorded.
