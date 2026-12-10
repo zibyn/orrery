@@ -134,7 +134,7 @@ func TestVolumeCommitUploadsConcurrently(t *testing.T) {
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
 
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err != nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
 		t.Fatal(err)
 	}
 	if node.maxInflight < 2 || node.maxInflight > 20 {
@@ -170,7 +170,7 @@ func TestVolumeCommitFailsOnOneFailedUpload(t *testing.T) {
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
 
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err == nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err == nil {
 		t.Fatal("a commit with a failed upload succeeded")
 	}
 	if node.head != "" || len(vols.committed) != 0 || vols.sealed.Upload != "" {
@@ -184,7 +184,7 @@ func TestVolumeCommitFailsOnOneFailedUpload(t *testing.T) {
 		t.Fatalf("%d of %d objects stored after the first failure, want the rest canceled", stored, len(contents))
 	}
 
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err != nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
 		t.Fatal(err)
 	}
 	if node.head == "" || len(vols.committed) != 1 || vols.committed[0] != node.head {
@@ -204,7 +204,7 @@ func TestVolumeCommitUploadsTheDirtySetAndAdvances(t *testing.T) {
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
 
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err != nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
 		t.Fatal(err)
 	}
 	if node.head == "" || len(vols.committed) != 1 || vols.committed[0] != node.head {
@@ -223,7 +223,7 @@ func TestVolumeCommitUploadsTheDirtySetAndAdvances(t *testing.T) {
 	}
 
 	// Nothing written since: no commit.
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err != nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
 		t.Fatal(err)
 	}
 	if len(node.bases) != 1 {
@@ -241,7 +241,7 @@ func TestVolumeCommitRetriesThePendingUpload(t *testing.T) {
 	vols := &fakeVolumes{sealed: resourcefs.Sealed{Base: "head-0", Upload: "upload-1", UploadSeq: 2, Seq: 2, Dirty: true}}
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); err != nil {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
 		t.Fatal(err)
 	}
 	if node.head != "upload-1" || len(node.bases) != 0 {
@@ -257,7 +257,7 @@ func TestVolumeCommitHolderRefused(t *testing.T) {
 	vols := &fakeVolumes{sealed: dirtyVolume(t, root, volume, "x")}
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
-	if err := rt.commitVolumeOnce(context.Background(), 1, volume); !errors.Is(err, errHolderRefused) {
+	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); !errors.Is(err, errHolderRefused) {
 		t.Fatalf("err = %v, want errHolderRefused", err)
 	}
 }

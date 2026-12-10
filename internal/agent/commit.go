@@ -284,7 +284,11 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 		return err
 	}
 	if ok {
-		if err := r.submitFilesystem(ctx, id, gen, table, scan, from); err != nil {
+		priority := uploadHigh
+		if mode == commitPeriodic {
+			priority = uploadLow
+		}
+		if err := r.submitFilesystem(ctx, id, gen, table, scan, from, priority); err != nil {
 			return err
 		}
 	}
@@ -293,7 +297,7 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 		return err
 	}
 	for i, s := range seals {
-		if err := r.submitVolume(ctx, gen, volumes[i].ID, s); err != nil {
+		if err := r.submitVolume(ctx, gen, volumes[i].ID, s, uploadHigh); err != nil {
 			return fmt.Errorf("commit Volume %s: %w", volumes[i].ID, err)
 		}
 	}
@@ -326,7 +330,7 @@ func (r *Runtime) sealVolumes(ctx context.Context, volumes []volumeMount) (wait 
 
 // submitFilesystem uploads what a scan took from the directory from and
 // makes it the Sandbox's head.
-func (r *Runtime) submitFilesystem(ctx context.Context, id uuid.UUID, gen int64, table statTable, scan fsScan, from string) error {
+func (r *Runtime) submitFilesystem(ctx context.Context, id uuid.UUID, gen int64, table statTable, scan fsScan, from string, priority uploadPriority) error {
 	tablePath, pendingPath := statTablePath(r.dataRoot, id), pendingTablePath(r.dataRoot, id)
 	encoded, err := generation.Encode(scan.manifest)
 	if err != nil {
@@ -341,7 +345,7 @@ func (r *Runtime) submitFilesystem(ctx context.Context, id uuid.UUID, gen int64,
 		return fmt.Errorf("%w: %w", errCommitFailed, err)
 	}
 	defer root.Close() //nolint:errcheck // read-only handle
-	if err := r.uploadGeneration(ctx, root, ack, scan.objects, encoded); err != nil {
+	if err := r.uploadGeneration(ctx, root, ack, scan.objects, encoded, priority); err != nil {
 		return err
 	}
 	pending := statTable{Generation: ack.GetUploadId(), Files: scan.files, Manifest: manifestDigest(encoded)}
@@ -483,8 +487,8 @@ func submitOutcome(err error) error {
 
 // uploadGeneration uploads the objects the store lacks from root, then the
 // manifest of the open upload.
-func (r *Runtime) uploadGeneration(ctx context.Context, root *os.Root, ack *nodev1.GenerationAck, objects map[string]manifest.Source, encoded []byte) error {
-	if err := r.uploadPublishObjects(ctx, root, ack.GetMissingSha256(), objects); err != nil {
+func (r *Runtime) uploadGeneration(ctx context.Context, root *os.Root, ack *nodev1.GenerationAck, objects map[string]manifest.Source, encoded []byte, priority uploadPriority) error {
+	if err := r.uploadPublishObjects(ctx, root, ack.GetMissingSha256(), objects, priority); err != nil {
 		return err
 	}
 	return r.putGenerationManifest(ctx, ack.GetUploadId(), encoded)

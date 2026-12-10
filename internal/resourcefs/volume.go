@@ -23,6 +23,7 @@ import (
 
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sys/unix"
 
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
@@ -54,8 +55,12 @@ type dirent struct {
 
 // vnode is one inode. A file's content is the committed SHA256/Blocks, or
 // Local (data/<ino>): dirty without digests, a clean copy of them once
-// sealed. A directory's Kids are in cookie order, which is its readdir
-// offset order, so removals never shift other entries.
+// sealed. Base is the content the local copy's holes stand for, Have the
+// blocks physically present in it, and Dirty the blocks changed since the
+// last seal: a seal reuses Base's digests for the rest. A copy-up may be
+// sparse, so a block not in Have reads Base. A directory's Kids are in
+// cookie order, which is its readdir offset order, so removals never shift
+// other entries.
 type vnode struct {
 	Type    string            `json:"type"`
 	Mode    uint32            `json:"mode"` // 07777
@@ -68,6 +73,9 @@ type vnode struct {
 	Size    int64             `json:"size,omitempty"`
 	SHA256  string            `json:"sha256,omitempty"`
 	Blocks  []string          `json:"blocks,omitempty"`
+	Base    *manifest.Entry   `json:"base,omitempty"`
+	Dirty   []blockRange      `json:"dirty,omitempty"`
+	Have    []blockRange      `json:"have,omitempty"`
 	Local   bool              `json:"local,omitempty"`
 	Nlink   uint32            `json:"nlink"`
 	Lookups uint64            `json:"lookups,omitempty"`
@@ -80,8 +88,10 @@ type vnode struct {
 	// copy-up and drop (exclusive); a seal takes it exclusively to start, then
 	// shared to hash. file is its open write-cache file, nil until first used:
 	// set and closed under mu, except that pause closes it once the FUSE
-	// session is drained and no seal runs.
+	// session is drained and no seal runs. cmu serializes filling the blocks
+	// a sparse copy-up left out.
 	mu   sync.RWMutex
+	cmu  sync.Mutex
 	file *os.File
 	// frozen, set under the tree lock, is the file's from a seal's snapshot
 	// until it is hashed: its content must stay as of then, so every change
@@ -91,8 +101,122 @@ type vnode struct {
 
 func (n *vnode) isDir() bool { return n.Type == manifest.TypeDir }
 
-// dirty reports content written since the last seal; f.treeMu is held.
-func (n *vnode) dirty() bool { return n.Local && n.SHA256 == "" }
+// blockRange is a span of a file's BlockSize blocks, end exclusive. Its
+// fields are exported so handover.json keeps the ranges.
+type blockRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// addBlockRange adds r to dst, keeping it sorted and merged with adjacent or
+// overlapping ranges.
+func addBlockRange(dst []blockRange, r blockRange) []blockRange {
+	if r.End <= r.Start {
+		return dst
+	}
+	i := sort.Search(len(dst), func(k int) bool { return dst[k].End >= r.Start })
+	if i == len(dst) || dst[i].Start > r.End {
+		return slices.Insert(dst, i, r)
+	}
+	j := i
+	for j < len(dst) && dst[j].Start <= r.End {
+		j++
+	}
+	r.Start = min(r.Start, dst[i].Start)
+	r.End = max(r.End, dst[j-1].End)
+	dst[i] = r
+	return slices.Delete(dst, i+1, j)
+}
+
+// blockDirty reports whether block i is in dst; dst must be sorted and merged.
+func blockDirty(dst []blockRange, i int) bool {
+	k := sort.Search(len(dst), func(k int) bool { return dst[k].End > i })
+	return k < len(dst) && dst[k].Start <= i
+}
+
+// baseBlock returns base's digest for block i of a file of size, when it may
+// be reused: the base block must have the same byte length as the current
+// one. An append that grows the last partial block, or a truncate that
+// shortens it, therefore hashes that block rather than trusting the old
+// digest.
+func baseBlock(base *manifest.Entry, i int, size int64) (string, bool) {
+	if base == nil {
+		return "", false
+	}
+	if base.Blocks != nil {
+		if i < len(base.Blocks) && base.Size != nil && manifest.BlockLength(*base.Size, i) == manifest.BlockLength(size, i) {
+			return base.Blocks[i], true
+		}
+		return "", false
+	}
+	if i == 0 && base.SHA256 != "" && base.Size != nil && *base.Size == manifest.BlockLength(size, 0) {
+		return base.SHA256, true
+	}
+	return "", false
+}
+
+func allBlockRanges(size int64) []blockRange {
+	count := manifest.BlockCount(size)
+	if count == 0 {
+		return nil
+	}
+	return []blockRange{{Start: 0, End: count}}
+}
+
+func haveAllBlocks(have []blockRange, size int64) bool {
+	count := manifest.BlockCount(size)
+	return count == 0 || (len(have) == 1 && have[0].Start <= 0 && have[0].End >= count)
+}
+
+func unionRanges(a, b []blockRange) []blockRange {
+	out := slices.Clone(a)
+	for _, r := range b {
+		out = addBlockRange(out, r)
+	}
+	return out
+}
+
+// fileExtents reports the blocks of file that hold data, mapped to the
+// file's BlockSize blocks; size is its logical length. ok is false when the
+// filesystem cannot tell holes from data, so the file must be taken whole.
+// An empty or all-hole file is no blocks and true.
+func fileExtents(file *os.File, size int64) (extents []blockRange, ok bool) {
+	if size <= 0 {
+		return nil, true
+	}
+	fd := int(file.Fd())
+	for off := int64(0); off < size; {
+		data, err := unix.Seek(fd, off, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			break // no more data
+		}
+		if err != nil {
+			return nil, false
+		}
+		if data >= size {
+			break
+		}
+		hole, err := unix.Seek(fd, data, unix.SEEK_HOLE)
+		switch {
+		case errors.Is(err, unix.ENXIO):
+			hole = size
+		case err != nil:
+			return nil, false
+		}
+		hole = min(hole, size)
+		if hole <= data {
+			break
+		}
+		first := int(data / manifest.BlockSize)
+		last := int((hole + manifest.BlockSize - 1) / manifest.BlockSize)
+		extents = addBlockRange(extents, blockRange{Start: first, End: last})
+		off = hole
+	}
+	return extents, true
+}
+
+// contentDirty reports content written since the last seal; f.treeMu is held.
+func (n *vnode) contentDirty() bool { return n.Local && n.SHA256 == "" }
 
 func (n *vnode) index() map[string]dirent {
 	if n.names == nil {
@@ -397,9 +521,11 @@ func (f *volumeFS) readCommitted(entry manifest.Entry, off int64, dest []byte) (
 	return done, nil
 }
 
-// copyUp opens n's write-cache file, first copying committed content into
-// it, keeping its first limit bytes. n.mu is held exclusively, f.treeMu not.
-func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
+// copyUp opens n's write-cache file, first copying committed content into it,
+// keeping its first limit bytes. A sparse copy is all holes: the blocks stay
+// in the committed content until a write fills them, so the copy reads and
+// writes only what changes. n.mu is held exclusively, f.treeMu not.
+func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64, sparse bool) error {
 	f.treeMu.Lock()
 	local, entry := n.Local, contentEntry(n)
 	f.treeMu.Unlock()
@@ -407,6 +533,7 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 		_, err := f.openLocal(ino, n)
 		return err
 	}
+	size := min(limit, *entry.Size)
 	// The copy becomes data/<ino> only once durable: a replay takes that file
 	// as the content (volume_wal.go).
 	file, err := os.CreateTemp(filepath.Join(f.dir, "data"), ".tmp-")
@@ -414,7 +541,24 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 		return err
 	}
 	defer os.Remove(file.Name()) //nolint:errcheck // gone after the rename
-	err = f.fillCopy(file, entry, limit)
+	keptSparse := false
+	if sparse {
+		if err = file.Truncate(size); err == nil {
+			err = file.Sync()
+		}
+		if err == nil {
+			// Only a filesystem that reports holes may keep the sparse file; a
+			// whole copy is the safe fallback.
+			_, keptSparse = fileExtents(file, size)
+			if !keptSparse {
+				if err = file.Truncate(0); err == nil {
+					err = f.fillCopy(file, entry, limit)
+				}
+			}
+		}
+	} else {
+		err = f.fillCopy(file, entry, limit)
+	}
 	if err == nil {
 		err = os.Rename(file.Name(), f.dataPath(ino))
 		f.wal.dataChanged()
@@ -427,8 +571,18 @@ func (f *volumeFS) copyUp(ino uint64, n *vnode, limit int64) error {
 		n.file.Close() //nolint:errcheck // replaced by the copy
 	}
 	n.file = file
+	base := entry
 	f.treeMu.Lock()
-	n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, min(limit, *entry.Size)
+	n.Base, n.Dirty = nil, nil
+	if base.SHA256 != "" || len(base.Blocks) > 0 {
+		n.Base = &base // reuse the committed blocks a later seal finds unchanged
+	}
+	if keptSparse {
+		n.Have = nil // every block is still committed
+	} else {
+		n.Have = allBlockRanges(size)
+	}
+	n.Local, n.SHA256, n.Blocks, n.Size = true, "", nil, size
 	f.treeMu.Unlock()
 	return nil
 }
@@ -450,6 +604,85 @@ func (f *volumeFS) fillCopy(file *os.File, entry manifest.Entry, limit int64) er
 	return file.Sync()
 }
 
+// copyBlock fills block i of file from base when it has a reusable digest,
+// reporting whether it did; no base means the block stays a hole (zeros).
+func (f *volumeFS) copyBlock(file *os.File, base *manifest.Entry, i int, size int64) (bool, error) {
+	digest, ok := baseBlock(base, i, size)
+	if !ok {
+		return false, nil
+	}
+	length := manifest.BlockLength(size, i)
+	buf := make([]byte, length)
+	entry := manifest.Entry{Size: &length, SHA256: digest}
+	if _, err := f.readCommitted(entry, 0, buf); err != nil {
+		return false, err
+	}
+	_, err := writeAt(file, buf, int64(i)*manifest.BlockSize)
+	return true, err
+}
+
+// materialize fills the blocks of n's write-cache file that a caller is
+// about to touch: each block in [start, end) that the file does not Have is
+// copied from Base. A block with no reusable base stays a hole (zeros). Copy
+// even a block the caller overwrites whole: a failed write must leave the
+// committed bytes in the file, not only in Base. n.mu is held and n.file open.
+func (f *volumeFS) materialize(ino uint64, n *vnode, start, end int64) error {
+	if end <= start {
+		return nil
+	}
+	n.cmu.Lock()
+	defer n.cmu.Unlock()
+	f.treeMu.Lock()
+	size, base, have := n.Size, n.Base, slices.Clone(n.Have)
+	f.treeMu.Unlock()
+	for i := int(start / manifest.BlockSize); i < int((end+manifest.BlockSize-1)/manifest.BlockSize); i++ {
+		if blockDirty(have, i) {
+			continue
+		}
+		blockStart := int64(i) * manifest.BlockSize
+		if blockStart < size {
+			if _, err := f.copyBlock(n.file, base, i, size); err != nil {
+				return err
+			}
+		}
+		f.treeMu.Lock()
+		n.Have = addBlockRange(n.Have, blockRange{Start: i, End: i + 1})
+		f.treeMu.Unlock()
+	}
+	return nil
+}
+
+// materializeAll fills every block of n's write-cache file from Base; a
+// block Base cannot supply stays a hole and is marked Have anyway (zeros).
+func (f *volumeFS) materializeAll(ino uint64, n *vnode) error {
+	f.treeMu.Lock()
+	size := n.Size
+	f.treeMu.Unlock()
+	return f.materialize(ino, n, 0, size)
+}
+
+// materializeDirty copies the base of each dirty block the write-cache file
+// does not Have yet, so a seal reading the file hashes its content. Write,
+// truncate and fallocate normally leave every dirty block there; this keeps a
+// seal correct if a path missed one. n.mu is held exclusively.
+func (f *volumeFS) materializeDirty(n *vnode, file *os.File, size int64, base *manifest.Entry, dirty, have []blockRange) error {
+	for i := range max(manifest.BlockCount(size), 1) {
+		if !blockDirty(dirty, i) || blockDirty(have, i) || int64(i)*manifest.BlockSize >= size {
+			continue
+		}
+		copied, err := f.copyBlock(file, base, i, size)
+		if err != nil {
+			return err
+		}
+		if copied {
+			f.treeMu.Lock()
+			n.Have = addBlockRange(n.Have, blockRange{Start: i, End: i + 1})
+			f.treeMu.Unlock()
+		}
+	}
+	return nil
+}
+
 // Sealed is a Volume's state for a commit (runtime.md §17).
 type Sealed struct {
 	Base      string `json:"base,omitempty"`
@@ -468,6 +701,9 @@ type Sealed struct {
 // CPU-bound, so a seal hashes on every CPU but at most 8, leaving the rest to
 // the Node's Sandboxes.
 const maxSealWorkers = 8
+
+// sealSlots bounds hashing across every Volume on the Node.
+var sealSlots = make(chan struct{}, max(min(runtime.NumCPU(), maxSealWorkers), 1))
 
 // hashing runs as a seal hashes each block of a frozen file, holding its
 // content lock; a test holds one there.
@@ -505,7 +741,7 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	var clean []sealItem
 	var frozen []*frozenFile
 	for ino, n := range f.st.Nodes {
-		if n.Local && !n.dirty() {
+		if n.Local && !n.contentDirty() {
 			clean = append(clean, sealItem{ino: ino, n: n})
 		}
 	}
@@ -527,6 +763,8 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 	g.SetLimit(min(runtime.NumCPU(), maxSealWorkers))
 	for _, z := range frozen {
 		g.Go(func() error {
+			sealSlots <- struct{}{}
+			defer func() { <-sealSlots }()
 			if err := f.hash(z); err != nil {
 				return fmt.Errorf("seal %d: %w", z.ino, err)
 			}
@@ -605,9 +843,9 @@ func (f *volumeFS) dropClean(ino uint64, n *vnode) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	f.treeMu.Lock()
-	drop := f.st.Nodes[ino] == n && n.Local && !n.dirty() && n.Nlink > 0
+	drop := f.st.Nodes[ino] == n && n.Local && !n.contentDirty() && n.Nlink > 0
 	if drop {
-		n.Local = false
+		n.Local, n.Base, n.Have, n.Dirty = false, nil, nil, nil
 	}
 	f.treeMu.Unlock()
 	if drop {
@@ -641,7 +879,7 @@ func (f *volumeFS) snapshot() (generation.Manifest, []*frozenFile, []uint64) {
 					continue
 				}
 				first[k.Ino] = path
-				if n.dirty() {
+				if n.contentDirty() {
 					n.frozen = &frozenFile{ino: k.Ino, n: n, seq: f.st.Seq}
 					dirty = append(dirty, n.frozen)
 					at = append(at, len(m.Entries))
@@ -684,13 +922,16 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	// of n go on meanwhile.
 	n.mu.Lock()
 	f.treeMu.Lock()
-	size := n.Size
+	size, base, dirty, have := n.Size, n.Base, slices.Clone(n.Dirty), slices.Clone(n.Have)
 	f.treeMu.Unlock()
 	file, err := f.openLocal(ino, n)
 	if err == nil {
 		var info os.FileInfo
 		if info, err = file.Stat(); err == nil && info.Size() != size {
 			err = file.Truncate(size)
+		}
+		if err == nil {
+			err = f.materializeDirty(n, file, size, base, dirty, have)
 		}
 	}
 	n.mu.Unlock()
@@ -705,6 +946,14 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	objects := map[string]uint64{}
 	var blocks []string
 	for i := range max(manifest.BlockCount(size), 1) {
+		if !blockDirty(dirty, i) {
+			// Untouched since the interval began: reuse the base digest, with
+			// no read, hash or object.
+			if digest, ok := baseBlock(base, i, size); ok {
+				blocks = append(blocks, digest)
+				continue
+			}
+		}
 		hashing(ino)
 		length := int64(0)
 		if size > 0 {
@@ -712,7 +961,7 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 		}
 		digest, err := f.writeObject(io.NewSectionReader(file, int64(i)*manifest.BlockSize, length))
 		if err != nil {
-			return err
+			return err // n.Base and n.Dirty stay: the next seal retries
 		}
 		objects[digest] = seq
 		blocks = append(blocks, digest)
@@ -727,6 +976,8 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	} else {
 		n.Blocks, n.SHA256 = nil, blocks[0]
 	}
+	n.Base = &manifest.Entry{Size: &size, SHA256: n.SHA256, Blocks: n.Blocks}
+	n.Dirty = nil
 	e.Size, e.SHA256, e.Blocks = &size, n.SHA256, n.Blocks
 	f.treeMu.Unlock()
 	return nil
@@ -815,10 +1066,29 @@ func (f *volumeFS) changed(n *vnode) {
 	n.Ctime = now()
 }
 
-// wrote records a change of n's content: a clean copy is dirty again.
-func (f *volumeFS) wrote(n *vnode) {
+// dirtyContent turns a clean copy dirty, keeping the content it had as the
+// base of the interval unless it already has one. f.treeMu is held.
+func (f *volumeFS) dirtyContent(n *vnode) {
+	if n.Base == nil && (n.SHA256 != "" || len(n.Blocks) > 0) {
+		base := contentEntry(n)
+		n.Base = &base
+	}
 	n.SHA256, n.Blocks = "", nil
+}
+
+// wrote records a change of n's content in bytes [start, end): a clean copy
+// is dirty again, and only the blocks in that span must be hashed by the next
+// seal; the rest reuse the base digests. The first change of a clean interval
+// keeps its content as the base.
+func (f *volumeFS) wrote(n *vnode, start, end int64) {
+	f.dirtyContent(n)
 	f.changed(n)
+	if end > start {
+		n.Dirty = addBlockRange(n.Dirty, blockRange{
+			Start: int(start / manifest.BlockSize),
+			End:   int((end + manifest.BlockSize - 1) / manifest.BlockSize),
+		})
+	}
 }
 
 func (f *volumeFS) statfs(out *fuse.StatfsOut) {

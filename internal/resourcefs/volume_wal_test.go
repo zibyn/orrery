@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
@@ -434,5 +435,48 @@ func TestVolumeSealSyncsTheFilesystemOnceBeforeItsCheckpoint(t *testing.T) {
 	v.seal()
 	if len(syncs) != 0 {
 		t.Fatalf("a seal with no change synced %d times", len(syncs))
+	}
+}
+
+// An fsync with nothing new since the last one appends no record and syncs no
+// segment: a regular file's size and mtime live in its write-cache file.
+func TestVolumeFsyncDoesNotLogAChange(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	v.fsync("f")
+	before := segSize(v)
+	segSync := syncSegment
+	synced := 0
+	syncSegment = func(file *os.File) error {
+		synced++
+		return segSync(file)
+	}
+	t.Cleanup(func() { syncSegment = segSync })
+	v.fsync("f")
+	if got := segSize(v); got != before {
+		t.Fatalf("a second fsync appended %d bytes", got-before)
+	}
+	if synced != 0 {
+		t.Fatalf("a second fsync synced the segment %d times", synced)
+	}
+}
+
+// A crash replays a file's mtime from its write-cache file, so an explicit
+// mtime survives an fsync that logs no attribute record.
+func TestVolumeFsyncKeepsMtimeAcrossACrash(t *testing.T) {
+	v, _ := newTestVolume(t)
+	v.create("f", "x")
+	want := time.Unix(1_600_000_000, 123456789)
+	v.setattr("f", fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{
+		Valid: fuse.FATTR_MTIME, Mtime: uint64(want.Unix()), Mtimensec: uint32(want.Nanosecond()),
+	}})
+	v.fsync("f")
+	got := v.stat("f")
+	if got.Mtime != uint64(want.Unix()) || got.Mtimensec != uint32(want.Nanosecond()) {
+		t.Fatalf("mtime is %d.%09d, want %d.%09d", got.Mtime, got.Mtimensec, want.Unix(), want.Nanosecond())
+	}
+	after := crash(v).stat("f")
+	if after.Mtime != got.Mtime || after.Mtimensec != got.Mtimensec {
+		t.Fatalf("mtime is %d.%09d after the replay, want %d.%09d", after.Mtime, after.Mtimensec, got.Mtime, got.Mtimensec)
 	}
 }

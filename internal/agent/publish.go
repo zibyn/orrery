@@ -23,6 +23,64 @@ const publishChunkEntries = 500
 // presignBatch bounds one Presign request.
 const presignBatch = 500
 
+// uploadPriority selects whether an upload may take any free Node-wide slot
+// or is confined to the low-priority half (defaults.md "Node 并发对象上传").
+type uploadPriority int
+
+const (
+	uploadHigh uploadPriority = iota
+	uploadLow
+)
+
+// uploadGate bounds the object PUTs the whole Node keeps in flight and
+// reserves half the slots for high-priority work, so a periodic Volume commit
+// cannot take every slot from a stop or an explicit commit.
+type uploadGate struct {
+	slots chan struct{}
+	low   chan struct{}
+}
+
+// newUploadGate bounds the Node to max concurrent uploads, of which
+// low-priority ones may hold max/2 (at least one when max is positive).
+func newUploadGate(max int) *uploadGate {
+	if max < 1 {
+		max = 1
+	}
+	low := max / 2
+	if max > 0 && low < 1 {
+		low = 1
+	}
+	return &uploadGate{slots: make(chan struct{}, max), low: make(chan struct{}, low)}
+}
+
+// acquire blocks until the upload may proceed and returns the release for it.
+// A low-priority upload takes a low token before a slot, so one waiting for a
+// slot holds no slot and cannot block a high-priority upload.
+func (g *uploadGate) acquire(ctx context.Context, p uploadPriority) (release func(), err error) {
+	low := p == uploadLow
+	if low {
+		select {
+		case g.low <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	select {
+	case g.slots <- struct{}{}:
+	case <-ctx.Done():
+		if low {
+			<-g.low
+		}
+		return nil, ctx.Err()
+	}
+	return func() {
+		<-g.slots
+		if low {
+			<-g.low
+		}
+	}, nil
+}
+
 // publishHTTP uploads CAS objects through presigned URLs. Like the CLI's
 // transfer client it has no timeout: a legacy object can be 5 GiB. It keeps
 // a connection per PUT in flight, not net/http's 2 per host, so concurrent
@@ -64,7 +122,7 @@ func (r *Runtime) publishDir(ctx context.Context, dir, versionID, publishPath st
 	if err != nil {
 		return err
 	}
-	return r.uploadPublishObjects(ctx, root, missing, files)
+	return r.uploadPublishObjects(ctx, root, missing, files, uploadHigh)
 }
 
 // walkManifest builds the manifest rooted at publishPath inside root.
@@ -128,9 +186,10 @@ func (r *Runtime) submitManifest(ctx context.Context, versionID string, m manife
 }
 
 // uploadPublishObjects PUTs the missing CAS objects through Presign,
-// castransfer.MaxUploads at a time; the first failure cancels the rest. The
-// checksum header is the one the URL was signed with.
-func (r *Runtime) uploadPublishObjects(ctx context.Context, root *os.Root, missing []string, files map[string]manifest.Source) error {
+// castransfer.MaxUploads at a time and through the Node-wide upload gate; the
+// first failure cancels the rest. The checksum header is the one the URL was
+// signed with.
+func (r *Runtime) uploadPublishObjects(ctx context.Context, root *os.Root, missing []string, files map[string]manifest.Source, priority uploadPriority) error {
 	for _, digest := range missing {
 		if _, ok := files[digest]; !ok {
 			return fmt.Errorf("the Control Plane asked for an object this tree does not contain: %s", digest)
@@ -156,6 +215,11 @@ func (r *Runtime) uploadPublishObjects(ctx context.Context, root *os.Root, missi
 				if err := gctx.Err(); err != nil {
 					return err // a PUT failed (Wait returns its error) or ctx ended
 				}
+				release, err := r.uploads.acquire(gctx, priority)
+				if err != nil {
+					return err
+				}
+				defer release()
 				return uploadRootObject(gctx, root, files[digest], response.GetUrls()[i], digest)
 			})
 		}

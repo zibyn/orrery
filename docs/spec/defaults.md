@@ -33,7 +33,7 @@
 | 卷的提交间隔 | 60 秒 | 常量 | 有未提交的写入才提交；Sandbox 停止时和 `POST …/commit` 时另提交一次 |
 | Sandbox 文件系统运行中提交间隔 | 5 分钟 | 常量 | stat 表没有变化就跳过，不冻结；有变化时一次冻结最多约 1 秒（30k 个文件），平时几十毫秒（`runtime.md` §16，`docs/research/running-commit-freeze-spike.md`） |
 | 无 reflink 时冻结下复制上限 | 1 GiB | 常量 | 8 路并行复制时约 0.15 秒（页缓存命中）；超过时定期提交跳过这一轮，应请求的提交不受限（`runtime.md` §16，`docs/research/running-commit-freeze-spike.md`） |
-| 卷提交并行处理的文件数 | CPU 数，最多 8 | 常量 | 切块和算 SHA-256 吃 CPU；封顶 8，提交不占满 Node 上 Sandbox 的 CPU（`runtime.md` §17） |
+| 卷提交并行处理的文件数 | 每个卷 CPU 数，最多 8；一个 Node 上所有卷的 seal 共用一个 CPU 上限 | 常量 | 切块和算 SHA-256 吃 CPU；单个 seal 封顶 8，多个卷同时提交时也共用这一个上限，不占满 Node 上 Sandbox 的 CPU（`runtime.md` §17） |
 | 每个 Sandbox 挂载的卷 | 最多 16 个 | 常量 | 创建时超出返回 `400` |
 | MeshPeers / SandboxLinks 重新应用 | 间隔从 1 秒起翻倍，封顶 30 秒，直到成功 | 常量 | Agent 应用一份失败时重试最新一份；新的一份到达或控制流断开即停 |
 | 构建资源上限 | 4 CPU + 8 GiB | 部署 | 构建不计入 User Quota |
@@ -63,7 +63,7 @@
 | 块大小 | 4 MiB | 常量 | 不超过它的文件整个是一个对象 |
 | Resource 顺序读预取 | 4 块 | 常量 | 单流冷读预取 1 块只有 228 MiB/s，预取 4 块是 585 MiB/s（`docs/research/resource-lazy-read-spike.md`） |
 | Node 并发对象下载 | 200 | 常量 | 与 JuiceFS `--max-downloads` 一致 |
-| Node 并发对象上传 | 20 | 常量 | 发布、Sandbox 和卷的提交共用；与 JuiceFS `--max-uploads` 一致 |
+| Node 并发对象上传 | 20 | 常量 | 整台 Node 共用一个上限，发布、Sandbox 和卷的提交共享；周期性提交（卷和 Sandbox 文件系统）最多用其中一半，其余留给停止和显式提交；与 JuiceFS `--max-uploads` 一致 |
 | 单次对象 GET 超时 / 重试 | 60 秒 / 10 次 | 常量 | 与 JuiceFS `--get-timeout`、`--io-retries` 一致；用尽后读取返回 `EIO` |
 | 每次 `Presign` 的对象数 | 最多 1,000 | 常量 | 响应留在 gRPC 默认的 4 MiB 以内（一个 URL 约 443 字节） |
 | manifest 条目上限 | 1,000,000 | 常量 | — |
