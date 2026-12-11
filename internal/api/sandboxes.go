@@ -862,6 +862,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 	}
 	switch SandboxState(sb.State) {
 	case SandboxStopped:
+		s.usage.forget(id)
 		writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), sb))
 		return
 	case SandboxDeleting, SandboxDeleted:
@@ -872,6 +873,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Already stopping: the action is idempotent.
 		if current, getErr := s.q.GetSandbox(ctx, id); getErr == nil {
+			s.usage.forget(id)
 			writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), current))
 			return
 		}
@@ -882,6 +884,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 		s.internal(w, "stop Sandbox", err)
 		return
 	}
+	s.usage.forget(id)
 	s.audit(ctx, p, "sandbox.stop", "sandbox", id.String(), nil)
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), stopped))
@@ -899,6 +902,7 @@ func (s *Server) handleDeleteSandbox(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	if SandboxState(sb.State) == SandboxDeleting {
+		s.usage.forget(id)
 		writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), sb))
 		return
 	}
@@ -911,6 +915,7 @@ func (s *Server) handleDeleteSandbox(w http.ResponseWriter, r *http.Request, p *
 		s.internal(w, "delete Sandbox", err)
 		return
 	}
+	s.usage.forget(id)
 	s.audit(ctx, p, "sandbox.delete", "sandbox", id.String(), nil)
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), deleted))
@@ -1027,12 +1032,18 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 func (s *Server) queueHint(ctx context.Context, sb store.Sandbox) string {
 	nodes, err := s.q.ListAllNodes(ctx)
 	if err == nil {
-		if sb.Disk > 0 && s.reconcile != nil && s.reconcile.hub != nil {
-			nodes = slices.DeleteFunc(nodes, func(node store.Node) bool { return !s.reconcile.hub.connected(node.ID) })
-			nodes = s.reconcile.hub.currentReports(nodes)
-		}
-		if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
-			return "waiting for enforced disk capacity quota (Agent minor >= 9)"
+		if sb.Disk > 0 {
+			if s.reconcile != nil && s.reconcile.hub != nil {
+				nodes = s.reconcile.hub.currentReports(nodes)
+			}
+			// Capability is a property of the whole fleet: a capable Node that
+			// is merely offline must not read as "no Node can do this".
+			if !slices.ContainsFunc(nodes, diskQuotaCapable) {
+				return "waiting for enforced disk capacity quota (Agent minor >= 9)"
+			}
+			if s.reconcile != nil && s.reconcile.hub != nil {
+				nodes = slices.DeleteFunc(nodes, func(node store.Node) bool { return !s.reconcile.hub.connected(node.ID) })
+			}
 		}
 		var pressured, unknown []string
 		for _, node := range nodes {

@@ -104,6 +104,37 @@ func TestSandboxDiskPlacementRequiresEnforcementAndMinor9(t *testing.T) {
 	}
 }
 
+// A Node that can enforce the quota but is not connected must not be reported
+// as a missing capability: capability is a property of the fleet, while an
+// offline Node leaves the ordinary Node-availability reason.
+func TestQueueHintDoesNotBlameCapabilityForOfflineCapableNode(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.s.cfg.AdmissionTimeout = time.Hour
+	nodeID := uuid.New()
+	if _, err := a.s.pool.Exec(a.ctx,
+		`INSERT INTO nodes (id, name, token_hash, last_seen_at, proto_major, proto_minor, runtime_health, capabilities)
+		 VALUES ($1, $2, '', now(), 1, 9, 'healthy', $3)`,
+		nodeID, "offline-"+nodeID.String(),
+		`{"runtime_provider":"containerd","entries":[{"name":"disk_capacity_quota","value":"enforced"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = a.s.pool.Exec(a.ctx, `DELETE FROM nodes WHERE id = $1`, nodeID) })
+	sb := want[sandboxDTO](t, a.do(http.MethodPost, "/sandboxes", map[string]any{
+		"runtime": "local", "cpu": 1, "memory": 1048576, "disk": 8388608,
+	}), http.StatusCreated)
+
+	got := want[sandboxDTO](t, a.do(http.MethodGet, "/sandboxes/"+sb.ID, nil), http.StatusOK)
+	if got.State != "pending" || got.BlockedReason == nil {
+		t.Fatalf("expected a pending Sandbox with a hint, got %+v", got)
+	}
+	if *got.BlockedReason == "waiting for enforced disk capacity quota (Agent minor >= 9)" {
+		t.Fatalf("offline capable Node reported as a missing capability: %q", *got.BlockedReason)
+	}
+	if *got.BlockedReason != "waiting for Node capacity" {
+		t.Fatalf("blocked_reason = %q, want the Node availability reason", *got.BlockedReason)
+	}
+}
+
 func TestSandboxDiskSurvivesRestartAndCannotBePatched(t *testing.T) {
 	a := newVolumeAPI(t)
 	sb := want[sandboxDTO](t, a.do(http.MethodPost, "/sandboxes", map[string]any{"runtime": "local", "cpu": 1, "memory": 1048576, "disk": 8388608}), 201)

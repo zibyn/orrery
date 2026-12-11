@@ -38,11 +38,14 @@ type sandboxGPUUsageDTO struct {
 
 // usageSample is the Server-side copy of one attributed sample. The stream
 // pointer fences writes and expiry: a sample is valid only while the Control
-// stream that wrote it is the Node's current one.
+// stream that wrote it is the Node's current one. sampledAt is the Agent's
+// clock and only ever displayed; receivedAt is the Server's clock and decides
+// ordering and freshness, so a Node clock step cannot age or freeze a sample.
 type usageSample struct {
 	nodeID     uuid.UUID
 	generation int64
 	sampledAt  time.Time
+	receivedAt time.Time
 	cpu        *float64
 	memory     *uint64
 	memoryMax  *uint64
@@ -99,17 +102,19 @@ func (u *usageTracker) dropNode(nodeID uuid.UUID) {
 	}
 }
 
-// record accepts a sample only from the Node's current stream, and never lets
-// an older generation or sampling time overwrite a newer one.
+// record accepts a sample only from the Node's current stream. A newer
+// generation always wins; within one generation the most recently received
+// sample wins, regardless of the Agent's timestamps.
 func (u *usageTracker) record(nodeID uuid.UUID, conn *agentConn, id uuid.UUID, sample usageSample) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.streams[nodeID] != conn {
 		return
 	}
+	sample.receivedAt = time.Now()
 	if previous, ok := u.samples[id]; ok {
 		if previous.generation > sample.generation ||
-			(previous.generation == sample.generation && previous.sampledAt.After(sample.sampledAt)) {
+			(previous.generation == sample.generation && previous.receivedAt.After(sample.receivedAt)) {
 			return
 		}
 	}
@@ -127,13 +132,21 @@ func (u *usageTracker) lookup(id uuid.UUID) (usageSample, bool) {
 	return sample, ok
 }
 
-// counts is the /metrics sample-health view: samples inside the Node
+// forget drops a Sandbox's sample when it stops or is deleted, so a
+// long-lived Node stream does not retain one entry per gone Sandbox.
+func (u *usageTracker) forget(id uuid.UUID) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.samples, id)
+}
+
+// counts is the /metrics sample-health view: samples received inside the Node
 // reachability window are fresh, older ones stale.
 func (u *usageTracker) counts(now time.Time) (fresh, stale int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, sample := range u.samples {
-		if now.Sub(sample.sampledAt) <= nodeUnreachableAfter {
+		if now.Sub(sample.receivedAt) <= nodeUnreachableAfter {
 			fresh++
 		} else {
 			stale++
@@ -161,54 +174,51 @@ func (s *Server) handleGetSandboxUsage(w http.ResponseWriter, r *http.Request, p
 // inherits an old value.
 func (s *Server) sandboxUsage(ctx context.Context, sb store.Sandbox, now time.Time) sandboxUsageDTO {
 	dto := sandboxUsageDTO{
-		Freshness:   "unavailable",
-		GPUs:        []sandboxGPUUsageDTO{},
-		Unavailable: []string{"cpu", "memory", "gpu", "disk"},
+		Freshness: "unavailable",
+		GPUs:      []sandboxGPUUsageDTO{},
 	}
-	if SandboxState(sb.State) != SandboxReady || sb.NodeID == nil {
-		return dto
+	var sample usageSample
+	attributed := false
+	if SandboxState(sb.State) == SandboxReady && sb.NodeID != nil {
+		if node, err := s.q.GetNode(ctx, *sb.NodeID); err == nil {
+			connected := s.reconcile != nil && s.reconcile.hub.connected(node.ID)
+			if nodeReachable(node, connected, now) {
+				if got, ok := s.usage.lookup(sb.ID); ok &&
+					got.nodeID == *sb.NodeID && got.generation == sb.Generation {
+					sample, attributed = got, true
+				}
+			}
+		}
 	}
-	node, err := s.q.GetNode(ctx, *sb.NodeID)
-	if err != nil {
-		return dto
-	}
-	connected := s.reconcile != nil && s.reconcile.hub.connected(node.ID)
-	if !nodeReachable(node, connected, now) {
-		return dto
-	}
-	sample, ok := s.usage.lookup(sb.ID)
-	if !ok || sample.nodeID != *sb.NodeID || sample.generation != sb.Generation {
-		return dto
+	if attributed {
+		sampled := sample.sampledAt.UTC().Format(time.RFC3339Nano)
+		dto.SampledAt = &sampled
+		dto.Freshness = "stale"
+		if now.Sub(sample.receivedAt) <= nodeUnreachableAfter {
+			dto.Freshness = "fresh"
+		}
 	}
 
-	sampled := sample.sampledAt.UTC().Format(time.RFC3339Nano)
-	dto.SampledAt = &sampled
-	dto.Freshness = "stale"
-	if now.Sub(sample.sampledAt) <= nodeUnreachableAfter {
-		dto.Freshness = "fresh"
-	}
-	dto.Unavailable = nil
-
-	if sample.cpu != nil {
+	// The same per-field rules fill a real sample and the no-sample list, so an
+	// unknown field is never omitted (memory_limit) or invented (gpu on a
+	// CPU-only Sandbox). A Sandbox without an Allocation has no GPU to miss.
+	if attributed && sample.cpu != nil {
 		dto.CPUcores = sample.cpu
 	} else {
 		dto.Unavailable = append(dto.Unavailable, "cpu")
 	}
-	if sample.memory != nil {
+	if attributed && sample.memory != nil {
 		dto.MemoryBytes = sample.memory
 	} else {
 		dto.Unavailable = append(dto.Unavailable, "memory")
 	}
-	if sample.memoryMax != nil {
+	if attributed && sample.memoryMax != nil {
 		dto.MemoryLimitBytes = sample.memoryMax
 	} else {
 		dto.Unavailable = append(dto.Unavailable, "memory_limit")
 	}
-	// A Sandbox without an Allocation has no GPU measurement to miss.
 	if sb.GpuCount > 0 {
-		if len(sample.gpus) == 0 {
-			dto.Unavailable = append(dto.Unavailable, "gpu")
-		} else {
+		if attributed && len(sample.gpus) > 0 {
 			for _, gpu := range sample.gpus {
 				dto.GPUs = append(dto.GPUs, sandboxGPUUsageDTO{
 					UUID:               gpu.uuid,
@@ -217,9 +227,11 @@ func (s *Server) sandboxUsage(ctx context.Context, sb store.Sandbox, now time.Ti
 					MemoryTotalBytes:   gpu.total,
 				})
 			}
+		} else {
+			dto.Unavailable = append(dto.Unavailable, "gpu")
 		}
 	}
-	if sample.disk != nil {
+	if attributed && sample.disk != nil {
 		dto.DiskBytes = sample.disk
 	} else {
 		dto.Unavailable = append(dto.Unavailable, "disk")
