@@ -47,6 +47,8 @@ PostgreSQL 是权威状态。本文列出表、关键列和约束；迁移 SQL �
 | `snapshot_versions` | `id`, `snapshot_id`, `digest`, `state`, `cause`, `source`, `build_sandbox_id`, `build_exec_id`, `provenance`, `idempotency_key`, `request`, `deleted_at` | `request` 是创建它的 `POST /snapshots/{id}/versions` 请求体（`{build}` 或 `{import}`，Secret 只存名字），新版本可以从它开始；`state` 取 `building`/`ready`/`failed`/`cancelled`；`source` 取 `import`/`build`；`build_sandbox_id` 指向 `kind=build` 的 Sandbox 行；被 Sandbox（含 stopped；build Sandbox 在构建结束前算作对其 base 的引用）引用或是 current 时不能删除；显式删除只写 `deleted_at`，由 purge 删 registry 里的 manifest 后再删行，同一 Snapshot 有进行中的 import 时 purge 等它结束再删；Snapshot 删除后，被引用的版本保留到最后一个引用消失，再删 registry 里的 manifest |
 | `audit_records` | `id` bigserial, `at`, `actor_user_id`, `actor_token_id`, `action`, `target_type`, `target_id`, `correlation_id`, `detail` | 在提交后插入 |
 
+**启动诊断**。迁移 `000043` 为 `sandboxes` 和 `execs` 增加可空的 `stage`、`reason`（text）。旧行保持 NULL；写入前按 `api.md` §3 的安全枚举过滤。Exec 与终态同一语句首次写入，Sandbox 与 generation 下的首次失败同写，重复交付不覆盖；Sandbox 再次 start 清除这两列。
+
 **Secret 快照**。Sandbox 每次 start 时，按名字把 Secret 的密文拷进 `sandboxes.secret_env_ct`；创建 Exec 时，按名字把它的 `secrets` 引用的密文拷进 `execs.secret_env_ct`。两者都取 Sandbox owner 的 Secret。Control Plane 每次下发 `StartExec` 都解密两者，同名时 Exec 的覆盖 Sandbox 的，这样一来：
 
 - Node Agent 重启不会丢失这些值；

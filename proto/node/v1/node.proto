@@ -240,6 +240,9 @@ message SandboxObserved {
   // With "committing": the commit keeps failing and is being retried; the
   // Control Plane shows commit_stalled.
   bool commit_retrying = 6;
+  // Optional safe startup diagnostics (api.md); never raw error text.
+  string stage = 7;
+  string reason = 8;
 }
 
 message CommandResult {
@@ -519,6 +522,9 @@ message OutputFrame {
   string cause = 4;
   optional int32 exit_code = 5;
   optional int32 signal = 6;
+  // Optional safe startup diagnostics on exit frames (api.md).
+  string stage = 7;
+  string reason = 8;
 }
 
 message OutputBatch {

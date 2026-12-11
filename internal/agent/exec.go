@@ -297,7 +297,7 @@ func (r *Runtime) deliverExec(ctx context.Context, sandboxID, execID uuid.UUID, 
 
 		if ready {
 			exit = r.attributeHostOOM(sandboxID, dir, exit)
-			frame := &nodev1.OutputFrame{Seq: seq, Stream: "exit", Cause: exit.Cause}
+			frame := &nodev1.OutputFrame{Seq: seq, Stream: "exit", Cause: exit.Cause, Stage: exit.Stage, Reason: exit.Reason}
 			if exit.ExitCode != nil {
 				frame.ExitCode = exit.ExitCode
 			}
@@ -376,7 +376,7 @@ func readExit(dir string) (supervisor.Exit, bool) {
 	if err := json.Unmarshal(raw, &exit); err != nil {
 		return supervisor.Exit{}, false
 	}
-	return exit, true
+	return supervisor.SanitizeExit(exit), true
 }
 
 func execKey(sandboxID uuid.UUID, execID string) string { return sandboxID.String() + "/" + execID }

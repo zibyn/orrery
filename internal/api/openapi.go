@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zibyn/orrery/internal/httpjson"
+	"github.com/zibyn/orrery/internal/supervisor"
 )
 
 // OpenAPIDocument is generated from the same route table that serves requests,
@@ -751,6 +752,8 @@ func schemas() map[string]any {
 				},
 			},
 		},
+		"StartupStage":  map[string]any{"type": "string", "enum": supervisor.DiagnosticStages, "description": "Confirmed startup phase; omitted for legacy or unknown diagnostics."},
+		"StartupReason": map[string]any{"type": "string", "enum": supervisor.DiagnosticReasons, "description": "Confirmed safe failure reason, never inferred from application stderr."},
 		"Sandbox": map[string]any{
 			"type":     "object",
 			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "idle_stop", "volumes", "commit_pending", "created_at"},
@@ -764,6 +767,8 @@ func schemas() map[string]any {
 				"address":  map[string]any{"type": "string", "description": "Current IPv4 address; changes on every start, empty while not running."},
 				"state":    map[string]any{"type": "string", "enum": sandboxStateNames},
 				"cause":    nullableString,
+				"stage":    schemaRef("StartupStage"),
+				"reason":   schemaRef("StartupReason"),
 				"node_id":  nullableString,
 				"snapshot": map[string]any{"type": "string"},
 				"cpu":      map[string]any{"type": "number"},
@@ -822,6 +827,8 @@ func schemas() map[string]any {
 			"required": []string{"cause"},
 			"properties": map[string]any{
 				"cause":     map[string]any{"type": "string", "enum": execCauseNames},
+				"stage":     schemaRef("StartupStage"),
+				"reason":    schemaRef("StartupReason"),
 				"exit_code": map[string]any{"type": "integer"},
 				"signal":    map[string]any{"type": "integer"},
 			},

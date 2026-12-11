@@ -23,7 +23,7 @@ const defaultPTYIdle = 300 * time.Second
 func runPTY(dir string, spec Spec, ctl *controlServer) error {
 	master, slave, err := openPTY(spec.Pty.Rows, spec.Pty.Cols)
 	if err != nil {
-		return failStart(dir)
+		return failStart(dir, err)
 	}
 	defer master.Close() //nolint:errcheck // reader already stopped
 
@@ -35,7 +35,7 @@ func runPTY(dir string, spec Spec, ctl *controlServer) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
 		slave.Close() //nolint:errcheck // start failed
-		return failStart(dir)
+		return failCommandStart(dir, cmd, err)
 	}
 	slave.Close() //nolint:errcheck // the child owns it now
 	_ = writeStarted(dir, time.Now().UTC())

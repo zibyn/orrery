@@ -12,6 +12,7 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
+	"github.com/zibyn/orrery/internal/supervisor"
 )
 
 // recordSandboxObserved applies what the Agent saw with the generation fence:
@@ -72,15 +73,20 @@ func (n *nodeService) recordSandboxObserved(ctx context.Context, nodeID uuid.UUI
 			n.s.log.Warn("record SandboxObserved committing", "sandbox_id", id, "error", err)
 		}
 	case nodeproto.SandboxPhaseCreateFailed, nodeproto.SandboxPhaseCommitFailed:
-		cause := obs.Cause
-		if cause == "" {
+		cause := "commit_failed"
+		if nodeproto.SandboxPhase(obs.Phase) == nodeproto.SandboxPhaseCreateFailed {
 			cause = "runtime_create_failed"
-			if nodeproto.SandboxPhase(obs.Phase) == nodeproto.SandboxPhaseCommitFailed {
-				cause = "commit_failed"
+			switch obs.Cause {
+			case "runtime_create_failed", "image_pull_failed", "resource_fetch_failed":
+				cause = obs.Cause
 			}
 		}
+		stage, reason := supervisor.SanitizeDiagnostic(obs.Stage, obs.Reason)
+		if nodeproto.SandboxPhase(obs.Phase) != nodeproto.SandboxPhaseCreateFailed || stage != "sandbox_create" {
+			stage, reason = "", ""
+		}
 		rows, err := n.s.q.MarkSandboxFailed(ctx, store.MarkSandboxFailedParams{
-			ID: id, Generation: obs.Generation, Cause: &cause,
+			ID: id, Generation: obs.Generation, Cause: &cause, Stage: stage, Reason: reason,
 		})
 		if err != nil {
 			n.s.log.Warn("record SandboxObserved create_failed", "sandbox_id", id, "error", err)

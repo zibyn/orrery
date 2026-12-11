@@ -224,6 +224,8 @@ type sandboxDTO struct {
 	Address       string             `json:"address"`
 	State         string             `json:"state"`
 	Cause         *string            `json:"cause"`
+	Stage         *string            `json:"stage,omitempty"`
+	Reason        *string            `json:"reason,omitempty"`
 	NodeID        *string            `json:"node_id"`
 	Snapshot      string             `json:"snapshot"`
 	CPU           float64            `json:"cpu"`
@@ -979,7 +981,7 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 		ID: sb.ID.String(), Name: sb.Name, Labels: labels,
 		Runtime: sandboxRuntimeValue(sb.Runtime),
 		Egress:  sandboxEgress{Mode: new(sandboxEgressValue(sb.EgressMode)), Allow: sb.EgressAllow},
-		State:   sb.State, Cause: sb.Cause, NodeID: uuidPtr(sb.NodeID),
+		State:   sb.State, Cause: sb.Cause, Stage: sb.Stage, Reason: sb.Reason, NodeID: uuidPtr(sb.NodeID),
 		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory,
 		IdleStop: sb.IdleStopSeconds, CreatedAt: sb.CreatedAt.Time.UTC(),
 		Conditions:    parseSandboxConditions(sb.Conditions).names(),

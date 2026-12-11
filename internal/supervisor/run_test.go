@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -108,6 +109,158 @@ func TestRunStreamsOutputAndExit(t *testing.T) {
 	if err := RunIn(root, "exec-1"); err != nil {
 		t.Fatalf("duplicate run: %v", err)
 	}
+}
+
+func TestRunMissingCommandDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	result := runDiagnostic(t, root, Spec{Argv: []string{"orrery-command-does-not-exist"}, Cwd: root})
+	if result["cause"] != "start_failed" || result["stage"] != "exec_start" || result["reason"] != "command_not_found" {
+		t.Fatalf("exit = %v, want start_failed / exec_start / command_not_found", result)
+	}
+}
+
+func TestRunMissingCwdDiagnostic(t *testing.T) {
+	for _, pty := range []*PTY{nil, {Rows: 24, Cols: 80}} {
+		t.Run(fmt.Sprintf("pty=%t", pty != nil), func(t *testing.T) {
+			root := t.TempDir()
+			result := runDiagnostic(t, root, Spec{Argv: []string{"/bin/true"}, Cwd: filepath.Join(root, "missing-cwd"), Pty: pty})
+			if result["cause"] != "start_failed" || result["stage"] != "exec_start" || result["reason"] != "cwd_not_found" {
+				t.Fatalf("exit = %v, want start_failed / exec_start / cwd_not_found", result)
+			}
+		})
+	}
+}
+
+func TestRunPermissionDiagnostic(t *testing.T) {
+	for _, pty := range []*PTY{nil, {Rows: 24, Cols: 80}} {
+		t.Run(fmt.Sprintf("pty=%t", pty != nil), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "not-executable")
+			if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			result := runDiagnostic(t, root, Spec{Argv: []string{path}, Cwd: root, Pty: pty})
+			if result["cause"] != "start_failed" || result["stage"] != "exec_start" || result["reason"] != "permission_denied" {
+				t.Fatalf("exit = %v, want start_failed / exec_start / permission_denied", result)
+			}
+		})
+	}
+}
+
+func TestRunPTYMissingCommandDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	result := runDiagnostic(t, root, Spec{Argv: []string{"orrery-command-does-not-exist"}, Cwd: root, Pty: &PTY{Rows: 24, Cols: 80}})
+	if result["cause"] != "start_failed" || result["stage"] != "exec_start" || result["reason"] != "command_not_found" {
+		t.Fatalf("PTY exit = %v, want start_failed / exec_start / command_not_found", result)
+	}
+}
+
+func TestExitRecordRejectsUnsafeDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteExit(dir, Exit{Cause: "start_failed", Stage: "/host/private/diagnostic-secret", Reason: "diagnostic-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "exit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("diagnostic-secret")) || bytes.Contains(raw, []byte("/host/private")) {
+		t.Fatalf("unsafe persisted diagnostic: %s", raw)
+	}
+}
+
+func TestRunAbsoluteMissingCommandDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	result := runDiagnostic(t, root, Spec{Argv: []string{filepath.Join(root, "absent-command")}, Cwd: root})
+	if result["reason"] != "command_not_found" {
+		t.Fatalf("exit = %v, want command_not_found", result)
+	}
+}
+
+func TestMissingInterpreterRemainsUnclassified(t *testing.T) {
+	for _, pty := range []*PTY{nil, {Rows: 24, Cols: 80}} {
+		t.Run(fmt.Sprintf("pty=%t", pty != nil), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "script")
+			if err := os.WriteFile(path, []byte("#!/nonexistent/diagnostic-secret-interpreter\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			result := runDiagnostic(t, root, Spec{Argv: []string{path}, Cwd: root, Pty: pty})
+			if result["cause"] != "start_failed" || result["stage"] != "exec_start" || result["reason"] != nil {
+				t.Fatalf("ambiguous ENOENT = %v, want no reason", result)
+			}
+		})
+	}
+}
+
+func TestRunPreparationFailureStage(t *testing.T) {
+	root := t.TempDir()
+	done := make(chan error, 1)
+	go func() { done <- RunIn(root, "prepare") }()
+	conn := dialControl(t, filepath.Join(root, "prepare", "ctl.sock"))
+	if err := os.Mkdir(filepath.Join(root, "prepare", "output"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := json.Marshal(Spec{Argv: []string{"/bin/true"}, Cwd: root})
+	if _, err := conn.Write(append(spec, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Supervisor did not finish")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "prepare", "exit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["cause"] != "start_failed" || result["stage"] != "exec_prepare" || result["reason"] != nil {
+		t.Fatalf("preparation failure = %s, want exec_prepare without a guessed reason", raw)
+	}
+}
+
+func runDiagnostic(t *testing.T, root string, spec Spec) map[string]any {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- RunIn(root, "diagnostic") }()
+	conn := dialControl(t, filepath.Join(root, "diagnostic", "ctl.sock"))
+	spec.SecretEnv = map[string]string{"TOKEN": "diagnostic-secret"}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(append(raw, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Supervisor did not finish")
+	}
+	raw, err = os.ReadFile(filepath.Join(root, "diagnostic", "exit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(root)) || bytes.Contains(raw, []byte("diagnostic-secret")) {
+		t.Fatalf("unsafe diagnostic: %s", raw)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
 }
 
 func TestRunCancel(t *testing.T) {

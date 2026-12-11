@@ -149,6 +149,21 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 Sandbox 和 Exec 保留原有 `cause`；已确认的失败可附带白名单枚举 `stage` 和 `reason`，区分命令、工作目录、权限和可确认的磁盘限额或文件系统空间不足。未知或来自旧 Agent 的结果可不带诊断字段；不发布宿主路径、环境、Secret、原始错误或从用户 stderr 猜测的原因。
 
+启动诊断在 Sandbox 响应顶层、Exec 的 `result` 内；普通输出的末尾 `result` 帧和 PTY 的 `exit` 帧使用同样的枚举：
+
+| 字段 | 值 | 含义 |
+|---|---|---|
+| `stage` | `sandbox_create` | Agent 应用 Sandbox Create 失败；更细的既有分类仍由 `cause` 表达 |
+| `stage` | `exec_prepare` | Supervisor 在启动命令之前准备控制规格、输出或 PTY 失败 |
+| `stage` | `exec_start` | Supervisor 尝试启动命令失败，`cause` 仍为 `start_failed` |
+| `reason` | `command_not_found` | 命令查找失败，或确认命令路径不存在；不把已有文件的缺解释器/动态加载器归到这里 |
+| `reason` | `cwd_not_found` | 已确认工作目录不存在 |
+| `reason` | `permission_denied` | 类型化权限错误（如 EACCES/EPERM） |
+| `reason` | `disk_quota_exceeded` | 类型化 EDQUOT；03 的存储路径可复用，不等于 User 配额 `cause=quota_exceeded` |
+| `reason` | `filesystem_full` | 类型化 ENOSPC；不等于已确认命中单实例磁盘限额 |
+
+只确认阶段时仅带 `stage`；不能可靠确认的原因省略 `reason`，裸错误或相似文本不作为证据。旧行/旧 Agent 允许两字段都缺失；未知枚举在信任边界丢弃。Exec 的首次终态结果与 Sandbox 同 generation 的首次失败持久化后，重复交付不覆盖；Sandbox 再次 start 清除上一次诊断。用户 GET 重读无需 Agent 在线。
+
 **Exec**：`GET /execs/{id}` · `POST /execs/{id}/cancel` · `GET /execs/{id}/output` · `GET /execs/{id}/pty`，见 §4。
 
 **Node 与容量**

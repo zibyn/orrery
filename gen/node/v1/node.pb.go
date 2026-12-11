@@ -1585,8 +1585,11 @@ type SandboxObserved struct {
 	// With "committing": the commit keeps failing and is being retried; the
 	// Control Plane shows commit_stalled.
 	CommitRetrying bool `protobuf:"varint,6,opt,name=commit_retrying,json=commitRetrying,proto3" json:"commit_retrying,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional safe startup diagnostics (api.md); never raw error text.
+	Stage         string `protobuf:"bytes,7,opt,name=stage,proto3" json:"stage,omitempty"`
+	Reason        string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxObserved) Reset() {
@@ -1659,6 +1662,20 @@ func (x *SandboxObserved) GetCommitRetrying() bool {
 		return x.CommitRetrying
 	}
 	return false
+}
+
+func (x *SandboxObserved) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
+func (x *SandboxObserved) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 type CommandResult struct {
@@ -3749,9 +3766,12 @@ type OutputFrame struct {
 	Stream string `protobuf:"bytes,2,opt,name=stream,proto3" json:"stream,omitempty"`
 	Data   []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	// Set only on the exit frame.
-	Cause         string `protobuf:"bytes,4,opt,name=cause,proto3" json:"cause,omitempty"`
-	ExitCode      *int32 `protobuf:"varint,5,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
-	Signal        *int32 `protobuf:"varint,6,opt,name=signal,proto3,oneof" json:"signal,omitempty"`
+	Cause    string `protobuf:"bytes,4,opt,name=cause,proto3" json:"cause,omitempty"`
+	ExitCode *int32 `protobuf:"varint,5,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	Signal   *int32 `protobuf:"varint,6,opt,name=signal,proto3,oneof" json:"signal,omitempty"`
+	// Optional safe startup diagnostics on exit frames (api.md).
+	Stage         string `protobuf:"bytes,7,opt,name=stage,proto3" json:"stage,omitempty"`
+	Reason        string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3826,6 +3846,20 @@ func (x *OutputFrame) GetSignal() int32 {
 		return *x.Signal
 	}
 	return 0
+}
+
+func (x *OutputFrame) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
+func (x *OutputFrame) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 type OutputBatch struct {
@@ -4178,7 +4212,7 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x0e2\x1f.orrery.node.v1.CapabilityValueR\x05value\"/\n" +
 	"\x03GPU\x12\x12\n" +
 	"\x04uuid\x18\x01 \x01(\tR\x04uuid\x12\x14\n" +
-	"\x05model\x18\x02 \x01(\tR\x05model\"\xbf\x01\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\"\xed\x01\n" +
 	"\x0fSandboxObserved\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1e\n" +
@@ -4188,7 +4222,9 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x05phase\x18\x03 \x01(\tR\x05phase\x12\x14\n" +
 	"\x05cause\x18\x04 \x01(\tR\x05cause\x12\x18\n" +
 	"\aaddress\x18\x05 \x01(\tR\aaddress\x12'\n" +
-	"\x0fcommit_retrying\x18\x06 \x01(\bR\x0ecommitRetrying\"D\n" +
+	"\x0fcommit_retrying\x18\x06 \x01(\bR\x0ecommitRetrying\x12\x14\n" +
+	"\x05stage\x18\a \x01(\tR\x05stage\x12\x16\n" +
+	"\x06reason\x18\b \x01(\tR\x06reason\"D\n" +
 	"\rCommandResult\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x14\n" +
@@ -4383,14 +4419,16 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x17\n" +
 	"\aexec_id\x18\x02 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +
-	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"\xb9\x01\n" +
+	"sandbox_id\x18\x03 \x01(\tR\tsandboxId\"\xe7\x01\n" +
 	"\vOutputFrame\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x03R\x03seq\x12\x16\n" +
 	"\x06stream\x18\x02 \x01(\tR\x06stream\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x14\n" +
 	"\x05cause\x18\x04 \x01(\tR\x05cause\x12 \n" +
 	"\texit_code\x18\x05 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x1b\n" +
-	"\x06signal\x18\x06 \x01(\x05H\x01R\x06signal\x88\x01\x01B\f\n" +
+	"\x06signal\x18\x06 \x01(\x05H\x01R\x06signal\x88\x01\x01\x12\x14\n" +
+	"\x05stage\x18\a \x01(\tR\x05stage\x12\x16\n" +
+	"\x06reason\x18\b \x01(\tR\x06reasonB\f\n" +
 	"\n" +
 	"_exit_codeB\t\n" +
 	"\a_signal\"z\n" +

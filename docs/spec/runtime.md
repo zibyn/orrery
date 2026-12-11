@@ -37,7 +37,7 @@ Supervisor 和命令都以镜像默认的 USER 运行，平台不另选 uid。`/
 |---|---|
 | `output` | 只追加的帧文件。每帧为 `[1 字节 stream][4 字节长度，大端][data]`，stream 取 `stdout`、`stderr` 或 `truncated` |
 | `started` | execve 成功后原子写入（先写 tmp 再 rename），内容是 `started_at` |
-| `exit` | 原子写入的 JSON：`{cause, exit_code?, signal?, finished_at}` |
+| `exit` | 原子写入的 JSON：`{cause, exit_code?, signal?, finished_at, stage?, reason?}`；诊断枚举见 `api.md` §3，普通 Exec 和 PTY 相同 |
 | `ctl.sock` | 控制 socket，见 §5 |
 | `oom_kill` | 只在 runsc Node 上有：Agent 在发 spec 之前读到的宿主 cgroup `oom_kill` 计数，十进制整数，原子写入（§9） |
 

@@ -1,0 +1,2 @@
+ALTER TABLE execs DROP COLUMN stage, DROP COLUMN reason;
+ALTER TABLE sandboxes DROP COLUMN stage, DROP COLUMN reason;

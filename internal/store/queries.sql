@@ -409,7 +409,7 @@ WHERE owner_id = $1 AND kind = 'user'
 
 -- name: StartSandbox :one
 UPDATE sandboxes
-SET desired_state = 'running', state = 'pending', cause = NULL, address = NULL,
+SET desired_state = 'running', state = 'pending', cause = NULL, stage = NULL, reason = NULL, address = NULL,
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state = 'stopped'
 RETURNING *;
@@ -500,7 +500,7 @@ WHERE id = $1 AND desired_state = 'deleted';
 
 -- name: MarkSandboxReady :execrows
 UPDATE sandboxes
-SET state = 'ready', cause = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
+SET state = 'ready', cause = NULL, stage = NULL, reason = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
 WHERE id = $1 AND generation = $2 AND desired_state = 'running'
   AND state IN ('pending', 'provisioning');
 
@@ -512,9 +512,14 @@ SET address = NULLIF(sqlc.arg('address')::text, '')
 WHERE id = $1 AND generation = $2 AND desired_state = 'running'
   AND state IN ('provisioning', 'ready');
 
+-- Preserve the first failure while matching retries so runtime release can
+-- recover if the Control Plane stopped between the result and cleanup.
 -- name: MarkSandboxFailed :execrows
 UPDATE sandboxes
-SET state = 'failed', cause = $3, conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now()
+SET state = 'failed', cause = CASE WHEN state = 'failed' THEN cause ELSE $3 END,
+    conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now(),
+    stage = CASE WHEN state = 'failed' THEN stage ELSE NULLIF(sqlc.arg('stage')::text, '') END,
+    reason = CASE WHEN state = 'failed' THEN reason ELSE NULLIF(sqlc.arg('reason')::text, '') END
 WHERE id = $1 AND generation = $2 AND state <> 'deleted';
 
 -- SetSandboxConditions writes the Agent-reported condition set under the
@@ -751,7 +756,8 @@ WHERE id = $1;
 
 -- name: FinishExec :execrows
 UPDATE execs
-SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL
+SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL,
+    stage = NULLIF(sqlc.arg('stage')::text, ''), reason = NULLIF(sqlc.arg('reason')::text, '')
 WHERE id = $1 AND finished_at IS NULL;
 
 -- name: FinishSandboxExecs :execrows
