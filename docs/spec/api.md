@@ -84,6 +84,7 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 | `POST /sandboxes` | 见下文请求体 |
 | `GET /sandboxes` | 过滤：`owner`（admin）、`state`、`label`、`node`、`has_gpu` |
 | `GET /sandboxes/{id}` | 支持 `?wait_for=` |
+| `GET /sandboxes/{id}/usage` | 复用 Sandbox 归属权限；只返回当前 Node、当前运行代次的最新采样。包含采样时间、新鲜度和不可用项；未知值不是零 |
 | `DELETE /sandboxes/{id}` | 先取消正在跑的 Exec，再删除；它的 Generation 和上次运行它的 Node 上的缓存一并删除（`DropSandboxDisk`），持有的卷随之释放 |
 | `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
 | `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`；它所在 Node 的 Agent 协议 minor 低于 8（不认识 `CommitSandbox`）时也返回 `409`，detail 说明须先升级这台 Node 的 Agent，`commit_requested` 不增加（`node-protocol.md`）。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
@@ -102,10 +103,15 @@ snapshot?: SnapshotVersion id 或 Snapshot 名   # 名字解析到 current 版�
 resources?: [{resource, version?, mount?}]   # 创建时解析成具体版本，只读挂载到 /resources/<mount>；mount 是单段名字，默认取 Resource 名
 secrets?: {ENV_NAME: secret_name}
 cpu, memory, gpu?: {count, model?}
+disk?: 非负整数字节                # 单 Sandbox 本地磁盘硬上限；下文定义默认值
 idle_stop?: 秒数，默认 900，0 表示关闭
 egress?: {mode: open|none|allowlist, allow?: [CIDR[:port]]}   # 不写等于 {mode: open}
 links?: {from: [sandbox_id], ports?: [port]}   # Sandbox Link：允许哪些自己的 Sandbox 连进来；写了就只有这些来源能连进来。不写时没有入站链，别的 Node 上的 Sandbox 经 Mesh 连不进来，同一 Node 上的连不连得进来取决于运维是否在 Egress Rules 的 `deny` 里列了 Sandbox 子网（`defaults.md`，`runtime.md` §13）
 ```
+
+`disk` 创建后不可变，响应返回生效值。省略取部署默认；部署默认不限时 `0` 表示不限。部署默认有限时，它也是请求上限，显式 `0` 或超过默认值返回 `400 invalid_request`。升级前的 Sandbox 保持不限。有限请求只允许在已自检可强制限额的 Node 上启动；按既有期限排队，`blocked_reason` 区分缺少能力与磁盘空间不足，不降级为不限。限额计入根文件系统的可写层和持有卷的本地 `data/` 分配块，不是物理容量预留。
+
+`usage` 中 CPU 是采样间的平均占用核数，内存以字节返回实例实际用量与上限；GPU 只按分配给该实例的整卡 UUID 返回利用率及显存。磁盘样本仅来自限额项目；实例停止、换代、Node 离线或未能可靠归因时不返回旧值或整机值。`/metrics` 只允许 admin 抓取，以 Prometheus 文本提供平台汇总，不含 Sandbox、owner 等标识。
 
 Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装的包、`/workspace` 里的文件）跨 stop 和 start 保留，删除 Sandbox 时才删；停止时提交为 Generation，之后可以在任意可行的 Node 上启动（Volumes，`runtime.md` §16）。`/workspace` 是普通目录，是 Exec 的默认 cwd。
 
@@ -141,6 +147,8 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 - 只放到 `sandbox_links` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 返回 `422 unsupported`，`runtime: local` 带 `links` 同样是 `422 unsupported`。放置时目标只考虑与每个已放置来源的 Node 相同或有 Mesh 通路的 Node；反过来，来源晚于目标放置时，也只考虑与每个已放置目标的 Node 相同或有通路的 Node（`runtime.md` §15）。候选之中优先已放置的另一端所在的 Node。还在 `pending` 的另一端不约束放置；重新启动的 Sandbox 和新建的一样按这条规则放置。
 - 地址不做 DNS，也不写 `/etc/hosts`：调用方用 `GET /sandboxes/{id}` 的 `address`，目标重启后要重新读。
 
+Sandbox 和 Exec 保留原有 `cause`；已确认的失败可附带白名单枚举 `stage` 和 `reason`，区分命令、工作目录、权限和可确认的磁盘限额或文件系统空间不足。未知或来自旧 Agent 的结果可不带诊断字段；不发布宿主路径、环境、Secret、原始错误或从用户 stderr 猜测的原因。
+
 **Exec**：`GET /execs/{id}` · `POST /execs/{id}/cancel` · `GET /execs/{id}/output` · `GET /execs/{id}/pty`，见 §4。
 
 **Node 与容量**
@@ -154,7 +162,7 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 Node 的 `status_reason` 说明它为什么 `unavailable`：`heartbeat_stale`（心跳过期或从未上报）、`runtime_unhealthy`、`capability_missing`（缺少必需的 Runtime Capability）；其余状态时为 `null`。
 
-**容量**：`cpu`、`memory` 是 Resource Allocation，不是使用率，形如 `{gpu_pool: {total, allocated}, general_pool: {total, allocated}}`，划分与准入一致：`gpu_pool.total` = GPU 数 × 每卡份额，`general_pool.total` = 扣除宿主预留后的可分配量 − `gpu_pool.total`；`allocated` 分别是有 GPU、无 GPU 的 Sandbox 的 Allocation 之和。没有 GPU 的 Node `gpu_pool` 为 `null`，`general_pool` 即全部可分配量。CPU 单位是核，内存是字节。`disk` 是 `{total, free, watermark}`（字节、字节、比例），没有 `allocated`：磁盘按观测到的剩余空间与 watermark 把关。尚未上报硬件的 Node 这三项都是 `null`。
+**容量**：`cpu`、`memory` 是 Resource Allocation，不是使用率，形如 `{gpu_pool: {total, allocated}, general_pool: {total, allocated}}`，划分与准入一致：`gpu_pool.total` = GPU 数 × 每卡份额，`general_pool.total` = 扣除宿主预留后的可分配量 − `gpu_pool.total`；`allocated` 分别是有 GPU、无 GPU 的 Sandbox 的 Allocation 之和。没有 GPU 的 Node `gpu_pool` 为 `null`，`general_pool` 即全部可分配量。CPU 单位是核，内存是字节。`disk` 保留 `{total, free, watermark}`（字节、字节、比例），没有 `allocated`。磁盘按实际承载写入的文件系统及水位把关，同盘只计一次；公开受限存储区域，不暴露宿主路径。取数失败不视为空间充足。尚未上报硬件的 Node 这三项都是 `null`。
 
 Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经在运行的不受影响。
 
