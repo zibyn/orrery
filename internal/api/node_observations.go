@@ -96,6 +96,7 @@ func (n *nodeService) recordSandboxObserved(ctx context.Context, nodeID uuid.UUI
 			if err := releaseRuntime(ctx, n.s.q, id); err != nil {
 				n.s.log.Warn("release runtime", "sandbox_id", id, "error", err)
 			}
+			n.s.usage.forget(id)
 			n.s.reconcile.notify()
 		}
 	case nodeproto.SandboxPhaseGone:

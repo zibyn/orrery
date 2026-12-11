@@ -324,14 +324,14 @@ func metricsBody(t *testing.T, a *volumeAPI) string {
 // no longer count them.
 func TestUsageSamplesForgottenWhenSandboxLeavesReady(t *testing.T) {
 	a := newVolumeAPI(t)
-	recordFresh := func() string {
+	recordFresh := func() (string, uuid.UUID) {
 		sandboxID, nodeID, conn := usageReadySandbox(t, a, 1, 0)
 		(&nodeService{s: a.s}).recordSandboxUsage(context.Background(), nodeID, conn, &nodev1.SandboxUsage{
 			Samples: []*nodev1.SandboxUsageSample{{
 				SandboxId: sandboxID, Generation: 1, SampledAt: time.Now().UTC().Format(time.RFC3339Nano),
 			}},
 		})
-		return sandboxID
+		return sandboxID, nodeID
 	}
 	assertNoSamples := func(stage string) {
 		t.Helper()
@@ -346,13 +346,45 @@ func TestUsageSamplesForgottenWhenSandboxLeavesReady(t *testing.T) {
 		}
 	}
 
-	stopped := recordFresh()
+	stopped, _ := recordFresh()
 	a.stop(stopped)
 	assertNoSamples("after stop")
 
-	deleted := recordFresh()
+	deleted, _ := recordFresh()
 	a.do(http.MethodDelete, "/sandboxes/"+deleted, nil).want(t, http.StatusAccepted)
 	assertNoSamples("after delete")
+
+	// The Idle Stop sweep stops a ready Sandbox without any REST call, so it
+	// must forget the sample itself.
+	idle, _ := recordFresh()
+	if _, err := a.s.pool.Exec(a.ctx,
+		`UPDATE sandboxes SET idle_stop_seconds = 1, last_activity_at = now() - interval '1 hour' WHERE id = $1`,
+		uuid.MustParse(idle)); err != nil {
+		t.Fatal(err)
+	}
+	a.s.reconcile.idle(a.ctx)
+	var state string
+	if err := a.s.pool.QueryRow(a.ctx, `SELECT state FROM sandboxes WHERE id = $1`, uuid.MustParse(idle)).Scan(&state); err != nil || state != "stopping" {
+		t.Fatalf("idle stop state = %q, %v; want stopping", state, err)
+	}
+	assertNoSamples("after idle stop")
+
+	// A Sandbox marked failed from the Reconciler leaves ready without a REST
+	// call either.
+	failed, _ := recordFresh()
+	sb, err := a.s.q.GetSandbox(a.ctx, uuid.MustParse(failed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.s.reconcile.fail(a.ctx, sb, "runtime_lost")
+	assertNoSamples("after failed mark")
+
+	// The same holds for a failure the Agent observes.
+	observed, node := recordFresh()
+	(&nodeService{s: a.s}).recordSandboxObserved(a.ctx, node, &nodev1.SandboxObserved{
+		SandboxId: observed, Generation: 1, Phase: "create_failed",
+	})
+	assertNoSamples("after create_failed observation")
 }
 
 func TestSandboxUsageMissingMeasurementIsUnknown(t *testing.T) {

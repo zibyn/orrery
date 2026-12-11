@@ -538,6 +538,14 @@ func (r *Runtime) releaseProject(id uuid.UUID) error {
 		if !ok {
 			return nil
 		}
+		// A handoff still names this Sandbox as the Volume's owner, so the
+		// mapping must stay until the transfer completes or the ledger no
+		// longer loads at all.
+		for _, h := range l.Handoffs {
+			if h.From == id.String() || h.To == id.String() {
+				return nil
+			}
+		}
 		for volume, owner := range l.Volumes {
 			if owner != id.String() {
 				continue
@@ -553,11 +561,6 @@ func (r *Runtime) releaseProject(id uuid.UUID) error {
 				delete(l.Volumes, volume)
 			default:
 				slog.Warn("keep a Volume project mapping: its data is unreadable", "sandbox_id", id, "volume_id", volume, "error", err)
-				return nil
-			}
-		}
-		for _, h := range l.Handoffs {
-			if h.From == id.String() || h.To == id.String() {
 				return nil
 			}
 		}
@@ -814,7 +817,9 @@ func (r *Runtime) probeDiskQuota(snapshotRoot string) bool {
 	defer func() {
 		// The directory (and the inode charged to the probe project) must be
 		// gone before the ID can be released; the probe is not a Sandbox.
-		_ = os.RemoveAll(dir)
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("remove the quota probe directory", "path", dir, "error", err)
+		}
 		if reserved {
 			if err := r.releaseProject(id); err != nil {
 				slog.Warn("release the quota probe project", "error", err)

@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -208,6 +211,46 @@ func TestQuotaProbeLeavesNoLedgerEntry(t *testing.T) {
 	}
 }
 
+// A probe whose directory cannot be removed must say so: a silent failure
+// leaves the ID charged with nothing to retry from.
+func TestQuotaProbeLogsCleanupFailure(t *testing.T) {
+	rt, _ := newQuotaRuntime(t)
+	rt.diskUsage = func(string) (uint64, uint64, uint64, error) {
+		return 1, 1 << 30, 1 << 31, nil
+	}
+	orig := xfsBoundary.inode
+	var probeDir string
+	xfsBoundary.inode = func(path string, set *uint32) (xfsAttributes, error) {
+		if set != nil && strings.HasPrefix(filepath.Base(path), "quota-probe-") {
+			probeDir = path
+			if err := os.WriteFile(filepath.Join(path, "nested"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return orig(path, set)
+	}
+	t.Cleanup(func() {
+		if probeDir != "" {
+			_ = os.Chmod(probeDir, 0o700)
+			_ = os.RemoveAll(probeDir)
+		}
+	})
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	if rt.probeDiskQuota(rt.dataRoot) {
+		t.Fatal("probe without enforcement reported support")
+	}
+	if !strings.Contains(logs.String(), "remove the quota probe directory") {
+		t.Fatalf("cleanup failure was silent: %q", logs.String())
+	}
+}
+
 // A Create takes the Sandbox away from eviction before it prepares the quota:
 // the clean mark goes under diskMu first, or eviction can drop a stopped
 // Sandbox's disk and release its project mid-Create.
@@ -317,6 +360,42 @@ func TestQuotaReleasedIDReusedOnlyWhenSafe(t *testing.T) {
 	}
 	if p.ID != released {
 		t.Fatalf("safe released project = %d, want %d", p.ID, released)
+	}
+}
+
+// releaseProject must keep the Volume mapping a pending handoff still names:
+// dropping it writes a ledger that no longer loads, so every later finite
+// Create, adopt, probe and ProjectUsage fails.
+func TestQuotaReleaseKeepsPendingHandoffVolumeMapping(t *testing.T) {
+	rt, fake := newQuotaRuntime(t)
+	oldID, newID := uuid.New(), uuid.New()
+	volume := uuid.NewString()
+	const (
+		oldProject = uint32(1 << 24)
+		newProject = uint32(1<<24) + 1
+		limit      = int64(8 << 20)
+	)
+	if err := rt.quotaLedger(func(l *projectLedger) error {
+		l.Next = newProject + 1
+		l.Sandboxes[oldID.String()] = projectIdentity{ID: oldProject, Limit: limit, Device: fake.device}
+		l.Sandboxes[newID.String()] = projectIdentity{ID: newProject, Limit: limit, Device: fake.device}
+		l.Volumes[volume] = oldID.String()
+		l.Handoffs[volume] = projectHandoff{From: oldID.String(), To: newID.String(), OldProject: oldProject}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The local write cache is already gone, which used to let releaseProject
+	// delete the mapping before it noticed the handoff.
+	if err := rt.releaseProject(oldID); err != nil {
+		t.Fatal(err)
+	}
+	l := readQuotaLedger(t, rt)
+	if got := l.Volumes[volume]; got != oldID.String() {
+		t.Fatalf("pending handoff Volume owner = %q, want %q", got, oldID)
+	}
+	if _, ok := l.Sandboxes[oldID.String()]; !ok {
+		t.Fatalf("released a project a pending handoff still names: %+v", l.Sandboxes)
 	}
 }
 
