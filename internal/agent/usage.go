@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,6 +124,15 @@ func (u *usageSampler) sample(rt *Runtime, id uuid.UUID, generation int64, now t
 			if limit, err := strconv.ParseUint(text, 10, 64); err == nil {
 				sample.MemoryLimitBytes = &limit
 			}
+		}
+	}
+	// Disk is the kernel project meter that enforces the limit, not an
+	// Allocation or the whole node disk. An unlimited or unverifiable Sandbox
+	// has no reliable reading, so the field stays absent.
+	if used, err := rt.ProjectUsage(id); err == nil {
+		if used <= math.MaxInt64 {
+			disk := int64(used)
+			sample.DiskBytes = &disk
 		}
 	}
 

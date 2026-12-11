@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -138,18 +139,29 @@ func xfsDevice(path string) (uint64, error) {
 }
 
 // Identity is outside sandboxes/: DropSandboxDisk and failed creates must not
-// free an ID while open/unlinked or cached inodes may still charge it. IDs and
-// Volume ownership are tombstoned forever in this first slice; ticket 05 owns
-// safe reclamation and cross-Sandbox handoff.
+// free an ID while open/unlinked or cached inodes may still charge it.
+// Released IDs are held until the kernel meter proves no block or inode still
+// charges them; a Volume is reassigned to its new holder's project before the
+// ledger names that holder, so a crash resumes rather than misattributes.
 type projectIdentity struct {
 	ID     uint32 `json:"id"`
 	Limit  int64  `json:"limit"`
 	Device uint64 `json:"device"`
 }
+type projectHandoff struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	OldProject uint32 `json:"old_project"`
+	// Prior lists projects an abandoned earlier handoff may already have
+	// charged, so a resumed transfer attributes them too.
+	Prior []uint32 `json:"prior,omitempty"`
+}
 type projectLedger struct {
 	Next      uint32                     `json:"next"`
 	Sandboxes map[string]projectIdentity `json:"sandboxes"`
 	Volumes   map[string]string          `json:"volumes"`
+	Handoffs  map[string]projectHandoff  `json:"handoffs,omitempty"`
+	Released  []uint32                   `json:"released,omitempty"`
 }
 
 func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
@@ -166,7 +178,7 @@ func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
 		return err
 	}
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-	ledger := projectLedger{Next: 1 << 24, Sandboxes: map[string]projectIdentity{}, Volumes: map[string]string{}}
+	ledger := projectLedger{Next: 1 << 24, Sandboxes: map[string]projectIdentity{}, Volumes: map[string]string{}, Handoffs: map[string]projectHandoff{}}
 	path := filepath.Join(dir, "projects.json")
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -176,6 +188,9 @@ func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
 		if ledger.Next < 1<<24 || ledger.Sandboxes == nil || ledger.Volumes == nil {
 			return errors.New("invalid project identities")
 		}
+		if ledger.Handoffs == nil {
+			ledger.Handoffs = map[string]projectHandoff{}
+		}
 		seen := map[uint32]bool{}
 		for sandbox, p := range ledger.Sandboxes {
 			if _, err := uuid.Parse(sandbox); err != nil || p.ID < 1<<24 || p.ID >= ledger.Next || p.Limit < 512 || p.Device == 0 || seen[p.ID] {
@@ -183,12 +198,43 @@ func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
 			}
 			seen[p.ID] = true
 		}
+		for _, id := range ledger.Released {
+			if id < 1<<24 || id >= ledger.Next || seen[id] {
+				return errors.New("invalid released project identity")
+			}
+			seen[id] = true
+		}
 		for volume, owner := range ledger.Volumes {
 			if _, err := uuid.Parse(volume); err != nil {
 				return errors.New("invalid project Volume identity")
 			}
 			if _, ok := ledger.Sandboxes[owner]; !ok {
 				return errors.New("missing Volume project owner")
+			}
+		}
+		for volume, h := range ledger.Handoffs {
+			if _, err := uuid.Parse(volume); err != nil {
+				return errors.New("invalid handoff Volume identity")
+			}
+			from, ok := ledger.Sandboxes[h.From]
+			if _, err := uuid.Parse(h.From); err != nil || !ok {
+				return errors.New("missing handoff source")
+			}
+			if _, err := uuid.Parse(h.To); err != nil || h.To == h.From {
+				return errors.New("invalid handoff destination")
+			}
+			if _, ok := ledger.Sandboxes[h.To]; !ok || h.OldProject != from.ID {
+				return errors.New("invalid handoff project")
+			}
+			prior := map[uint32]bool{}
+			for _, id := range h.Prior {
+				if id < 1<<24 || id >= ledger.Next || id == from.ID || prior[id] {
+					return errors.New("invalid handoff source project")
+				}
+				prior[id] = true
+			}
+			if ledger.Volumes[volume] != h.From {
+				return errors.New("handoff Volume owner mismatch")
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -239,23 +285,40 @@ func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
 	return parent.Sync()
 }
 
-func (r *Runtime) reserveProjectID(id uuid.UUID, project uint32, device uint64) error {
-	// Agents with different data roots (or different containerd daemons) can
-	// share XFS. O_EXCL reservations at the filesystem root make their project
-	// namespace common too. A bind-only view without that root is unsupported.
+// xfsRoot is the filesystem root behind a device. Agents with different data
+// roots (or different containerd daemons) can share XFS; O_EXCL reservations
+// there make their project namespace common too. A bind-only view without the
+// root is unsupported.
+func xfsRoot(device uint64) (string, error) {
 	mounts, err := mountinfo.GetMounts(nil)
 	if err != nil {
-		return err
+		return "", err
 	}
-	root := ""
 	for _, m := range mounts {
 		if m.Root == "/" && uint32(m.Major) == unix.Major(device) && uint32(m.Minor) == unix.Minor(device) {
-			root = m.Mountpoint
-			break
+			return m.Mountpoint, nil
 		}
 	}
-	if root == "" {
-		return errors.New("XFS filesystem root is unavailable for durable project reservations")
+	return "", errors.New("XFS filesystem root is unavailable for durable project reservations")
+}
+
+// reservationOwnedBy reports whether this Agent's data root holds the
+// filesystem-root reservation for a released project. A released ID is only
+// taken back when its reservation still names us and the kernel meter shows no
+// charged block or inode.
+func reservationOwnedBy(dataRoot string, device uint64, project uint32) bool {
+	root, err := xfsRoot(device)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".orrery-project-ids", strconv.FormatUint(uint64(project), 10)))
+	return err == nil && strings.HasSuffix(string(data), "\n"+dataRoot+"\n")
+}
+
+func (r *Runtime) reserveProjectID(id uuid.UUID, project uint32, device uint64) error {
+	root, err := xfsRoot(device)
+	if err != nil {
+		return err
 	}
 	dir := filepath.Join(root, ".orrery-project-ids")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -297,13 +360,11 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 	if err != nil {
 		return p, err
 	}
+	transfers := map[string]projectHandoff{}
 	err = r.quotaLedger(func(l *projectLedger) error {
 		for _, v := range volumes {
 			if _, err := uuid.Parse(v.ID); err != nil {
 				return err
-			}
-			if owner := l.Volumes[v.ID]; owner != "" && owner != id.String() {
-				return errors.New("Volume project handoff is not yet supported")
 			}
 		}
 		var exists bool
@@ -313,46 +374,271 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 				return errors.New("persisted project does not match the immutable request")
 			}
 		} else {
-			for {
-				if l.Next == 0 || l.Next >= 1<<31 {
-					return errors.New("project ID space exhausted")
-				}
-				candidate := l.Next
-				l.Next++
-				q, err := readProject(r.dataRoot, candidate)
-				if err != nil && !errors.Is(err, unix.ENOENT) {
-					return err
-				}
-				// Even empty associated inodes prohibit reuse. Existing limits also
-				// reserve a project belonging to something outside this Agent.
-				if q.Inodes != 0 || q.Blocks != 0 || q.RTBlocks != 0 || q.Hard != 0 || q.Soft != 0 || q.InodeHard != 0 || q.InodeSoft != 0 || q.RTHard != 0 || q.RTSoft != 0 {
-					continue
-				}
-				if err := r.reserveProjectID(id, candidate, device); err != nil {
-					if errors.Is(err, os.ErrExist) {
-						continue
-					}
-					return err
-				}
-				p = projectIdentity{ID: candidate, Limit: limit, Device: device}
-				l.Sandboxes[id.String()] = p
-				break
+			p, err = r.allocateProject(l, id, limit, device)
+			if err != nil {
+				return err
 			}
 		}
+		// Record a handoff before touching any inode. Volumes keep naming the
+		// old owner until every file has moved, so a crash resumes the same
+		// transfer instead of charging the new holder for old blocks.
 		for _, v := range volumes {
-			l.Volumes[v.ID] = id.String()
+			owner := l.Volumes[v.ID]
+			if owner == "" || owner == id.String() {
+				continue
+			}
+			old, ok := l.Sandboxes[owner]
+			if !ok {
+				return errors.New("missing Volume project owner")
+			}
+			if old.Device != device {
+				return errors.New("Volume project is on another filesystem")
+			}
+			if h, ok := l.Handoffs[v.ID]; ok {
+				if h.From != owner || h.To != id.String() || h.OldProject != old.ID {
+					// An abandoned create left its handoff behind. The Control
+					// Plane only lets one holder exist, so supersede it and keep
+					// every project it may have partially moved files into.
+					prior := append([]uint32(nil), h.Prior...)
+					prior = append(prior, h.OldProject)
+					if previous, ok := l.Sandboxes[h.To]; ok {
+						prior = append(prior, previous.ID)
+					}
+					l.Handoffs[v.ID] = projectHandoff{From: owner, To: id.String(), OldProject: old.ID, Prior: compactProjects(prior, old.ID)}
+				}
+			} else {
+				l.Handoffs[v.ID] = projectHandoff{From: owner, To: id.String(), OldProject: old.ID}
+			}
+		}
+		// A retried Create also resumes handoffs an earlier attempt recorded.
+		for volume, h := range l.Handoffs {
+			if h.To == id.String() {
+				transfers[volume] = h
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return p, err
 	}
-	// Reservation is fsynced before any quota or inode mutations. On failure
-	// it remains reserved; rollback must never clear a potentially live charge.
+	// The reservation is fsynced before any quota or inode mutation. On
+	// failure it remains reserved; rollback must never clear a live charge.
 	if err := setProjectLimit(r.dataRoot, p.ID, limit); err != nil {
 		return p, err
 	}
+	for volume, h := range transfers {
+		data := filepath.Join(r.dataRoot, "volumes", volume, "data")
+		if _, err := os.Lstat(data); errors.Is(err, os.ErrNotExist) {
+			continue // no local write cache: nothing to reassign
+		} else if err != nil {
+			return p, err
+		}
+		sources := append([]uint32{h.OldProject}, h.Prior...)
+		if err := reassignProject(r.dataRoot, data, p, sources); err != nil {
+			return p, err
+		}
+	}
+	if len(transfers) > 0 {
+		err = r.quotaLedger(func(l *projectLedger) error {
+			for volume, h := range transfers {
+				current, ok := l.Handoffs[volume]
+				if !ok || current.From != h.From || current.To != h.To || current.OldProject != h.OldProject || !equalProjects(current.Prior, h.Prior) {
+					continue // completed or superseded by another attempt
+				}
+				l.Volumes[volume] = id.String()
+				delete(l.Handoffs, volume)
+			}
+			return nil
+		})
+		if err != nil {
+			return p, err
+		}
+	}
 	return p, nil
+}
+
+// allocateProject picks a project ID for a new Sandbox. Released IDs are
+// reused only after the kernel meter proves no block or inode still charges
+// them and the filesystem-root reservation still names this Agent.
+func (r *Runtime) allocateProject(l *projectLedger, id uuid.UUID, limit int64, device uint64) (projectIdentity, error) {
+	for i := 0; i < len(l.Released); {
+		candidate := l.Released[i]
+		q, err := readProject(r.dataRoot, candidate)
+		reusable := err == nil && q.Blocks == 0 && q.Inodes == 0 && q.RTBlocks == 0 &&
+			reservationOwnedBy(r.dataRoot, device, candidate)
+		if reusable {
+			p := projectIdentity{ID: candidate, Limit: limit, Device: device}
+			l.Sandboxes[id.String()] = p
+			l.Released = append(l.Released[:i], l.Released[i+1:]...)
+			return p, nil
+		}
+		// A charged or foreign project is never handed to another Sandbox. Drop
+		// it from the pool (its reservation stays) and try the next one.
+		l.Released = append(l.Released[:i], l.Released[i+1:]...)
+	}
+	for {
+		if l.Next == 0 || l.Next >= 1<<31 {
+			return projectIdentity{}, errors.New("project ID space exhausted")
+		}
+		candidate := l.Next
+		l.Next++
+		q, err := readProject(r.dataRoot, candidate)
+		if err != nil && !errors.Is(err, unix.ENOENT) {
+			return projectIdentity{}, err
+		}
+		// Even empty associated inodes prohibit reuse. Existing limits also
+		// reserve a project belonging to something outside this Agent.
+		if q.Inodes != 0 || q.Blocks != 0 || q.RTBlocks != 0 || q.Hard != 0 || q.Soft != 0 || q.InodeHard != 0 || q.InodeSoft != 0 || q.RTHard != 0 || q.RTSoft != 0 {
+			continue
+		}
+		if err := r.reserveProjectID(id, candidate, device); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return projectIdentity{}, err
+		}
+		p := projectIdentity{ID: candidate, Limit: limit, Device: device}
+		l.Sandboxes[id.String()] = p
+		return p, nil
+	}
+}
+
+// releaseProject retires a Sandbox's project once its disk is gone. It keeps
+// the identity while any block or inode may still charge the project, any
+// Volume still names the Sandbox, or a handoff still involves it.
+func (r *Runtime) releaseProject(id uuid.UUID) error {
+	err := r.quotaLedger(func(l *projectLedger) error {
+		p, ok := l.Sandboxes[id.String()]
+		if !ok {
+			return nil
+		}
+		for _, owner := range l.Volumes {
+			if owner == id.String() {
+				return nil
+			}
+		}
+		for _, h := range l.Handoffs {
+			if h.From == id.String() || h.To == id.String() {
+				return nil
+			}
+		}
+		device, err := xfsDevice(r.dataRoot)
+		if err != nil || device != p.Device {
+			slog.Warn("keep a project reservation: its filesystem is unavailable", "sandbox_id", id, "error", err)
+			return nil
+		}
+		q, err := readProject(r.dataRoot, p.ID)
+		if err != nil {
+			slog.Warn("keep a project reservation: its meter is unreadable", "sandbox_id", id, "error", err)
+			return nil
+		}
+		if q.Blocks != 0 || q.Inodes != 0 || q.RTBlocks != 0 {
+			return nil
+		}
+		delete(l.Sandboxes, id.String())
+		l.Released = append(l.Released, p.ID)
+		return nil
+	})
+	return err
+}
+
+// reassignProject moves a Volume's local write cache from an old project to
+// its new holder. It fails closed on an inode it cannot attribute and before
+// changing anything when the existing charged data exceeds the new limit; it
+// never truncates or discards content. A retried transfer accepts inodes that
+// already reached the new project.
+func reassignProject(root, path string, p projectIdentity, sources []uint32) error {
+	q, err := readProject(root, p.ID)
+	if err != nil {
+		return err
+	}
+	allowed := map[uint32]bool{p.ID: true}
+	for _, id := range sources {
+		allowed[id] = true
+	}
+	total := q.Blocks * 512
+	seen := map[uint64]bool{}
+	err = filepath.WalkDir(path, func(full string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(full, &st); err != nil {
+			return err
+		}
+		if uint64(st.Dev) != p.Device {
+			return errors.New("Volume data is on a foreign filesystem")
+		}
+		if !e.IsDir() && !e.Type().IsRegular() {
+			return errors.New("Volume data contains an unattributable inode")
+		}
+		a, err := inodeProject(full, nil)
+		if err != nil {
+			return err
+		}
+		if allowed[a.Project] {
+			if a.Project != p.ID && e.Type().IsRegular() && !seen[st.Ino] {
+				seen[st.Ino] = true
+				total += uint64(st.Blocks) * 512
+			}
+		} else {
+			// An empty directory carries no charge yet; anything else with an
+			// unknown project is left untouched and the transfer fails.
+			if full == path && a.Project == 0 {
+				entries, err := os.ReadDir(full)
+				if err != nil {
+					return err
+				}
+				if len(entries) != 0 {
+					return errors.New("Volume data has uncertain project ownership")
+				}
+				return nil
+			}
+			return errors.New("Volume data has uncertain project ownership")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if total > uint64(p.Limit) {
+		return errors.New("existing Volume data exceeds the new disk limit")
+	}
+	return filepath.WalkDir(path, func(full string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !e.IsDir() && !e.Type().IsRegular() {
+			return nil
+		}
+		_, err = inodeProject(full, &p.ID)
+		return err
+	})
+}
+
+func equalProjects(a, b []uint32) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// compactProjects removes duplicates and the new project's own ID.
+func compactProjects(ids []uint32, keep uint32) []uint32 {
+	seen := map[uint32]bool{keep: true}
+	out := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // bindProject only initializes an empty, unassociated directory. Nonempty
@@ -390,18 +676,21 @@ func verifyProjectTree(path string, p projectIdentity) error {
 		if err != nil {
 			return err
 		}
-		// ioctl cannot safely inspect a symlink without following it. A reused
-		// tree containing one is deliberately fail-closed until ticket 05.
-		if !e.IsDir() && !e.Type().IsRegular() {
-			return errors.New("cannot verify project ownership of a special inode")
-		}
 		// Use Lstat rather than following an inode supplied by the Sandbox.
 		var s unix.Stat_t
 		if err := unix.Lstat(path, &s); err != nil {
 			return err
 		}
-		if uint64(s.Dev) != p.Device || !e.IsDir() && s.Nlink != 1 {
-			return errors.New("project tree contains a foreign filesystem or shared inode")
+		if uint64(s.Dev) != p.Device {
+			return errors.New("project tree contains a foreign filesystem")
+		}
+		if !e.IsDir() && !e.Type().IsRegular() {
+			// A symlink, FIFO, socket or overlay whiteout cannot be opened
+			// without following it, so its project attribute cannot be read.
+			// It was created under a directory that inherits p and stores no
+			// data blocks, so the charge stays with p by inheritance. A shared
+			// regular inode is charged once, to the project that owns it.
+			return nil
 		}
 		a, err := inodeProject(path, nil)
 		if err != nil {
@@ -424,6 +713,11 @@ func (r *Runtime) projectFor(id uuid.UUID) (projectIdentity, bool, error) {
 // ProjectUsage returns allocated bytes for this Sandbox's persisted project,
 // not an Allocation or a logical file-size sum. Callers must enforce ownership.
 func (r *Runtime) ProjectUsage(id uuid.UUID) (uint64, error) {
+	if _, err := os.Stat(filepath.Join(r.dataRoot, "quota", "projects.json")); errors.Is(err, os.ErrNotExist) {
+		return 0, errors.New("Sandbox has no finite project")
+	} else if err != nil {
+		return 0, err
+	}
 	p, ok, err := r.projectFor(id)
 	if err != nil {
 		return 0, err
@@ -533,14 +827,16 @@ func (r *Runtime) prepareSandboxQuota(ctx context.Context, id uuid.UUID, cmd *cr
 			}
 			for _, v := range cmd.volumes {
 				if l.Volumes[v.ID] != "" {
-					return errors.New("finite Volume handoff is not yet supported")
+					return errors.New("an unlimited Sandbox cannot take a Volume charged to a finite project")
 				}
 			}
 			return nil
 		})
 	}
 	d, ok := r.driver.(*containerdDriver)
-	if !ok { return errors.New("disk hard quota enforcement is unavailable") }
+	if !ok {
+		return errors.New("disk hard quota enforcement is unavailable")
+	}
 	if !d.quotaSupported(ctx) {
 		var stopErr error
 		if c, err := d.client.LoadContainer(ctx, containerName(id)); err == nil {
@@ -668,6 +964,16 @@ func (d *containerdDriver) snapshotProject(ctx context.Context, id uuid.UUID, na
 	q, err := readProject(d.r.dataRoot, p.ID)
 	if err != nil {
 		return err
+	}
+	// Adoption and restore re-establish the persisted ceiling before the
+	// Runtime is reported ready; a lost kernel limit is restored, not assumed.
+	if q.Hard != uint64(p.Limit/512) || q.Soft != 0 {
+		if err := setProjectLimit(d.r.dataRoot, p.ID, p.Limit); err != nil {
+			return err
+		}
+		if q, err = readProject(d.r.dataRoot, p.ID); err != nil {
+			return err
+		}
 	}
 	if q.Hard != uint64(p.Limit/512) || q.Soft != 0 {
 		return errors.New("persisted project hard limit no longer enforced")

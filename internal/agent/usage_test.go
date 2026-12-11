@@ -141,7 +141,7 @@ func TestUsageSamplerRound(t *testing.T) {
 		t.Fatalf("memory_max = max: limit = %v, want unknown", sample.MemoryLimitBytes)
 	}
 	if sample.DiskBytes != nil {
-		t.Fatalf("disk_bytes = %v, want unset until 05", sample.DiskBytes)
+		t.Fatalf("disk_bytes = %v, want unknown without a finite project", sample.DiskBytes)
 	}
 	if len(sample.Gpus) != 1 || sample.Gpus[0].Uuid != "GPU-aaa" || sample.Gpus[0].GetUtilizationPercent() != 33 {
 		t.Fatalf("gpus = %+v, want the allocated card", sample.Gpus)

@@ -14,8 +14,8 @@ import (
 
 // sandboxUsageDTO is the stable REST shape of GET /sandboxes/{id}/usage
 // (api.md §3). Every measurement is nullable: nil means unknown, and a
-// consumer must never read it as zero. disk_bytes stays nil until the
-// project-quota sampler fills the wire field (05).
+// consumer must never read it as zero. disk_bytes is the Sandbox's finite
+// project meter, and stays nil when no reliable reading exists.
 type sandboxUsageDTO struct {
 	SampledAt        *string              `json:"sampled_at"`
 	Freshness        string               `json:"freshness"`

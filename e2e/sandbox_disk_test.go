@@ -4,10 +4,12 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,7 +128,7 @@ func TestSandboxXFSSharedHardQuota(t *testing.T) {
 		t.Cleanup(func() { deleteSandbox(t, owner, id) })
 		return id, volume
 	}
-	a, _ := makeSandbox(ownerA, "-a")
+	a, volumeA := makeSandbox(ownerA, "-a")
 	b, volumeB := makeSandbox(ownerB, "-b")
 	for _, id := range []string{a, b} {
 		if sb := getSandbox(t, admin, id); sb.NodeID == nil || *sb.NodeID != node.ID {
@@ -184,6 +186,99 @@ else:
 	waitForSandboxReady(t, ownerB, b)
 	execOutput(t, ownerB, b, `test "$(wc -c < /workspace/kept)" = 4194304 && test "$(wc -c < /data/kept)" = 4194304`)
 
+	// /usage reports the project meter that enforced the ceiling, not an
+	// Allocation or the node disk. A hit its 32 MiB ceiling in two places.
+	usageA := waitForSandboxUsage(t, ownerA, a, func(u usageView) bool {
+		return u.DiskBytes != nil && *u.DiskBytes >= 24<<20
+	}, time.Minute)
+	if got := *usageA.DiskBytes; got > 32<<20 {
+		t.Fatalf("A disk_bytes = %d, want at most the 32 MiB project ceiling", got)
+	}
+	if slices.Contains(usageA.Unavailable, "disk") {
+		t.Fatalf("A unavailable = %v, want a disk reading", usageA.Unavailable)
+	}
+
+	// A full Sandbox still commits and stops, and its ceiling survives the
+	// restart because it is the same persisted project.
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+a+"/stop", ownerA, nil); status != 202 {
+		t.Fatalf("A stop at its ceiling: %d %s", status, data)
+	}
+	waitForSandboxState(t, ownerA, a, "stopped", 3*time.Minute)
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+a+"/start", ownerA, nil); status != 202 {
+		t.Fatalf("A restart: %d %s", status, data)
+	}
+	waitForSandboxReady(t, ownerA, a)
+	// The stopped Volume cache left the project, so refill it: the same
+	// persisted ceiling, not a fresh unlimited project, must reject the write.
+	out, stderr, code = execInSandbox(t, ownerA, a, "python3", "-c", `import errno, os
+try:
+    with open('/data/over-limit', 'wb', buffering=0) as f:
+        for _ in range(20):
+            f.write(b'z' * (1<<20)); os.fsync(f.fileno())
+except OSError as e:
+    assert e.errno == errno.EDQUOT, ('not project quota', e.errno)
+    print('restart-limit')
+else:
+    raise AssertionError('hard limit was lost across stop/start')`)
+	if code != 0 || strings.TrimSpace(out) != "restart-limit" {
+		t.Fatalf("restarted ceiling: exit=%d stdout=%q stderr=%q", code, out, stderr)
+	}
+	if usage := waitForSandboxUsage(t, ownerA, a, func(u usageView) bool {
+		return u.DiskBytes != nil && *u.DiskBytes >= 24<<20
+	}, time.Minute); *usage.DiskBytes > 32<<20 {
+		t.Fatalf("restarted disk_bytes = %d, want the same project charge", *usage.DiskBytes)
+	}
+
+	// A stopped Sandbox releases its Volume. A new holder must become the
+	// project's owner before it can write: its charge is its own writes, not
+	// the previous holder's leftover blocks.
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+a+"/stop", ownerA, nil); status != 202 {
+		t.Fatalf("A second stop: %d %s", status, data)
+	}
+	waitForSandboxState(t, ownerA, a, "stopped", 3*time.Minute)
+	c := createReadySandboxWith(t, ownerB, map[string]any{
+		"name": name + "-c", "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20,
+		"snapshot": snapshot, "idle_stop": 0,
+		"volumes": []map[string]string{{"volume": volumeA, "path": "/data"}},
+	})
+	t.Cleanup(func() { deleteSandbox(t, ownerB, c) })
+	execOutput(t, ownerB, c, `python3 -c "import os
+a=open('/workspace/kept','wb'); a.write(b'c'*(2<<20)); a.flush(); os.fsync(a.fileno()); a.close()
+a=open('/data/handoff','wb'); a.write(b'c'*(4<<20)); a.flush(); os.fsync(a.fileno()); a.close()"`)
+	if usage := waitForSandboxUsage(t, ownerB, c, func(u usageView) bool {
+		return u.DiskBytes != nil && *u.DiskBytes >= 4<<20
+	}, time.Minute); *usage.DiskBytes > 16<<20 {
+		t.Fatalf("new holder disk_bytes = %d, want its own writes only", *usage.DiskBytes)
+	}
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+c+"/commit", ownerB, nil); status != 202 {
+		t.Fatalf("C commit: %d %s", status, data)
+	}
+	if status, data := call(t, http.MethodGet, "/api/v1/sandboxes/"+c+"?wait_for=committed", ownerB, nil); status != 200 {
+		t.Fatalf("C wait_for=committed: %d %s", status, data)
+	}
+
+	// Delete and recreate reuses neither the previous holder's charge nor its
+	// project ID while blocks remain: the fresh Sandbox starts near zero.
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+c+"/stop", ownerB, nil); status != 202 {
+		t.Fatalf("C stop: %d %s", status, data)
+	}
+	waitForSandboxState(t, ownerB, c, "stopped", 3*time.Minute)
+	deleteSandbox(t, ownerA, a)
+	deleteSandbox(t, ownerB, c)
+	d := createReadySandboxWith(t, ownerB, map[string]any{
+		"name": name + "-d", "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20,
+		"snapshot": snapshot, "idle_stop": 0,
+		"volumes": []map[string]string{{"volume": volumeA, "path": "/data"}},
+	})
+	t.Cleanup(func() { deleteSandbox(t, ownerB, d) })
+	execOutput(t, ownerB, d, `python3 -c "import os
+a=open('/workspace/recreated','wb'); a.write(b'd'*(1<<20)); a.flush(); os.fsync(a.fileno()); a.close()"`)
+	if usage := waitForSandboxUsage(t, ownerB, d, func(u usageView) bool {
+		return u.DiskBytes != nil
+	}, time.Minute); *usage.DiskBytes >= 8<<20 {
+		t.Fatalf("recreated disk_bytes = %d, want no inherited charge", *usage.DiskBytes)
+	}
+
 	// Unknown pre-existing content must not be silently reparented, discarded
 	// by the daemon, or made writable without the requested hard ceiling.
 	foreignVolume := createVolume(t, ownerA, name+"-uncertain")
@@ -207,5 +302,37 @@ else:
 	}
 	if kept, err := os.ReadFile(filepath.Join(foreignData, "unattributed")); err != nil || string(kept) != "keep" {
 		t.Fatalf("uncertain content changed: %q, %v", kept, err)
+	}
+}
+
+// usageView is the parts of GET /sandboxes/{id}/usage this test reads.
+type usageView struct {
+	Freshness   string   `json:"freshness"`
+	DiskBytes   *int64   `json:"disk_bytes"`
+	Unavailable []string `json:"unavailable"`
+}
+
+// waitForSandboxUsage polls the owner's usage endpoint until the disk reading
+// satisfies ok. A sample from before the workload is not accepted, so a value
+// only passes after the next sampling round.
+func waitForSandboxUsage(t *testing.T, owner, id string, ok func(usageView) bool, timeout time.Duration) usageView {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var last usageView
+	for {
+		status, data := call(t, http.MethodGet, "/api/v1/sandboxes/"+id+"/usage", owner, nil)
+		if status != http.StatusOK {
+			t.Fatalf("usage %s: %d %s", id, status, data)
+		}
+		if err := json.Unmarshal(data, &last); err != nil {
+			t.Fatalf("usage %s: %v (%s)", id, err, data)
+		}
+		if ok(last) {
+			return last
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("usage %s never satisfied the disk predicate: %+v", id, last)
+		}
+		time.Sleep(time.Second)
 	}
 }

@@ -186,7 +186,12 @@ func (r *Runtime) dropSandboxDiskLocked(ctx context.Context, id uuid.UUID) error
 	if err := r.driver.dropSandboxDisk(ctx, id); err != nil {
 		return err
 	}
-	return r.forgetCachedDiff(id)
+	if err := r.forgetCachedDiff(id); err != nil {
+		return err
+	}
+	// Only once the disk is gone may a project ID with nothing charged be
+	// handed back for reuse (ticket 05).
+	return r.releaseProject(id)
 }
 
 func (r *Runtime) startExec(ctx context.Context, cmd *nodev1.StartExec) error {

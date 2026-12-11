@@ -35,7 +35,7 @@ minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后�
 - `ExecObserved{exec_id, started_at, sandbox_id}`（结果不走这里，见 ExecOutput）
 - `BuildObserved{version_id, digest?, from_digests[], cause?}`：构建结束时上报，见下文「构建」
 - `MeshReport{peers[{node_id, last_handshake_at}]}`：每个上报间隔一次，Control Plane 据此维护内存里的连通矩阵（`runtime.md` §15）
-- `SandboxUsage{samples[{sandbox_id, generation, sampled_at, cpu_cores?, memory_bytes?, memory_limit_bytes?, gpus[{uuid, utilization_percent?, memory_used_bytes?, memory_total_bytes?}], disk_bytes?}]}`：字段 10，随采样节奏（15 秒）上报，与 `Heartbeat` 分开，采样慢或失败不拖慢心跳。只包含本 Agent 能归属的 Sandbox；`sample` 缺失或字段 absent 分别表示无样本与该项未知，任何消费者都不得当作 0。`cpu_cores` 是两次样本间 CPU 时间差除以间隔的平均核数，本次运行的第一次采样没有差值时省略；`memory_bytes` 是实际用量，`memory_limit_bytes` 是实例上限，`max`（不限）或读不到时省略。`gpus` 只列分配给该 Sandbox 的整卡，按平台 UUID 匹配每轮一次批量 `nvidia-smi` 的结果；批量未返回的卡只带 `uuid`。`disk_bytes` 预留给项目配额计量（05），本版 Agent 不填；absent 是未知而不是 0。该消息不新增 minor，旧 Control Plane 必须已经理解它（升级顺序为先 Control Plane 后 Agent）。
+- `SandboxUsage{samples[{sandbox_id, generation, sampled_at, cpu_cores?, memory_bytes?, memory_limit_bytes?, gpus[{uuid, utilization_percent?, memory_used_bytes?, memory_total_bytes?}], disk_bytes?}]}`：字段 10，随采样节奏（15 秒）上报，与 `Heartbeat` 分开，采样慢或失败不拖慢心跳。只包含本 Agent 能归属的 Sandbox；`sample` 缺失或字段 absent 分别表示无样本与该项未知，任何消费者都不得当作 0。`cpu_cores` 是两次样本间 CPU 时间差除以间隔的平均核数，本次运行的第一次采样没有差值时省略；`memory_bytes` 是实际用量，`memory_limit_bytes` 是实例上限，`max`（不限）或读不到时省略。`gpus` 只列分配给该 Sandbox 的整卡，按平台 UUID 匹配每轮一次批量 `nvidia-smi` 的结果；批量未返回的卡只带 `uuid`。`disk_bytes` 来自该 Sandbox 有限项目的内核已分配块（共享同一项目的 upperdir 与持有卷本地写缓存），不是 Allocation 或整盘数字；不限、能力缺失或读数不可靠时省略，absent 是未知而不是 0。该消息不新增 minor，旧 Control Plane 必须已经理解它（升级顺序为先 Control Plane 后 Agent）。
 - `CommandResult{command_id, error?}`
 
 `ControlMessage`（oneof）：
