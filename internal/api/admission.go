@@ -33,11 +33,17 @@ type nodeFit struct {
 	diskFree      uint64
 	diskTotal     uint64
 	diskWatermark float64
+	diskRegions   []capacityDiskRegion
 }
 
 // admits reports whether a request of cpu cores and bytes of memory fits. The
 // disk watermark gates new allocations before the resource comparison.
 func (f nodeFit) admits(cpu float64, memory int64) bool {
+	for _, region := range f.diskRegions {
+		if region.Limiting {
+			return false
+		}
+	}
 	if f.diskTotal > 0 && f.diskFree < uint64(float64(f.diskTotal)*f.watermark()) {
 		return false
 	}
@@ -146,11 +152,12 @@ func gpuFit(node store.Node, fit nodeFit, free []store.Gpu, sb store.Sandbox) ([
 }
 
 type nodeHardware struct {
-	CPUCores      float64 `json:"cpu_cores"`
-	MemoryBytes   int64   `json:"memory_bytes"`
-	DiskFree      uint64  `json:"disk_free"`
-	DiskTotal     uint64  `json:"disk_total"`
-	DiskWatermark float64 `json:"disk_watermark"`
+	CPUCores      float64              `json:"cpu_cores"`
+	MemoryBytes   int64                `json:"memory_bytes"`
+	DiskFree      uint64               `json:"disk_free"`
+	DiskTotal     uint64               `json:"disk_total"`
+	DiskWatermark float64              `json:"disk_watermark"`
+	DiskRegions   []capacityDiskRegion `json:"disk_regions,omitempty"`
 }
 
 func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
@@ -158,7 +165,7 @@ func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
 	if len(node.Hardware) == 0 || json.Unmarshal(node.Hardware, &hw) != nil {
 		return nodeFit{}, false
 	}
-	return nodeFit{
+	fit := nodeFit{
 		cpu:           hw.CPUCores - node.ReservedCpu,
 		memory:        float64(hw.MemoryBytes - node.ReservedMemory),
 		usedCPU:       used.UsedCpu,
@@ -171,7 +178,16 @@ func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
 		diskFree:      hw.DiskFree,
 		diskTotal:     hw.DiskTotal,
 		diskWatermark: hw.DiskWatermark,
-	}, true
+		diskRegions:   hw.DiskRegions,
+	}
+	for i := range fit.diskRegions {
+		region := &fit.diskRegions[i]
+		region.Limiting = !region.Available || region.Total == 0 || float64(region.Free)/float64(region.Total) < fit.watermark()
+		if i == 0 || region.Total == 0 || (fit.diskTotal != 0 && float64(region.Free)/float64(region.Total) < float64(fit.diskFree)/float64(fit.diskTotal)) {
+			fit.diskFree, fit.diskTotal = region.Free, region.Total
+		}
+	}
+	return fit, true
 }
 
 // admissionExhausted reports whether every usable Node is too small for the
@@ -215,6 +231,9 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 			unknown = true
 			continue
 		}
+		// Disk pressure and missing samples can recover; they are not proof
+		// that a request can never fit this Node.
+		fit.diskRegions, fit.diskFree, fit.diskTotal = nil, 0, 0
 		known = true
 		if sb.GpuCount > 0 {
 			if _, ok := gpuFit(node, fit, gpus[node.ID], sb); ok {

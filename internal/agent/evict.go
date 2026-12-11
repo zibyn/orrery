@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -231,16 +232,19 @@ func (r *Runtime) evictLoop(ctx context.Context, watermark float64) {
 // record pins them; BuildKit cache is pruned last because the daemon exposes
 // it as one all-or-nothing operation.
 func (r *Runtime) evictOnce(ctx context.Context, watermark float64) {
-	if watermark <= 0 || !belowWatermark("/", watermark) {
+	paths := r.storagePaths(ctx)
+	if watermark <= 0 || len(r.pressuredDisks(paths, watermark)) == 0 {
 		return
 	}
 	candidates := r.evictionCandidates(ctx, loadImagePins(r.dataRoot))
 	sortEvictionCandidates(candidates)
 	for _, candidate := range candidates {
-		// The heartbeat and admission use the root filesystem's watermark
-		// (runtime.md §11); eviction reacts to the same number.
-		if !belowWatermark("/", watermark) {
+		regions := r.pressuredDisks(paths, watermark)
+		if len(regions) == 0 || ctx.Err() != nil {
 			return
+		}
+		if !r.reclaimsDisk(candidate, regions) {
+			continue
 		}
 		switch candidate.kind {
 		case evictBlock:
@@ -363,12 +367,54 @@ func (r *Runtime) managesImage(image cachedImage) bool {
 	return false
 }
 
-func belowWatermark(path string, watermark float64) bool {
-	free, total := diskUsage(path)
-	if total == 0 {
+func (r *Runtime) pressuredDisks(paths []storagePath, watermark float64) []diskRegion {
+	var pressured []diskRegion
+	for _, region := range r.diskRegions(paths) {
+		if region.Available && float64(region.Free)/float64(region.Total) < watermark {
+			pressured = append(pressured, region)
+		}
+	}
+	return pressured
+}
+
+func (r *Runtime) reclaimsDisk(candidate evictionCandidate, regions []diskRegion) bool {
+	var path string
+	switch candidate.kind {
+	case evictBlock:
+		path = candidate.key
+	case evictSandboxDisk:
+		if r.provider == ProviderLocal {
+			id, err := uuid.Parse(candidate.key)
+			if err != nil {
+				return false
+			}
+			path = sandboxPath(r.dataRoot, id)
+		}
+	}
+	if path != "" {
+		device, _, _, err := r.diskUsage(path)
+		if err != nil {
+			return false
+		}
+		for _, region := range regions {
+			if region.device == device {
+				return true
+			}
+		}
 		return false
 	}
-	return float64(free)/float64(total) < watermark
+	for _, region := range regions {
+		if (candidate.kind == evictSandboxDisk || candidate.kind == evictImage) && slices.Contains(region.Areas, "containerd") {
+			return true
+		}
+		if candidate.kind == evictImage && slices.Contains(region.Areas, "containerd_content") {
+			return true
+		}
+		if candidate.kind == evictBuildCache && slices.Contains(region.Areas, "buildkit") {
+			return true
+		}
+	}
+	return false
 }
 
 // imageStore is the Provider's local image store the disk budget covers

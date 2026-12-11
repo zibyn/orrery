@@ -110,6 +110,30 @@ func newContainerdRuntime(socket, subnet, isolation, dataRoot, nodeID string) (*
 	return rt, nil
 }
 
+// storagePaths reads the daemon's exported roots instead of assuming that
+// containerd storage shares the Agent or host root filesystem.
+func (d *containerdDriver) storagePaths(ctx context.Context) []storagePath {
+	paths := []storagePath{{area: "containerd"}, {area: "containerd_content"}}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	response, err := d.client.IntrospectionService().Plugins(ctx)
+	if err != nil {
+		return paths
+	}
+	for _, plugin := range response.Plugins {
+		if plugin.InitErr != nil {
+			continue
+		}
+		if plugin.Type == "io.containerd.snapshotter.v1" && plugin.ID == defaults.DefaultSnapshotter {
+			paths[0].path = plugin.Exports["root"]
+		}
+		if plugin.Type == "io.containerd.content.v1" && plugin.ID == "content" {
+			paths[1].path = plugin.Exports["root"]
+		}
+	}
+	return paths
+}
+
 func (d *containerdDriver) close() { d.client.Close() } //nolint:errcheck // shutdown
 
 func (d *containerdDriver) resolver() remotes.Resolver {

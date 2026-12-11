@@ -163,7 +163,24 @@ func (n *nodeService) recordHeartbeat(ctx context.Context, id uuid.UUID, heartbe
 	if heartbeat.RuntimeHealth != "" {
 		health = &heartbeat.RuntimeHealth
 	}
+	regions := make([]capacityDiskRegion, 0, len(heartbeat.DiskRegions))
+	for _, observed := range heartbeat.DiskRegions {
+		region := capacityDiskRegion{Total: observed.Total, Free: observed.Free, Available: observed.Available && observed.Total > 0}
+		if !region.Available {
+			region.Total, region.Free = 0, 0
+		}
+		for _, area := range observed.Areas {
+			switch area {
+			case "agent_data", "containerd", "containerd_content", "buildkit":
+				region.Areas = append(region.Areas, area)
+			}
+		}
+		if len(region.Areas) > 0 {
+			regions = append(regions, region)
+		}
+	}
 	hardware, err := json.Marshal(map[string]any{
+		"disk_regions":   regions,
 		"disk_free":      heartbeat.DiskFree,
 		"disk_total":     heartbeat.DiskTotal,
 		"disk_watermark": heartbeat.DiskWatermark,

@@ -1002,7 +1002,7 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 	// a failed read degrades the display, not the response.
 	if SandboxState(sb.State) == SandboxPending {
 		if position, err := s.q.AdmissionQueuePosition(ctx, sb.ID); err == nil {
-			hint := queueHint(sb)
+			hint := s.queueHint(ctx, sb)
 			dto.QueuePosition = &position
 			dto.BlockedReason = &hint
 		}
@@ -1012,7 +1012,46 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 
 // queueHint describes why a pending Sandbox is waiting. It is deliberately
 // coarse: the exact fitting decision is the admission sweep's.
-func queueHint(sb store.Sandbox) string {
+func (s *Server) queueHint(ctx context.Context, sb store.Sandbox) string {
+	nodes, err := s.q.ListAllNodes(ctx)
+	if err == nil {
+		var pressured, unknown []string
+		for _, node := range nodes {
+			status, _ := deriveNodeStatus(node, time.Now())
+			if status != "ready" || (sb.Kind != string(SandboxKindBuild) && !runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime))) {
+				continue
+			}
+			fit, ok := fitFor(node, store.NodePlacementRow{})
+			if !ok {
+				continue
+			}
+			blocked := false
+			for _, region := range fit.diskRegions {
+				if !region.Limiting {
+					continue
+				}
+				blocked = true
+				if !region.Available || region.Total == 0 {
+					unknown = append(unknown, region.Areas...)
+				} else {
+					pressured = append(pressured, region.Areas...)
+				}
+			}
+			// Do not blame disk if another usable Node has confirmed space.
+			if !blocked {
+				pressured, unknown = nil, nil
+				break
+			}
+		}
+		if len(unknown) > 0 {
+			slices.Sort(unknown)
+			return "waiting for disk observation: " + strings.Join(slices.Compact(unknown), ", ")
+		}
+		if len(pressured) > 0 {
+			slices.Sort(pressured)
+			return "waiting for disk space: " + strings.Join(slices.Compact(pressured), ", ")
+		}
+	}
 	if sb.NodeID == nil {
 		return "waiting for Node capacity"
 	}

@@ -29,9 +29,18 @@ type capacityPools struct {
 // capacityDisk is observed, not allocated: admission gates on free space
 // against the watermark.
 type capacityDisk struct {
-	Total     uint64  `json:"total"`
-	Free      uint64  `json:"free"`
-	Watermark float64 `json:"watermark"`
+	Total     uint64               `json:"total"`
+	Free      uint64               `json:"free"`
+	Watermark float64              `json:"watermark"`
+	Regions   []capacityDiskRegion `json:"regions,omitempty"`
+}
+
+type capacityDiskRegion struct {
+	Areas     []string `json:"areas"`
+	Total     uint64   `json:"total"`
+	Free      uint64   `json:"free"`
+	Available bool     `json:"available"`
+	Limiting  bool     `json:"limiting"`
 }
 
 type capacityNode struct {
@@ -69,7 +78,7 @@ func capacityFor(node store.Node, used store.NodePlacementRow) capacityNode {
 	return capacityNode{
 		CPU:    pools(fit.cpu, fit.usedCPU, fit.usedCPUNoGPU, gpuCPU),
 		Memory: pools(fit.memory, fit.usedMemory, fit.usedMemNoGPU, gpuMemory),
-		Disk:   &capacityDisk{Total: fit.diskTotal, Free: fit.diskFree, Watermark: fit.watermark()},
+		Disk:   &capacityDisk{Total: fit.diskTotal, Free: fit.diskFree, Watermark: fit.watermark(), Regions: fit.diskRegions},
 	}
 }
 

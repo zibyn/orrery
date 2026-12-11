@@ -39,6 +39,8 @@ const (
 // holds the per-Sandbox directories and Supervisor records.
 type Runtime struct {
 	dataRoot string
+	// diskUsage is the host filesystem boundary used by observations and eviction.
+	diskUsage func(string) (device, free, total uint64, err error)
 	// nodeID is this Agent's Node identity. Every Runtime instance carries it
 	// as orrery.node so two Agents sharing a containerd never touch each
 	// other's containers (runtime.md §8).
@@ -113,6 +115,7 @@ type Runtime struct {
 func newRuntime(provider, dataRoot, nodeID string) *Runtime {
 	return &Runtime{
 		dataRoot:       dataRoot,
+		diskUsage:      diskUsage,
 		nodeID:         nodeID,
 		provider:       provider,
 		execs:          make(map[string]struct{}),

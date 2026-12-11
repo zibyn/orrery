@@ -164,6 +164,8 @@ Node 的 `status_reason` 说明它为什么 `unavailable`：`heartbeat_stale`（
 
 **容量**：`cpu`、`memory` 是 Resource Allocation，不是使用率，形如 `{gpu_pool: {total, allocated}, general_pool: {total, allocated}}`，划分与准入一致：`gpu_pool.total` = GPU 数 × 每卡份额，`general_pool.total` = 扣除宿主预留后的可分配量 − `gpu_pool.total`；`allocated` 分别是有 GPU、无 GPU 的 Sandbox 的 Allocation 之和。没有 GPU 的 Node `gpu_pool` 为 `null`，`general_pool` 即全部可分配量。CPU 单位是核，内存是字节。`disk` 保留 `{total, free, watermark}`（字节、字节、比例），没有 `allocated`。磁盘按实际承载写入的文件系统及水位把关，同盘只计一次；公开受限存储区域，不暴露宿主路径。取数失败不视为空间充足。尚未上报硬件的 Node 这三项都是 `null`。
 
+`disk.regions` 是可选数组（旧 Agent 不提供），每项为 `{areas, total, free, available, limiting}`。`areas` 包含同一文件系统承载的区域名：`agent_data`（Agent 数据）、`containerd`（可写快照）、`containerd_content`（镜像内容）、`buildkit`（构建存储）。`available=false` 时该项的字节值为 0；`limiting=true` 表示低于水位或无法取样。旧 `disk.total/free` 取剩余比例最低的区域，不累加；任何区域不可用时二者为 0。可用且正好达到水位时不受限。排队详情可返回 `waiting for disk space: <区域列表>` 或 `waiting for disk observation: <区域列表>`；暂时受压或未知仍按排队期限等待，不据此判为 `unsatisfiable`。
+
 Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经在运行的不受影响。
 
 **宣告 lost**：

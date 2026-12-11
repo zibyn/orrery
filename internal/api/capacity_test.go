@@ -1,11 +1,170 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
 	"reflect"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/nodeproto"
 
 	"github.com/zibyn/orrery/internal/store"
 )
+
+// reportDiskHeartbeat sends observations through the authenticated Node protocol.
+func reportDiskHeartbeat(t *testing.T, a *volumeAPI, raw string) string {
+	t.Helper()
+	token, id, hash, err := NewNodeToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.s.pool.Exec(a.ctx, `INSERT INTO nodes (id, name, token_hash) VALUES ($1, $2, $3)`, id, "disk-"+id.String(), hash); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = a.s.pool.Exec(a.ctx, `DELETE FROM nodes WHERE id = $1`, id) })
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	nodev1.RegisterNodeServer(gs, &nodeService{s: a.s})
+	go gs.Serve(lis) //nolint:errcheck // test server
+	t.Cleanup(gs.Stop)
+	conn, err := grpc.NewClient("passthrough:///disk-test", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() }) //nolint:errcheck // test
+	ctx, cancel := context.WithCancel(a.ctx)
+	t.Cleanup(cancel)
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	stream, err := nodev1.NewNodeClient(conn).Control(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Hello{Hello: &nodev1.Hello{NodeId: id.String(), ProtoMajor: nodeproto.Major, ProtoMinor: nodeproto.Minor}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	caps := &nodev1.Capabilities{RuntimeProvider: "local"}
+	for _, name := range nodeproto.RequiredFor("local") {
+		caps.Entries = append(caps.Entries, &nodev1.CapabilityEntry{Name: name, Value: nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED})
+	}
+	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Capabilities{Capabilities: caps}}); err != nil {
+		t.Fatal(err)
+	}
+	var heartbeat nodev1.Heartbeat
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(raw), &heartbeat); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Heartbeat{Heartbeat: &heartbeat}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		out := want[capacityList](t, a.do(http.MethodGet, "/capacity", nil), http.StatusOK)
+		for _, item := range out.Items {
+			if item.NodeID == id.String() && item.CPU != nil {
+				return id.String()
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("heartbeat was not observed through /capacity")
+	return ""
+}
+
+func TestUnknownDiskObservationQueuesAdmission(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.s.cfg.AdmissionTimeout = time.Hour
+	id := reportDiskHeartbeat(t, a, `{"runtimeHealth":"healthy","cpuCores":8,"memoryBytes":"8589934592","diskFree":"90","diskTotal":"100","diskWatermark":0.1,"diskRegions":[{"areas":["agent_data"],"total":"100","free":"90","available":false}]}`)
+	capacity := want[capacityList](t, a.do(http.MethodGet, "/capacity", nil), http.StatusOK)
+	for _, node := range capacity.Items {
+		if node.NodeID == id && (node.Disk.Total != 0 || node.Disk.Free != 0 || node.Disk.Regions[0].Total != 0 || node.Disk.Regions[0].Free != 0) {
+			t.Fatalf("unavailable observations must not claim free bytes: %+v", node.Disk)
+		}
+	}
+	sb := want[sandboxDTO](t, a.createSandbox(), http.StatusCreated)
+	tx, err := a.s.pool.Begin(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(a.ctx) //nolint:errcheck // test
+	if err := a.s.reconcile.admit(a.ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := want[sandboxDTO](t, a.do(http.MethodGet, "/sandboxes/"+sb.ID, nil), http.StatusOK)
+	if got.State != "pending" || got.NodeID != nil || got.BlockedReason == nil || *got.BlockedReason != "waiting for disk observation: agent_data" {
+		t.Fatalf("unconfirmed space must queue, not admit or exhaust: state=%s node=%v reason=%v", got.State, got.NodeID, got.BlockedReason)
+	}
+}
+
+func TestDataPressureQueuesRatherThanExhaustsAdmission(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.s.cfg.AdmissionTimeout = time.Hour
+	reportDiskHeartbeat(t, a, `{"runtimeHealth":"healthy","cpuCores":8,"memoryBytes":"8589934592","diskFree":"90","diskTotal":"100","diskWatermark":0.1,"diskRegions":[{"areas":["agent_data"],"total":"100","free":"5","available":true},{"areas":["containerd"],"total":"1000","free":"900","available":true}]}`)
+	sb := want[sandboxDTO](t, a.createSandbox(), http.StatusCreated)
+	tx, err := a.s.pool.Begin(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(a.ctx) //nolint:errcheck // test
+	if err := a.s.reconcile.admit(a.ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := want[sandboxDTO](t, a.do(http.MethodGet, "/sandboxes/"+sb.ID, nil), http.StatusOK)
+	if got.State != "pending" || got.NodeID != nil || got.BlockedReason == nil || *got.BlockedReason != "waiting for disk space: agent_data" {
+		t.Fatalf("recoverable data pressure must queue: state=%s node=%v reason=%v", got.State, got.NodeID, got.BlockedReason)
+	}
+}
+
+func TestCapacityShowsPressuredDataFilesystem(t *testing.T) {
+	a := newVolumeAPI(t)
+	id := reportDiskHeartbeat(t, a, `{"runtimeHealth":"healthy","cpuCores":8,"memoryBytes":"8589934592","diskFree":"90","diskTotal":"100","diskWatermark":0.1,"diskRegions":[{"areas":["agent_data"],"total":"100","free":"5","available":true},{"areas":["containerd"],"total":"1000","free":"900","available":true}]}`)
+	response := a.do(http.MethodGet, "/capacity", nil)
+	response.want(t, http.StatusOK)
+	var out struct {
+		Items []struct {
+			NodeID string `json:"node_id"`
+			Disk   struct {
+				Total   uint64 `json:"total"`
+				Free    uint64 `json:"free"`
+				Regions []struct {
+					Areas    []string `json:"areas"`
+					Limiting bool     `json:"limiting"`
+				} `json:"regions"`
+			} `json:"disk"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(response.body, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range out.Items {
+		if item.NodeID != id {
+			continue
+		}
+		if item.Disk.Total != 100 || item.Disk.Free != 5 || len(item.Disk.Regions) != 2 || !item.Disk.Regions[0].Limiting || !reflect.DeepEqual(item.Disk.Regions[0].Areas, []string{"agent_data"}) {
+			t.Fatalf("capacity must show data pressure, not the healthy root disk: %s", response.body)
+		}
+		return
+	}
+	t.Fatal("reported Node missing from capacity")
+}
 
 // The pools on GET /capacity are the ones admission enforces: when a
 // pool shows nothing left, the matching admits check refuses one more unit.

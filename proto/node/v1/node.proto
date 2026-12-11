@@ -184,6 +184,18 @@ message Heartbeat {
   // Fraction of the disk that must stay free before the Node takes new
   // allocations (defaults.md, Node configuration).
   double disk_watermark = 9;
+  // One observation per backing filesystem, with path-free storage area names.
+  repeated DiskRegion disk_regions = 10;
+}
+
+message DiskRegion {
+  // agent_data, containerd, containerd_content, or buildkit; co-located areas
+  // share one observation rather than adding their capacity together.
+  repeated string areas = 1;
+  uint64 total = 2;
+  uint64 free = 3;
+  // False means discovery or sampling failed, not confirmed free space.
+  bool available = 4;
 }
 
 message GPUHealth {

@@ -475,6 +475,17 @@ func schemas() map[string]any {
 				"general_pool": schemaRef("CapacityPool"),
 			},
 		},
+		"CapacityDiskRegion": map[string]any{
+			"type":     "object",
+			"required": []string{"areas", "total", "free", "available", "limiting"},
+			"properties": map[string]any{
+				"areas":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"agent_data", "containerd", "containerd_content", "buildkit"}}},
+				"total":     map[string]any{"type": "integer", "description": "Filesystem bytes; zero when unavailable."},
+				"free":      map[string]any{"type": "integer", "description": "Available bytes; zero when unavailable."},
+				"available": map[string]any{"type": "boolean", "description": "Discovery and sampling succeeded."},
+				"limiting":  map[string]any{"type": "boolean", "description": "Below watermark or unavailable; blocks new admissions."},
+			},
+		},
 		"CapacityDisk": map[string]any{
 			"type":        "object",
 			"description": "Observed, not allocated: admission gates on free space against the watermark.",
@@ -483,6 +494,7 @@ func schemas() map[string]any {
 				"total":     map[string]any{"type": "integer", "description": "Bytes."},
 				"free":      map[string]any{"type": "integer", "description": "Bytes."},
 				"watermark": map[string]any{"type": "number", "description": "Fraction of total that must stay free."},
+				"regions":   map[string]any{"type": "array", "items": schemaRef("CapacityDiskRegion")},
 			},
 		},
 		"CapacityNode": map[string]any{

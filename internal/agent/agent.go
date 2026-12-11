@@ -559,7 +559,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 	slog.Info("capabilities reported")
 	host := hostHardware()
 	heartbeat := func() *nodev1.AgentMessage {
-		return heartbeatMessage(health, host, opts, gpuHealth(streamCtx, gpus))
+		return rt.heartbeatMessage(streamCtx, health, host, opts, gpuHealth(streamCtx, gpus))
 	}
 	send(heartbeat())
 
@@ -615,14 +615,23 @@ func hostHardware() hardware {
 	return hardware{CPUCores: float64(runtime.NumCPU()), MemoryBytes: memory}
 }
 
-func heartbeatMessage(health string, host hardware, opts RunOptions, gpuStates []*nodev1.GPUHealth) *nodev1.AgentMessage {
-	free, total := diskUsage("/")
+func (r *Runtime) heartbeatMessage(ctx context.Context, health string, host hardware, opts RunOptions, gpuStates []*nodev1.GPUHealth) *nodev1.AgentMessage {
+	regions := r.diskRegions(r.storagePaths(ctx))
+	var free, total uint64
+	observed := make([]*nodev1.DiskRegion, 0, len(regions))
+	for i, region := range regions {
+		observed = append(observed, region.DiskRegion)
+		if i == 0 || !region.Available || (total != 0 && float64(region.Free)/float64(region.Total) < float64(free)/float64(total)) {
+			free, total = region.Free, region.Total
+		}
+	}
 	return &nodev1.AgentMessage{Message: &nodev1.AgentMessage_Heartbeat{
 		Heartbeat: &nodev1.Heartbeat{
 			RuntimeHealth:  health,
 			DiskFree:       free,
 			DiskTotal:      total,
 			DiskWatermark:  opts.DiskWatermark,
+			DiskRegions:    observed,
 			CpuCores:       host.CPUCores,
 			MemoryBytes:    uint64(host.MemoryBytes),
 			ReservedCpu:    opts.ReserveCPU,
@@ -681,12 +690,103 @@ func serverName(server string) string {
 	return strings.Trim(host, "[]")
 }
 
-func diskUsage(path string) (free, total uint64) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return 0, 0
+type storagePath struct{ area, path string }
+
+type diskRegion struct {
+	*nodev1.DiskRegion
+	device uint64
+}
+
+func (r *Runtime) storagePaths(ctx context.Context) []storagePath {
+	paths := []storagePath{{area: "agent_data", path: r.dataRoot}}
+	if driver, ok := r.driver.(*containerdDriver); ok {
+		paths = append(paths, driver.storagePaths(ctx)...)
 	}
-	return stat.Bavail * uint64(stat.Bsize), stat.Blocks * uint64(stat.Bsize)
+	if r.buildkit != "" {
+		paths = append(paths, storagePath{area: "buildkit", path: buildkitStoragePath(ctx, r.buildkit)})
+	}
+	return paths
+}
+
+func (r *Runtime) diskRegions(paths []storagePath) []diskRegion {
+	var regions []diskRegion
+	for _, path := range paths {
+		device, free, total, err := r.diskUsage(path.path)
+		region := diskRegion{DiskRegion: &nodev1.DiskRegion{Areas: []string{path.area}, Available: path.path != "" && err == nil && total > 0}, device: device}
+		if region.Available {
+			region.Free, region.Total = free, total
+			merged := false
+			for i := range regions {
+				if regions[i].Available && regions[i].device == device {
+					regions[i].Areas = append(regions[i].Areas, path.area)
+					if free < regions[i].Free {
+						regions[i].Free = free
+					}
+					merged = true
+					break
+				}
+			}
+			if merged {
+				continue
+			}
+		}
+		regions = append(regions, region)
+	}
+	return regions
+}
+
+// buildkitStoragePath samples the running daemon's open root lock, not the
+// socket's filesystem or an assumed default. The fd also resolves correctly
+// across mount namespaces. Non-local or uninspectable endpoints stay unknown.
+func buildkitStoragePath(ctx context.Context, addr string) string {
+	path, ok := strings.CutPrefix(addr, "unix://")
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close() //nolint:errcheck // observation only
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	if err != nil {
+		return ""
+	}
+	var pid int32
+	if err := raw.Control(func(fd uintptr) {
+		if cred, err := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED); err == nil {
+			pid = cred.Pid
+		}
+	}); err != nil || pid <= 0 {
+		return ""
+	}
+	fds := fmt.Sprintf("/proc/%d/fd", pid)
+	entries, err := os.ReadDir(fds)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		fd := filepath.Join(fds, entry.Name())
+		target, err := os.Readlink(fd)
+		if err == nil && filepath.Base(target) == "buildkitd.lock" {
+			return fd
+		}
+	}
+	return ""
+}
+
+func diskUsage(path string) (device, free, total uint64, err error) {
+	var fs syscall.Statfs_t
+	var stat syscall.Stat_t
+	if err = syscall.Stat(path, &stat); err != nil {
+		return
+	}
+	if err = syscall.Statfs(path, &fs); err != nil {
+		return
+	}
+	return uint64(stat.Dev), fs.Bavail * uint64(fs.Bsize), fs.Blocks * uint64(fs.Bsize), nil
 }
 
 func onTmpfs(path string) bool {

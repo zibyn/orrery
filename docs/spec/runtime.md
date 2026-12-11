@@ -149,7 +149,7 @@ Resource 一律懒加载：创建时只读 manifest，对象在读到时才拉�
   - 预取块数、全 Node 并发下载上限、单次 GET 超时和重试次数见 `defaults.md`。重试用尽或摘要不符，读取返回 `EIO`。
   - 预签名 URL 由守护进程经本机 unix socket 向 Agent 要，Agent 再调 `Presign`（`node-protocol.md`）。首次访问时按批签这个文件或目录后续的块，缓存到快过期为止。
   - 对象在对象存储上 404 时，Control Plane 把引用它的版本标为 `unavailable`。
-- **块缓存**：`<data-root>/cache/blocks/<sha256>`，卷（§17）和 Generation 恢复（§16）共用。剩余空间低于磁盘水位时，块、已等于 head 的停止 Sandbox 的缓存差异（§16）、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像，以及 buildkitd 的构建缓存（prune），计入同一预算，一起按 LRU 淘汰。挂载中的版本，其块也可以淘汰，再读到时重新拉取。
+- **块缓存**：`<data-root>/cache/blocks/<sha256>`，卷（§17）和 Generation 恢复（§16）共用。剩余空间低于磁盘水位时，块、已等于 head 的停止 Sandbox 的缓存差异（§16）、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像，以及 buildkitd 的构建缓存（prune），只在能释放受压文件系统空间的候选中按 LRU 淘汰；BuildKit 的未使用缓存仍最后整体 prune。Agent 数据根、containerd 导出的快照与内容根按设备身份去重采样；BuildKit 用本地 unix 端点对端进程打开的 `buildkitd.lock` 定位实际存储，远端或无法定位时报告未知，不猜默认目录，也不因未知而盲目回收其他盘。挂载中的版本，其块也可以淘汰，再读到时重新拉取。
 - **升级**：新的守护进程用 SCM_RIGHTS 从旧进程接过每个挂载的 `/dev/fuse` 会话，连同 INIT 参数。旧进程的读取者处理完手上的请求就退出；挂载空闲时，旧进程查找不存在的随机文件名来唤醒阻塞的读取者（`docs/research/resource-fuse-handover-spike.md`）。整个过程挂载不断。守护进程崩溃时由 systemd 拉起，但已有挂载失效，直到用到它们的 Sandbox 重启。
 - **能力**：Agent 自检时连上守护进程，做一次挂载和读取；不通就把 `resource_mount` 报为 `unsupported`。Local Runtime 也一样，它的 Sandbox 经符号链接目录访问挂载（§10）。
 
