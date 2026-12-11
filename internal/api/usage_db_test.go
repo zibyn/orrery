@@ -35,11 +35,16 @@ func TestSandboxUsageUnknownHTTP(t *testing.T) {
 	if gpus, ok := got["gpus"].([]any); !ok || len(gpus) != 0 {
 		t.Fatalf("gpus = %v, want an empty list", got["gpus"])
 	}
+	// Every measurement a sample could carry is listed, memory_limit included;
+	// gpu is not, because this CPU-only Sandbox has no card to miss.
 	unavailable, _ := got["unavailable"].([]any)
-	for _, item := range []string{"cpu", "memory", "gpu", "disk"} {
-		if !slices.ContainsFunc(unavailable, func(v any) bool { return v == item }) {
-			t.Fatalf("unavailable = %v, want %s", unavailable, item)
-		}
+	items := make([]string, 0, len(unavailable))
+	for _, item := range unavailable {
+		items = append(items, item.(string))
+	}
+	slices.Sort(items)
+	if want := []string{"cpu", "disk", "memory", "memory_limit"}; !slices.Equal(items, want) {
+		t.Fatalf("unavailable = %v, want %v", items, want)
 	}
 
 	_, other := a.newUser()
@@ -139,6 +144,57 @@ func TestSandboxUsageFreshHTTP(t *testing.T) {
 	}
 }
 
+// TestSandboxUsageFreshnessUsesReceiveTime pins that freshness and ordering
+// come from the Server's receive time, not the Agent's clock: an NTP step in
+// either direction must not age a fresh sample or freeze an older one.
+func TestSandboxUsageFreshnessUsesReceiveTime(t *testing.T) {
+	a := newVolumeAPI(t)
+	sandboxID, nodeID, conn := usageReadySandbox(t, a, 1, 0)
+	agentTime := time.Now().UTC().Add(-2 * time.Minute)
+	record := func(sampledAt time.Time, cpu float64) {
+		(&nodeService{s: a.s}).recordSandboxUsage(context.Background(), nodeID, conn, &nodev1.SandboxUsage{
+			Samples: []*nodev1.SandboxUsageSample{{
+				SandboxId: sandboxID, Generation: 1, SampledAt: sampledAt.Format(time.RFC3339Nano),
+				CpuCores: proto.Float64(cpu),
+			}},
+		})
+	}
+
+	// Reported two minutes ago, received just now: the sample is fresh, and
+	// sampled_at still shows the Agent's own time.
+	record(agentTime, 0.25)
+	got := want[map[string]any](t, a.do(http.MethodGet, "/sandboxes/"+sandboxID+"/usage", nil), http.StatusOK)
+	if got["freshness"] != "fresh" {
+		t.Fatalf("freshness = %v, want fresh from the receive time", got["freshness"])
+	}
+	if got["sampled_at"] != agentTime.Format(time.RFC3339Nano) {
+		t.Fatalf("sampled_at = %v, want the Agent's display time", got["sampled_at"])
+	}
+
+	// A later sample carrying an earlier Agent timestamp replaces the old one:
+	// a backwards clock step must not freeze the reading.
+	record(agentTime.Add(-time.Hour), 0.75)
+	got = want[map[string]any](t, a.do(http.MethodGet, "/sandboxes/"+sandboxID+"/usage", nil), http.StatusOK)
+	if got["cpu_cores"] != 0.75 {
+		t.Fatalf("cpu_cores = %v, want the later received sample", got["cpu_cores"])
+	}
+}
+
+// ageUsageSample moves a recorded sample's Server receive time into the past,
+// as if the freshness window had elapsed.
+func ageUsageSample(t *testing.T, a *volumeAPI, sandboxID string, age time.Duration) {
+	t.Helper()
+	id := uuid.MustParse(sandboxID)
+	a.s.usage.mu.Lock()
+	defer a.s.usage.mu.Unlock()
+	sample, ok := a.s.usage.samples[id]
+	if !ok {
+		t.Fatalf("no usage sample for %s", sandboxID)
+	}
+	sample.receivedAt = time.Now().Add(-age)
+	a.s.usage.samples[id] = sample
+}
+
 func TestSandboxUsageStaleAndOfflineHTTP(t *testing.T) {
 	a := newVolumeAPI(t)
 	sandboxID, nodeID, conn := usageReadySandbox(t, a, 1, 0)
@@ -146,10 +202,11 @@ func TestSandboxUsageStaleAndOfflineHTTP(t *testing.T) {
 
 	(&nodeService{s: a.s}).recordSandboxUsage(context.Background(), nodeID, conn, &nodev1.SandboxUsage{
 		Samples: []*nodev1.SandboxUsageSample{{
-			SandboxId: sandboxID, Generation: 1, SampledAt: old.Format(time.RFC3339Nano),
+			SandboxId: sandboxID, Generation: 1, SampledAt: time.Now().UTC().Format(time.RFC3339Nano),
 			CpuCores: proto.Float64(0.25), MemoryBytes: proto.Uint64(1 << 20),
 		}},
 	})
+	ageUsageSample(t, a, sandboxID, 2*time.Minute)
 
 	// The Node is still reachable, so the sample is shown as stale rather than
 	// silently passing for current.
@@ -183,9 +240,10 @@ func TestAdminMetricsHTTP(t *testing.T) {
 	staleID, staleNode, staleConn := usageReadySandbox(t, a, 1, 0)
 	(&nodeService{s: a.s}).recordSandboxUsage(context.Background(), staleNode, staleConn, &nodev1.SandboxUsage{
 		Samples: []*nodev1.SandboxUsageSample{{
-			SandboxId: staleID, Generation: 1, SampledAt: time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano),
+			SandboxId: staleID, Generation: 1, SampledAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}},
 	})
+	ageUsageSample(t, a, staleID, 2*time.Minute)
 
 	admin, err := a.s.UserToken(a.ctx, UserTokenOptions{
 		Name: "metrics-" + uuid.NewString(), Admin: true, TokenName: "test", Scope: "admin",
@@ -240,6 +298,61 @@ func TestAdminMetricsHTTP(t *testing.T) {
 			t.Fatalf("private metric label %q in:\n%s", label, body)
 		}
 	}
+}
+
+// metricsBody fetches /metrics with a fresh admin token.
+func metricsBody(t *testing.T, a *volumeAPI) string {
+	t.Helper()
+	admin, err := a.s.UserToken(a.ctx, UserTokenOptions{
+		Name: "metrics-" + uuid.NewString(), Admin: true, TokenName: "test", Scope: "admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer "+admin.Token)
+	rec := httptest.NewRecorder()
+	a.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET /metrics = %d %s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// TestUsageSamplesForgottenWhenSandboxLeavesReady pins that a long-lived Node
+// stream does not keep a sample per stopped or deleted Sandbox: /metrics must
+// no longer count them.
+func TestUsageSamplesForgottenWhenSandboxLeavesReady(t *testing.T) {
+	a := newVolumeAPI(t)
+	recordFresh := func() string {
+		sandboxID, nodeID, conn := usageReadySandbox(t, a, 1, 0)
+		(&nodeService{s: a.s}).recordSandboxUsage(context.Background(), nodeID, conn, &nodev1.SandboxUsage{
+			Samples: []*nodev1.SandboxUsageSample{{
+				SandboxId: sandboxID, Generation: 1, SampledAt: time.Now().UTC().Format(time.RFC3339Nano),
+			}},
+		})
+		return sandboxID
+	}
+	assertNoSamples := func(stage string) {
+		t.Helper()
+		body := metricsBody(t, a)
+		for _, line := range []string{
+			`orrery_usage_samples{status="fresh"} 0`,
+			`orrery_usage_samples{status="stale"} 0`,
+		} {
+			if !strings.Contains(body, line) {
+				t.Fatalf("%s: missing %q in:\n%s", stage, line, body)
+			}
+		}
+	}
+
+	stopped := recordFresh()
+	a.stop(stopped)
+	assertNoSamples("after stop")
+
+	deleted := recordFresh()
+	a.do(http.MethodDelete, "/sandboxes/"+deleted, nil).want(t, http.StatusAccepted)
+	assertNoSamples("after delete")
 }
 
 func TestSandboxUsageMissingMeasurementIsUnknown(t *testing.T) {
