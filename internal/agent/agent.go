@@ -706,7 +706,9 @@ func (r *Runtime) storagePaths(ctx context.Context) []storagePath {
 		paths = append(paths, driver.storagePaths(ctx)...)
 	}
 	if r.buildkit != "" {
-		paths = append(paths, storagePath{area: "buildkit", path: buildkitStoragePath(ctx, r.buildkit)})
+		if path := buildkitStoragePath(ctx, r.buildkit); path != "" {
+			paths = append(paths, storagePath{area: "buildkit", path: path})
+		}
 	}
 	return paths
 }

@@ -25,7 +25,14 @@ const usageSampleTimeout = 5 * time.Second
 type usageSampler struct {
 	cgroupRoot string
 	gpuUsage   func(context.Context) map[string]*nodev1.SandboxGPUUsage
-	prev       map[string]cpuSample
+	prev       map[cpuKey]cpuSample
+}
+
+// cpuKey scopes the previous counter to one run. A restart resets the cgroup
+// counter, so a new generation starts with no previous sample.
+type cpuKey struct {
+	id         string
+	generation int64
 }
 
 type cpuSample struct {
@@ -37,7 +44,7 @@ func newUsageSampler() *usageSampler {
 	return &usageSampler{
 		cgroupRoot: "/sys/fs/cgroup",
 		gpuUsage:   sampleGPUUsage,
-		prev:       map[string]cpuSample{},
+		prev:       map[cpuKey]cpuSample{},
 	}
 }
 
@@ -75,9 +82,10 @@ func (u *usageSampler) round(parent context.Context, rt *Runtime, send func(*nod
 			samples = append(samples, sample)
 		}
 	}
-	for id := range u.prev {
-		if _, ok := managed[id]; !ok {
-			delete(u.prev, id)
+	for key := range u.prev {
+		generation, ok := managed[key.id]
+		if !ok || generation != key.generation {
+			delete(u.prev, key)
 		}
 	}
 	if len(samples) == 0 {
@@ -92,6 +100,9 @@ func (u *usageSampler) round(parent context.Context, rt *Runtime, send func(*nod
 // A missing cgroup means the instance is still starting; there is no sample.
 func (u *usageSampler) sample(rt *Runtime, id uuid.UUID, generation int64, now time.Time, gpus map[string]*nodev1.SandboxGPUUsage) *nodev1.SandboxUsageSample {
 	dir := u.cgroupPath(rt, id)
+	if dir == "" {
+		return nil
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
 	if err != nil {
 		return nil
@@ -105,12 +116,13 @@ func (u *usageSampler) sample(rt *Runtime, id uuid.UUID, generation int64, now t
 		Generation: generation,
 		SampledAt:  now.Format(time.RFC3339Nano),
 	}
-	if previous, ok := u.prev[id.String()]; ok {
+	key := cpuKey{id: id.String(), generation: generation}
+	if previous, ok := u.prev[key]; ok {
 		if cores, ok := cpuUsageCores(previous.usec, usec, now.Sub(previous.at)); ok {
 			sample.CpuCores = &cores
 		}
 	}
-	u.prev[id.String()] = cpuSample{usec: usec, at: now}
+	u.prev[key] = cpuSample{usec: usec, at: now}
 
 	if raw, err := os.ReadFile(filepath.Join(dir, "memory.current")); err == nil {
 		if used, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64); err == nil {
@@ -197,6 +209,7 @@ func sampleGPUUsage(ctx context.Context) map[string]*nodev1.SandboxGPUUsage {
 
 // parseGPUUsage reads nvidia-smi's "uuid, utilization, used, total" lines.
 // Only whole cards (GPU-*) are allocatable, and a "[N/A]" field stays unknown.
+// nounits reports memory in MiB; the protocol exposes bytes.
 func parseGPUUsage(out string) map[string]*nodev1.SandboxGPUUsage {
 	cards := map[string]*nodev1.SandboxGPUUsage{}
 	for _, line := range strings.Split(out, "\n") {
@@ -213,9 +226,11 @@ func parseGPUUsage(out string) map[string]*nodev1.SandboxGPUUsage {
 			card.UtilizationPercent = &value
 		}
 		if value, err := strconv.ParseUint(strings.TrimSpace(fields[2]), 10, 64); err == nil {
+			value <<= 20
 			card.MemoryUsedBytes = &value
 		}
 		if value, err := strconv.ParseUint(strings.TrimSpace(fields[3]), 10, 64); err == nil {
+			value <<= 20
 			card.MemoryTotalBytes = &value
 		}
 		cards[id] = card
