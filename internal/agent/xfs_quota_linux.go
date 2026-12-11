@@ -120,6 +120,26 @@ func inodeProject(path string, set *uint32) (xfsAttributes, error) {
 	return a, nil
 }
 
+// xfsBoundary is the kernel and filesystem boundary project quotas run
+// against. Tests replace it with a fake meter and device so the ledger can be
+// exercised without a dedicated XFS filesystem; a real XFS run stays the
+// hardware check.
+type xfsBoundaryOps struct {
+	device func(string) (uint64, error)
+	read   func(string, uint32) (xfsDquot, error)
+	set    func(string, uint32, int64) error
+	root   func(uint64) (string, error)
+	inode  func(string, *uint32) (xfsAttributes, error)
+}
+
+var xfsBoundary = xfsBoundaryOps{
+	device: xfsDevice,
+	read:   readProject,
+	set:    setProjectLimit,
+	root:   xfsRoot,
+	inode:  inodeProject,
+}
+
 func xfsDevice(path string) (uint64, error) {
 	var st unix.Stat_t
 	if err := unix.Lstat(path, &st); err != nil {
@@ -307,7 +327,7 @@ func xfsRoot(device uint64) (string, error) {
 // taken back when its reservation still names us and the kernel meter shows no
 // charged block or inode.
 func reservationOwnedBy(dataRoot string, device uint64, project uint32) bool {
-	root, err := xfsRoot(device)
+	root, err := xfsBoundary.root(device)
 	if err != nil {
 		return false
 	}
@@ -316,7 +336,7 @@ func reservationOwnedBy(dataRoot string, device uint64, project uint32) bool {
 }
 
 func (r *Runtime) reserveProjectID(id uuid.UUID, project uint32, device uint64) error {
-	root, err := xfsRoot(device)
+	root, err := xfsBoundary.root(device)
 	if err != nil {
 		return err
 	}
@@ -356,7 +376,7 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 	if limit < 512 {
 		return p, errors.New("finite disk limit is below the XFS quota block size")
 	}
-	device, err := xfsDevice(r.dataRoot)
+	device, err := xfsBoundary.device(r.dataRoot)
 	if err != nil {
 		return p, err
 	}
@@ -384,7 +404,13 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 		// transfer instead of charging the new holder for old blocks.
 		for _, v := range volumes {
 			owner := l.Volumes[v.ID]
-			if owner == "" || owner == id.String() {
+			if owner == id.String() {
+				continue
+			}
+			if owner == "" {
+				// The first finite holder owns the Volume from now on; without
+				// this an adopt or a retried Create cannot match its Volumes.
+				l.Volumes[v.ID] = id.String()
 				continue
 			}
 			old, ok := l.Sandboxes[owner]
@@ -423,7 +449,7 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 	}
 	// The reservation is fsynced before any quota or inode mutation. On
 	// failure it remains reserved; rollback must never clear a live charge.
-	if err := setProjectLimit(r.dataRoot, p.ID, limit); err != nil {
+	if err := xfsBoundary.set(r.dataRoot, p.ID, limit); err != nil {
 		return p, err
 	}
 	for volume, h := range transfers {
@@ -463,7 +489,7 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 func (r *Runtime) allocateProject(l *projectLedger, id uuid.UUID, limit int64, device uint64) (projectIdentity, error) {
 	for i := 0; i < len(l.Released); {
 		candidate := l.Released[i]
-		q, err := readProject(r.dataRoot, candidate)
+		q, err := xfsBoundary.read(r.dataRoot, candidate)
 		reusable := err == nil && q.Blocks == 0 && q.Inodes == 0 && q.RTBlocks == 0 &&
 			reservationOwnedBy(r.dataRoot, device, candidate)
 		if reusable {
@@ -482,7 +508,7 @@ func (r *Runtime) allocateProject(l *projectLedger, id uuid.UUID, limit int64, d
 		}
 		candidate := l.Next
 		l.Next++
-		q, err := readProject(r.dataRoot, candidate)
+		q, err := xfsBoundary.read(r.dataRoot, candidate)
 		if err != nil && !errors.Is(err, unix.ENOENT) {
 			return projectIdentity{}, err
 		}
@@ -512,8 +538,21 @@ func (r *Runtime) releaseProject(id uuid.UUID) error {
 		if !ok {
 			return nil
 		}
-		for _, owner := range l.Volumes {
-			if owner == id.String() {
+		for volume, owner := range l.Volumes {
+			if owner != id.String() {
+				continue
+			}
+			// Unmount, commit and delete all remove the local write cache. Once
+			// it is gone the mapping no longer protects anything, so drop it;
+			// while it remains the project stays.
+			_, err := os.Lstat(filepath.Join(r.dataRoot, "volumes", volume, "data"))
+			switch {
+			case err == nil:
+				return nil
+			case errors.Is(err, os.ErrNotExist):
+				delete(l.Volumes, volume)
+			default:
+				slog.Warn("keep a Volume project mapping: its data is unreadable", "sandbox_id", id, "volume_id", volume, "error", err)
 				return nil
 			}
 		}
@@ -522,12 +561,12 @@ func (r *Runtime) releaseProject(id uuid.UUID) error {
 				return nil
 			}
 		}
-		device, err := xfsDevice(r.dataRoot)
+		device, err := xfsBoundary.device(r.dataRoot)
 		if err != nil || device != p.Device {
 			slog.Warn("keep a project reservation: its filesystem is unavailable", "sandbox_id", id, "error", err)
 			return nil
 		}
-		q, err := readProject(r.dataRoot, p.ID)
+		q, err := xfsBoundary.read(r.dataRoot, p.ID)
 		if err != nil {
 			slog.Warn("keep a project reservation: its meter is unreadable", "sandbox_id", id, "error", err)
 			return nil
@@ -548,7 +587,7 @@ func (r *Runtime) releaseProject(id uuid.UUID) error {
 // never truncates or discards content. A retried transfer accepts inodes that
 // already reached the new project.
 func reassignProject(root, path string, p projectIdentity, sources []uint32) error {
-	q, err := readProject(root, p.ID)
+	q, err := xfsBoundary.read(root, p.ID)
 	if err != nil {
 		return err
 	}
@@ -572,7 +611,7 @@ func reassignProject(root, path string, p projectIdentity, sources []uint32) err
 		if !e.IsDir() && !e.Type().IsRegular() {
 			return errors.New("Volume data contains an unattributable inode")
 		}
-		a, err := inodeProject(full, nil)
+		a, err := xfsBoundary.inode(full, nil)
 		if err != nil {
 			return err
 		}
@@ -611,7 +650,7 @@ func reassignProject(root, path string, p projectIdentity, sources []uint32) err
 		if !e.IsDir() && !e.Type().IsRegular() {
 			return nil
 		}
-		_, err = inodeProject(full, &p.ID)
+		_, err = xfsBoundary.inode(full, &p.ID)
 		return err
 	})
 }
@@ -645,14 +684,14 @@ func compactProjects(ids []uint32, keep uint32) []uint32 {
 // content is accepted only when every observable inode already belongs to the
 // persisted project. In particular we never recursively steal existing data.
 func bindProject(path string, p projectIdentity) error {
-	device, err := xfsDevice(path)
+	device, err := xfsBoundary.device(path)
 	if err != nil {
 		return err
 	}
 	if device != p.Device {
 		return errors.New("upperdir and Volume data must share the project filesystem")
 	}
-	a, err := inodeProject(path, nil)
+	a, err := xfsBoundary.inode(path, nil)
 	if err != nil {
 		return err
 	}
@@ -664,7 +703,7 @@ func bindProject(path string, p projectIdentity) error {
 		if len(entries) != 0 || a.Project != 0 && a.Project != p.ID {
 			return errors.New("existing content has uncertain project ownership")
 		}
-		if _, err := inodeProject(path, &p.ID); err != nil {
+		if _, err := xfsBoundary.inode(path, &p.ID); err != nil {
 			return err
 		}
 	}
@@ -692,7 +731,7 @@ func verifyProjectTree(path string, p projectIdentity) error {
 			// regular inode is charged once, to the project that owns it.
 			return nil
 		}
-		a, err := inodeProject(path, nil)
+		a, err := xfsBoundary.inode(path, nil)
 		if err != nil {
 			return err
 		}
@@ -725,14 +764,14 @@ func (r *Runtime) ProjectUsage(id uuid.UUID) (uint64, error) {
 	if !ok {
 		return 0, errors.New("Sandbox has no finite project")
 	}
-	device, err := xfsDevice(r.dataRoot)
+	device, err := xfsBoundary.device(r.dataRoot)
 	if err != nil {
 		return 0, err
 	}
 	if device != p.Device {
 		return 0, errors.New("project filesystem changed")
 	}
-	q, err := readProject(r.dataRoot, p.ID)
+	q, err := xfsBoundary.read(r.dataRoot, p.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -754,15 +793,15 @@ func snapshotProjectPaths(mountsOptions [][]string, upper string) []string {
 // probeDiskQuota performs bounded real allocations, requiring EDQUOT rather
 // than ENOSPC or a mount option. This never enables quotas or changes mounts.
 func (r *Runtime) probeDiskQuota(snapshotRoot string) bool {
-	device, err := xfsDevice(snapshotRoot)
+	device, err := xfsBoundary.device(snapshotRoot)
 	if err != nil {
 		return false
 	}
-	_, free, _, err := diskUsage(r.dataRoot)
+	_, free, _, err := r.diskUsage(r.dataRoot)
 	if err != nil || free < 16<<20 {
 		return false
 	}
-	agentDevice, err := xfsDevice(r.dataRoot)
+	agentDevice, err := xfsBoundary.device(r.dataRoot)
 	if err != nil || agentDevice != device {
 		return false
 	}
@@ -770,9 +809,22 @@ func (r *Runtime) probeDiskQuota(snapshotRoot string) bool {
 	if err != nil {
 		return false
 	}
-	defer os.RemoveAll(dir)
 	id := uuid.New()
+	reserved := false
+	defer func() {
+		// The directory (and the inode charged to the probe project) must be
+		// gone before the ID can be released; the probe is not a Sandbox.
+		_ = os.RemoveAll(dir)
+		if reserved {
+			if err := r.releaseProject(id); err != nil {
+				slog.Warn("release the quota probe project", "error", err)
+			}
+		}
+	}()
 	p, err := r.reserveProject(id, 1<<20, nil)
+	// reserveProject can persist the identity and still fail (a limit write or
+	// transfer error), so release whenever a project was allocated.
+	reserved = p.ID != 0
 	if err != nil {
 		return false
 	}
@@ -792,7 +844,7 @@ func (r *Runtime) probeDiskQuota(snapshotRoot string) bool {
 	if err := unix.Fallocate(int(file.Fd()), 0, 64<<10, 2<<20); !errors.Is(err, unix.EDQUOT) {
 		return false
 	}
-	q, err := readProject(r.dataRoot, p.ID)
+	q, err := xfsBoundary.read(r.dataRoot, p.ID)
 	return err == nil && q.Blocks > 0 && q.Blocks*512 <= 1<<20
 }
 
@@ -961,17 +1013,17 @@ func (d *containerdDriver) snapshotProject(ctx context.Context, id uuid.UUID, na
 			return err
 		}
 	}
-	q, err := readProject(d.r.dataRoot, p.ID)
+	q, err := xfsBoundary.read(d.r.dataRoot, p.ID)
 	if err != nil {
 		return err
 	}
 	// Adoption and restore re-establish the persisted ceiling before the
 	// Runtime is reported ready; a lost kernel limit is restored, not assumed.
 	if q.Hard != uint64(p.Limit/512) || q.Soft != 0 {
-		if err := setProjectLimit(d.r.dataRoot, p.ID, p.Limit); err != nil {
+		if err := xfsBoundary.set(d.r.dataRoot, p.ID, p.Limit); err != nil {
 			return err
 		}
-		if q, err = readProject(d.r.dataRoot, p.ID); err != nil {
+		if q, err = xfsBoundary.read(d.r.dataRoot, p.ID); err != nil {
 			return err
 		}
 	}
