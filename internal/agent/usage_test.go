@@ -24,11 +24,11 @@ not-a-gpu, 5, 1, 2
 	}
 	first := got["GPU-0f1e2d3c-aaaa-bbbb-cccc-000000000001"]
 	// nvidia-smi --format=csv,nounits reports MiB; the protocol exposes bytes.
-	if first == nil || first.GetUtilizationPercent() != 17 || first.GetMemoryUsedBytes() != 1024 << 20 || first.GetMemoryTotalBytes() != 81920 << 20 {
+	if first == nil || first.GetUtilizationPercent() != 17 || first.GetMemoryUsedBytes() != 1024<<20 || first.GetMemoryTotalBytes() != 81920<<20 {
 		t.Fatalf("first card = %+v", first)
 	}
 	second := got["GPU-0f1e2d3c-aaaa-bbbb-cccc-000000000002"]
-	if second == nil || second.UtilizationPercent != nil || second.GetMemoryUsedBytes() != 0 || second.GetMemoryTotalBytes() != 40960 << 20 {
+	if second == nil || second.UtilizationPercent != nil || second.GetMemoryUsedBytes() != 0 || second.GetMemoryTotalBytes() != 40960<<20 {
 		t.Fatalf("second card = %+v, want utilization unknown and memory reported", second)
 	}
 }
