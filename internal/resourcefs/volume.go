@@ -305,11 +305,20 @@ func now() int64 { return time.Now().UnixNano() }
 // mount is not kept.
 func newVolumeFS(volume, dir, base string, m generation.Manifest, s *store, log *slog.Logger) (*volumeFS, error) {
 	for _, sub := range []string{"data", "objects"} {
-		if err := os.RemoveAll(filepath.Join(dir, sub)); err != nil {
+		path := filepath.Join(dir, sub)
+		if err := os.MkdirAll(path, 0o700); err != nil {
 			return nil, err
 		}
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+		// Preserve data/'s inode: the Agent may have installed XFS project
+		// inheritance before this writable mount is made visible.
+		entries, err := os.ReadDir(path)
+		if err != nil {
 			return nil, err
+		}
+		for _, entry := range entries {
+			if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+				return nil, err
+			}
 		}
 	}
 	os.Remove(volumeStatePath(dir)) //nolint:errcheck // a stale handover copy

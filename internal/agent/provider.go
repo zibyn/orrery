@@ -64,6 +64,9 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	if err != nil {
 		return "runtime_create_failed", err
 	}
+	if err := r.prepareSandboxQuota(ctx, id, cmd); err != nil {
+		return "runtime_create_failed", err
+	}
 	// The Runtime is about to write the filesystem: it is no longer what was
 	// committed, and eviction must leave it alone (runtime.md §16).
 	r.diskMu.Lock()
@@ -83,6 +86,12 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	if cause, err := r.mountVolumes(ctx, id, cmd.volumes); err != nil {
 		r.releaseResources(context.WithoutCancel(ctx), id)
 		return cause, err
+	}
+	if cmd.disk > 0 {
+		if err := r.verifyVolumeProjects(id, cmd.volumes); err != nil {
+			r.releaseResources(context.WithoutCancel(ctx), id)
+			return "runtime_create_failed", err
+		}
 	}
 	cause, err := r.driver.createSandbox(ctx, cmd)
 	if err != nil {

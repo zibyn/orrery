@@ -51,7 +51,7 @@ func withSelfCheck(report nodeproto.CapabilityReport, name string, ok bool) node
 
 // probeChecks are the probe's checks beyond the Supervisor's readback.
 type probeChecks struct {
-	limits, gpuVisible, egress, links, runsc bool
+	limits, gpuVisible, egress, links, runsc, diskQuota bool
 }
 
 // capabilities is the containerd Node's Runtime report from its probe.
@@ -77,9 +77,7 @@ func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityR
 			// unsupported.
 			{Name: nodeproto.CapGPUDeviceVisibility, Value: value(checks.gpuVisible)},
 			{Name: nodeproto.CapGPUMemoryLimit, Value: nodeproto.ValueUnsupported},
-			// Disk quota and arbitrary mounts are separate tickets; report them
-			// honestly instead of guessing.
-			{Name: nodeproto.CapDiskCapacityQuota, Value: nodeproto.ValueUnsupported},
+			{Name: nodeproto.CapDiskCapacityQuota, Value: value(checks.diskQuota)},
 			{Name: nodeproto.CapArbitraryMounts, Value: nodeproto.ValueUnsupported},
 			{Name: nodeproto.CapKernelIsolation, Value: value(checks.runsc)},
 			{Name: nodeproto.CapEgressPolicy, Value: value(checks.egress)},

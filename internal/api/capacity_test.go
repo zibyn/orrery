@@ -23,6 +23,10 @@ import (
 
 // reportDiskHeartbeat sends observations through the authenticated Node protocol.
 func reportDiskHeartbeat(t *testing.T, a *volumeAPI, raw string) string {
+	return reportQuotaHeartbeat(t, a, raw, "local", nodeproto.Minor, nodev1.CapabilityValue_CAPABILITY_VALUE_UNSUPPORTED)
+}
+
+func reportQuotaHeartbeat(t *testing.T, a *volumeAPI, raw, provider string, minor uint32, quota nodev1.CapabilityValue) string {
 	t.Helper()
 	token, id, hash, err := NewNodeToken()
 	if err != nil {
@@ -49,14 +53,15 @@ func reportDiskHeartbeat(t *testing.T, a *volumeAPI, raw string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Hello{Hello: &nodev1.Hello{NodeId: id.String(), ProtoMajor: nodeproto.Major, ProtoMinor: nodeproto.Minor}}}); err != nil {
+	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Hello{Hello: &nodev1.Hello{NodeId: id.String(), ProtoMajor: nodeproto.Major, ProtoMinor: minor}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := stream.Recv(); err != nil {
 		t.Fatal(err)
 	}
-	caps := &nodev1.Capabilities{RuntimeProvider: "local"}
-	for _, name := range nodeproto.RequiredFor("local") {
+	caps := &nodev1.Capabilities{RuntimeProvider: provider}
+	caps.Entries = append(caps.Entries, &nodev1.CapabilityEntry{Name: nodeproto.CapDiskCapacityQuota, Value: quota})
+	for _, name := range nodeproto.RequiredFor(provider) {
 		caps.Entries = append(caps.Entries, &nodev1.CapabilityEntry{Name: name, Value: nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED})
 	}
 	if err := stream.Send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_Capabilities{Capabilities: caps}}); err != nil {

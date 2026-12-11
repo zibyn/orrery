@@ -121,6 +121,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				imageDigest: cmd.ImageDigest,
 				cpu:         cmd.Limits.GetCpu(),
 				memory:      cmd.Limits.GetMemory(),
+				disk:        cmd.Limits.GetDisk(),
 				gpuUUIDs:    cmd.GpuUuids,
 				resources:   resourceMounts(cmd.Resources),
 				volumes:     volumeMounts(cmd.Volumes),

@@ -290,9 +290,19 @@ func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandbox
 			return "runtime_create_failed", err
 		}
 	}
+	if cmd.disk > 0 {
+		if err := d.snapshotProject(ctx, id, name, true); err != nil {
+			return "runtime_create_failed", err
+		}
+	}
 	if err := d.prepareWorkdir(ctx, id, name, cmd.volumes); err != nil {
 		d.teardown(context.WithoutCancel(ctx), id) //nolint:errcheck // best effort
 		return "runtime_create_failed", err
+	}
+	if cmd.disk > 0 {
+		if err := d.snapshotProject(ctx, id, name, false); err != nil {
+			return "runtime_create_failed", err
+		}
 	}
 	resources := d.r.resourceBindMounts(cmd.resources)
 	if _, err = d.setupNetwork(id, sandboxPath(d.r.dataRoot, id), policy, cmd.linkTarget); err == nil {
@@ -326,6 +336,7 @@ func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandbox
 		labelGeneration: strconv.FormatInt(cmd.generation, 10),
 		labelManaged:    "true",
 		labelNode:       d.r.nodeID,
+		labelDisk:       diskLabel(cmd.disk),
 	}, opts)
 	if err == nil && !hostLimitsMatch(ctx, c, cmd.cpu, cmd.memory) {
 		err = errors.New("host cgroup readback does not match the request")
@@ -362,6 +373,9 @@ func (d *containerdDriver) restoreSnapshot(ctx context.Context, id uuid.UUID, na
 	upper := upperDir(mounts)
 	if upper == "" {
 		return errors.New("the new containerd snapshot has no upperdir")
+	}
+	if err := d.initializeSnapshotProject(ctx, id, name); err != nil {
+		return err
 	}
 	if restore == "" {
 		return nil
@@ -779,6 +793,7 @@ func (d *containerdDriver) probe(ctx context.Context) (nodeproto.CapabilityRepor
 		return nodeproto.CapabilityReport{}, err
 	}
 	checks.runsc = d.runsc()
+	checks.diskQuota = d.quotaSupported(ctx)
 	return capabilities(result, checks), nil
 }
 
@@ -1060,6 +1075,17 @@ func (d *containerdDriver) adopt(ctx context.Context, report func(string, int64)
 			continue
 		}
 		if running, err := taskRunning(ctx, c); err != nil || !running {
+			continue
+		}
+		quotaErr := d.verifyContainerProject(ctx, id, c, labels)
+		if quotaErr == nil && labels[labelDisk] != "" && labels[labelDisk] != "0" && !d.quotaSupported(ctx) {
+			quotaErr = errors.New("cannot verify live project quota enforcement")
+		}
+		if quotaErr != nil {
+			slog.Error("refusing unsafe Runtime adoption", "sandbox_id", id, "error", quotaErr)
+			if err := d.stopSandbox(context.WithoutCancel(ctx), id); err != nil {
+				slog.Error("stop unsafe Runtime", "sandbox_id", id, "error", err)
+			}
 			continue
 		}
 		d.r.track(id, gen)

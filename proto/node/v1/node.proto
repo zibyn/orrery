@@ -461,6 +461,9 @@ message Limits {
   // Cores, e.g. 0.5.
   double cpu = 1;
   int64 memory = 2;
+  // Immutable local allocated-block hard ceiling, shared by upperdir and Volume data.
+  // Zero is unlimited. Finite requests require minor >= 9 and enforced disk_capacity_quota.
+  int64 disk = 3;
 }
 
 message StopSandbox {

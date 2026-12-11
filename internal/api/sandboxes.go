@@ -35,6 +35,7 @@ type createSandboxRequest struct {
 	Secrets   map[string]string        `json:"secrets"`
 	CPU       *float64                 `json:"cpu"`
 	Memory    *int64                   `json:"memory"`
+	Disk      *int64                   `json:"disk"`
 	GPU       *sandboxGPURequest       `json:"gpu"`
 	IdleStop  *int32                   `json:"idle_stop"`
 	Egress    *sandboxEgress           `json:"egress"`
@@ -230,6 +231,7 @@ type sandboxDTO struct {
 	Snapshot      string             `json:"snapshot"`
 	CPU           float64            `json:"cpu"`
 	Memory        int64              `json:"memory"`
+	Disk          int64              `json:"disk"`
 	GPU           *sandboxGPUDTO     `json:"gpu,omitempty"`
 	IdleStop      int32              `json:"idle_stop"`
 	Volumes       []sandboxVolumeDTO `json:"volumes"`
@@ -321,6 +323,14 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	}
 	if req.Memory == nil || *req.Memory <= 0 || *req.Memory > maxMemoryBytes {
 		writeProblem(w, "invalid_request", "memory must be a positive number of bytes")
+		return
+	}
+	disk := s.cfg.DefaultSandboxDisk
+	if req.Disk != nil {
+		disk = *req.Disk
+	}
+	if disk < 0 || s.cfg.DefaultSandboxDisk > 0 && (disk == 0 || disk > s.cfg.DefaultSandboxDisk) {
+		writeProblem(w, "invalid_request", "disk must be non-negative bytes and must not exceed or disable the finite deployment default")
 		return
 	}
 	if !validLabels(req.Labels) {
@@ -434,7 +444,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		func() (store.Sandbox, error) {
 			return q.CreateSandbox(ctx, store.CreateSandboxParams{
 				ID: id, OwnerID: p.user.ID, Name: name, Labels: labels, Runtime: runtime,
-				SnapshotDigest: snapshot, Cpu: *req.CPU, Memory: *req.Memory,
+				SnapshotDigest: snapshot, Cpu: *req.CPU, Memory: *req.Memory, Disk: disk,
 				GpuCount: gpuCount, GpuModel: gpuModel,
 				IdleStopSeconds: idleStop, IdempotencyKey: key, SecretEnvCt: secretEnvCt,
 				EgressMode: egressMode, EgressAllow: egressAllow,
@@ -982,7 +992,7 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 		Runtime: sandboxRuntimeValue(sb.Runtime),
 		Egress:  sandboxEgress{Mode: new(sandboxEgressValue(sb.EgressMode)), Allow: sb.EgressAllow},
 		State:   sb.State, Cause: sb.Cause, Stage: sb.Stage, Reason: sb.Reason, NodeID: uuidPtr(sb.NodeID),
-		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory,
+		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk,
 		IdleStop: sb.IdleStopSeconds, CreatedAt: sb.CreatedAt.Time.UTC(),
 		Conditions:    parseSandboxConditions(sb.Conditions).names(),
 		CommitPending: sb.CommitDone < sb.CommitRequested,
@@ -1017,8 +1027,18 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 func (s *Server) queueHint(ctx context.Context, sb store.Sandbox) string {
 	nodes, err := s.q.ListAllNodes(ctx)
 	if err == nil {
+		if sb.Disk > 0 && s.reconcile != nil && s.reconcile.hub != nil {
+			nodes = slices.DeleteFunc(nodes, func(node store.Node) bool { return !s.reconcile.hub.connected(node.ID) })
+			nodes = s.reconcile.hub.currentReports(nodes)
+		}
+		if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
+			return "waiting for enforced disk capacity quota (Agent minor >= 9)"
+		}
 		var pressured, unknown []string
 		for _, node := range nodes {
+			if sb.Disk > 0 && !diskQuotaCapable(node) {
+				continue
+			}
 			status, _ := deriveNodeStatus(node, time.Now())
 			if status != "ready" || (sb.Kind != string(SandboxKindBuild) && !runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime))) {
 				continue

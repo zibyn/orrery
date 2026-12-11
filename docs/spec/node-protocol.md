@@ -23,6 +23,8 @@ service Node {
 
 Agent 发的第一条消息必须是 `Hello`；Control Plane 回 `HelloAck`，或用 `incompatible` 拒绝。
 
+minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后不变的本地磁盘硬上限。有限请求同时要求 Agent minor ≥ 9 和 `disk_capacity_quota=enforced`，不能仅靠其中一个条件放置；旧 Sandbox 的 0 不改写为有限值。
+
 `proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 7 起 PTY 走带 `sandbox_id` 的路径（见下文 `agent_http`）；minor 8 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 8 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
 
 `AgentMessage`（oneof）：

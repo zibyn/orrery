@@ -263,6 +263,7 @@ type Sandbox struct {
 	CommitIdempotencyKey *string
 	Stage                *string
 	Reason               *string
+	Disk                 int64
 }
 
 type SandboxResource struct {

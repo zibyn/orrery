@@ -492,6 +492,7 @@ type createSandboxSpec struct {
 	imageDigest string
 	cpu         float64
 	memory      int64
+	disk        int64
 	gpuUUIDs    []string
 	resources   []resourceMount
 	volumes     []volumeMount

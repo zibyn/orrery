@@ -124,6 +124,7 @@ Control Plane 的应用配置只有一个文件：`ORRERY_CONFIG_FILE` 指向的
 |---|---|---|---|
 | `enrollment_packet_ttl` | `1h` | `ORRERY_ENROLLMENT_PACKET_TTL` | Enrollment Packet 有效期 |
 | `quotas.default_gpu` | `0` | `ORRERY_DEFAULT_GPU_QUOTA` | 新 User 的默认 GPU Quota |
+| `sandbox.disk` | `0` | `ORRERY_SANDBOX_DISK` | Sandbox 创建时默认本地磁盘硬上限，非负整数字节；0 不限。有限时也作为普通请求上限，显式 0 或更大的请求拒绝；不改写旧 Sandbox |
 | `quotas.default_sandbox` | `0` | `ORRERY_DEFAULT_SANDBOX_QUOTA` | 新 User 的默认 Sandbox Quota |
 | `lifecycle.pty_idle_seconds` | `300` | `ORRERY_PTY_IDLE_SECONDS` | PTY 空闲回收，秒 |
 | `lifecycle.idle_stop_seconds` | `900` | `ORRERY_IDLE_STOP_SECONDS` | Idle Stop，秒，`0` 表示关闭 |

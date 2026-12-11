@@ -704,6 +704,7 @@ func schemas() map[string]any {
 				},
 				"cpu":    map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "CPU cores."},
 				"memory": map[string]any{"type": "integer", "minimum": 1, "description": "Bytes of memory."},
+				"disk":   map[string]any{"type": "integer", "format": "int64", "minimum": 0, "description": "Immutable local allocated-block hard ceiling in bytes, shared by writable rootfs and attached Volume data. Omit for sandbox.disk; 0 is unlimited only when the deployment default is unlimited. Requires enforced XFS project quotas and Agent minor >= 9; not a free-space reservation."},
 				"gpu": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -756,7 +757,7 @@ func schemas() map[string]any {
 		"StartupReason": map[string]any{"type": "string", "enum": supervisor.DiagnosticReasons, "description": "Confirmed safe failure reason, never inferred from application stderr."},
 		"Sandbox": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "idle_stop", "volumes", "commit_pending", "created_at"},
+			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "disk", "idle_stop", "volumes", "commit_pending", "created_at"},
 			"properties": map[string]any{
 				"id":       map[string]any{"type": "string", "format": "uuid"},
 				"name":     map[string]any{"type": "string"},
@@ -773,6 +774,7 @@ func schemas() map[string]any {
 				"snapshot": map[string]any{"type": "string"},
 				"cpu":      map[string]any{"type": "number"},
 				"memory":   map[string]any{"type": "integer"},
+				"disk":     map[string]any{"type": "integer", "format": "int64", "minimum": 0, "description": "Effective immutable local disk hard ceiling in bytes; 0 is unlimited."},
 				"gpu": map[string]any{
 					"type": "object",
 					"properties": map[string]any{

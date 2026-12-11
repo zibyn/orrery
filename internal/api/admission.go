@@ -190,17 +190,31 @@ func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
 	return fit, true
 }
 
+// diskQuotaCapable gates the immutable contract on both protocol understanding
+// and an actual enforcement self-check, never best-effort accounting.
+func diskQuotaCapable(node store.Node) bool {
+	return node.ProtoMinor != nil && *node.ProtoMinor >= 9 &&
+		nodeproto.RuntimeProvider(node.Capabilities) == "containerd" &&
+		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapDiskCapacityQuota)
+}
+
 // admissionExhausted reports whether every usable Node is too small for the
 // request, so waiting for capacity cannot help. Unknown hardware (a Node that
 // has not reported yet) is not proof either way. A Sandbox pinned to a Node
 // can only go there. gpus is each Node's reported inventory.
 func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID) bool {
+	if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
+		return false // A capable Node may connect before the admission deadline.
+	}
 	if sb.Kind == string(SandboxKindBuild) && len(nodes) == 0 {
 		// No Node can enforce snapshot_build.
 		return true
 	}
 	known, unknown := false, false
 	for _, node := range nodes {
+		if sb.Disk > 0 && !diskQuotaCapable(node) {
+			continue
+		}
 		if pinned != nil && node.ID != *pinned {
 			continue
 		}
@@ -405,6 +419,9 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 	meshLive := func(a, b uuid.UUID) bool { return r.s.mesh.live(a, b, now) }
 	var candidates []placementNode
 	for _, node := range nodes {
+		if sb.Disk > 0 && !diskQuotaCapable(node) {
+			continue
+		}
 		if pinned != nil && node.ID != *pinned {
 			continue
 		}

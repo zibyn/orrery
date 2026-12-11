@@ -3319,8 +3319,11 @@ func (x *ResourceMount) GetMount() string {
 type Limits struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Cores, e.g. 0.5.
-	Cpu           float64 `protobuf:"fixed64,1,opt,name=cpu,proto3" json:"cpu,omitempty"`
-	Memory        int64   `protobuf:"varint,2,opt,name=memory,proto3" json:"memory,omitempty"`
+	Cpu    float64 `protobuf:"fixed64,1,opt,name=cpu,proto3" json:"cpu,omitempty"`
+	Memory int64   `protobuf:"varint,2,opt,name=memory,proto3" json:"memory,omitempty"`
+	// Immutable local allocated-block hard ceiling, shared by upperdir and Volume data.
+	// Zero is unlimited. Finite requests require minor >= 9 and enforced disk_capacity_quota.
+	Disk          int64 `protobuf:"varint,3,opt,name=disk,proto3" json:"disk,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3365,6 +3368,13 @@ func (x *Limits) GetCpu() float64 {
 func (x *Limits) GetMemory() int64 {
 	if x != nil {
 		return x.Memory
+	}
+	return 0
+}
+
+func (x *Limits) GetDisk() int64 {
+	if x != nil {
+		return x.Disk
 	}
 	return 0
 }
@@ -4361,10 +4371,11 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x05allow\x18\x02 \x03(\tR\x05allow\"?\n" +
 	"\rResourceMount\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x14\n" +
-	"\x05mount\x18\x02 \x01(\tR\x05mount\"2\n" +
+	"\x05mount\x18\x02 \x01(\tR\x05mount\"F\n" +
 	"\x06Limits\x12\x10\n" +
 	"\x03cpu\x18\x01 \x01(\x01R\x03cpu\x12\x16\n" +
-	"\x06memory\x18\x02 \x01(\x03R\x06memory\"k\n" +
+	"\x06memory\x18\x02 \x01(\x03R\x06memory\x12\x12\n" +
+	"\x04disk\x18\x03 \x01(\x03R\x04disk\"k\n" +
 	"\vStopSandbox\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x1d\n" +
