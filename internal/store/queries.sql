@@ -634,6 +634,11 @@ WHERE other.ended_at IS NULL
    <= (CASE me.priority WHEN 'system' THEN 0 ELSE 1 END, me.enqueued_at, me.id)
 HAVING count(*) > 0;
 
+-- CountQueuedAdmissions is the platform queue depth: one open request per
+-- Sandbox waiting to be placed (api.md §3, /metrics).
+-- name: CountQueuedAdmissions :one
+SELECT count(*)::bigint FROM admission_requests WHERE ended_at IS NULL;
+
 -- Ended requests no longer hold quota or a queue position.
 -- name: PurgeTerminalAdmissionRequests :exec
 DELETE FROM admission_requests

@@ -562,6 +562,9 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 		return rt.heartbeatMessage(streamCtx, health, host, opts, gpuHealth(streamCtx, gpus))
 	}
 	send(heartbeat())
+	// Usage is its own background loop: sampling never delays the heartbeat,
+	// and a sample that cannot be attributed is simply absent (ticket 04).
+	go newUsageSampler().loop(streamCtx, rt, send)
 
 	// A build a previous process (or a dropped stream) left behind is
 	// interrupted, never retried (runtime.md §12).

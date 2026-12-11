@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -68,6 +69,10 @@ func (n *nodeService) Control(stream nodev1.Node_ControlServer) error {
 	// done is closed when an admin declares the Node lost or deletes it, so the
 	// handler can return UNAUTHENTICATED even while Recv blocks.
 	conn := &agentConn{nodeID: node.ID, send: make(chan *nodev1.ControlMessage, 64), done: make(chan struct{})}
+	// This stream is the Node's sample writer until it ends: a new stream
+	// replaces it and the old stream's samples expire (ticket 04).
+	n.s.usage.beginStream(node.ID, conn)
+	defer n.s.usage.endStream(node.ID, conn)
 	// register wakes the sweep, which resends every Node's MeshPeers that
 	// changed with this Hello (node-protocol.md).
 	n.s.reconcile.hub.register(conn)
@@ -139,6 +144,10 @@ func (n *nodeService) Control(stream nodev1.Node_ControlServer) error {
 				n.recordBuildObserved(ctx, node.ID, m.BuildObserved)
 			case *nodev1.AgentMessage_MeshReport:
 				n.s.mesh.report(node.ID, m.MeshReport.Peers)
+			case *nodev1.AgentMessage_SandboxUsage:
+				// Samples are observability, not liveness: record them off the
+				// receive loop so a slow write never delays the heartbeat.
+				go n.recordSandboxUsage(ctx, node.ID, conn, m.SandboxUsage)
 			case *nodev1.AgentMessage_CommandResult:
 				// A Sandbox publish is finalized from its CommandResult: success
 				// verifies the objects, failure ends the version (node-protocol.md).
@@ -155,6 +164,30 @@ func (n *nodeService) Control(stream nodev1.Node_ControlServer) error {
 				return status.Error(codes.InvalidArgument, "unsupported AgentMessage")
 			}
 		}
+	}
+}
+
+// recordSandboxUsage keeps only samples the Sandbox's current Node and
+// generation own. The stream pointer is part of the sample, so the write is
+// ignored when a newer Control stream has replaced this one.
+func (n *nodeService) recordSandboxUsage(ctx context.Context, nodeID uuid.UUID, conn *agentConn, usage *nodev1.SandboxUsage) {
+	for _, observed := range usage.GetSamples() {
+		if observed == nil {
+			continue
+		}
+		id, err := uuid.Parse(observed.GetSandboxId())
+		if err != nil {
+			continue
+		}
+		sb, err := n.s.q.GetSandbox(ctx, id)
+		if err != nil || sb.NodeID == nil || *sb.NodeID != nodeID || sb.Generation != observed.GetGeneration() {
+			continue
+		}
+		sampledAt, err := time.Parse(time.RFC3339Nano, observed.GetSampledAt())
+		if err != nil {
+			continue
+		}
+		n.s.usage.record(nodeID, conn, id, usageSampleFromProto(observed, sampledAt))
 	}
 }
 

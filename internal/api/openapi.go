@@ -185,6 +185,8 @@ func problemCodeFor(status string) string {
 func schemas() map[string]any {
 	nullableString := map[string]any{"type": []string{"string", "null"}}
 	nullableTime := map[string]any{"type": []string{"string", "null"}, "format": "date-time"}
+	nullableNumber := map[string]any{"type": []string{"number", "null"}}
+	nullableInteger := map[string]any{"type": []string{"integer", "null"}}
 	return map[string]any{
 		"Problem": map[string]any{
 			"type":     "object",
@@ -798,6 +800,34 @@ func schemas() map[string]any {
 			"properties": map[string]any{
 				"items":       map[string]any{"type": "array", "items": schemaRef("Sandbox")},
 				"next_cursor": nullableString,
+			},
+		},
+		"SandboxUsage": map[string]any{
+			"type":        "object",
+			"description": "The latest sample attributed to the Sandbox's current Node and generation. Null means unknown, never zero. freshness is fresh (within the Node reachability window), stale (older, but the sample still belongs to this instance), or unavailable (no attributable sample).",
+			"required":    []string{"sampled_at", "freshness", "cpu_cores", "memory_bytes", "memory_limit_bytes", "gpus", "disk_bytes", "unavailable"},
+			"properties": map[string]any{
+				"sampled_at":         nullableTime,
+				"freshness":          map[string]any{"type": "string", "enum": []string{"fresh", "stale", "unavailable"}},
+				"cpu_cores":          map[string]any{"type": []string{"number", "null"}, "description": "Average cores used over the interval between samples; null on the first sample of a run."},
+				"memory_bytes":       nullableInteger,
+				"memory_limit_bytes": map[string]any{"type": []string{"integer", "null"}, "description": "The instance's memory ceiling in bytes; null when unlimited or unknown."},
+				"gpus": map[string]any{
+					"type":  "array",
+					"items": schemaRef("SandboxGPUUsage"),
+				},
+				"disk_bytes":  map[string]any{"type": []string{"integer", "null"}, "description": "Allocated disk bytes from the Sandbox's project quota; null until a later Agent minor reports it."},
+				"unavailable": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Measurements with no value this round: cpu, memory, memory_limit, gpu, disk."},
+			},
+		},
+		"SandboxGPUUsage": map[string]any{
+			"type":     "object",
+			"required": []string{"uuid", "utilization_percent", "memory_used_bytes", "memory_total_bytes"},
+			"properties": map[string]any{
+				"uuid":                map[string]any{"type": "string", "description": "Platform UUID of a whole card allocated to this Sandbox."},
+				"utilization_percent": nullableNumber,
+				"memory_used_bytes":   nullableInteger,
+				"memory_total_bytes":  nullableInteger,
 			},
 		},
 		"CreateExecRequest": map[string]any{

@@ -392,6 +392,19 @@ func (q *Queries) CountNodeNonTerminalSandboxes(ctx context.Context, nodeID uuid
 	return column_1, err
 }
 
+const countQueuedAdmissions = `-- name: CountQueuedAdmissions :one
+SELECT count(*)::bigint FROM admission_requests WHERE ended_at IS NULL
+`
+
+// CountQueuedAdmissions is the platform queue depth: one open request per
+// Sandbox waiting to be placed (api.md §3, /metrics).
+func (q *Queries) CountQueuedAdmissions(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedAdmissions)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countResourceManifestReferences = `-- name: CountResourceManifestReferences :one
 SELECT count(*)::bigint
 FROM resource_versions rv

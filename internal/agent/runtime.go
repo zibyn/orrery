@@ -278,6 +278,12 @@ func (r *Runtime) prepareSandboxHost(id uuid.UUID, cmd *createSandboxSpec) (runD
 	if err := writeSandboxPins(sandboxPath(r.dataRoot, id), pins); err != nil {
 		return "", err
 	}
+	// Usage sampling attributes the Node's batched GPU readings to Sandboxes
+	// through the persisted allocation, the same record Local Create already
+	// writes for StartExec (ticket 04).
+	if err := writeSandboxGPUs(sandboxPath(r.dataRoot, id), cmd.gpuUUIDs); err != nil {
+		return "", err
+	}
 	// Any create or adopt counts as a use of the image for LRU eviction
 	// (runtime.md §11).
 	touchImageUsage(r.dataRoot, cmd.imageDigest)

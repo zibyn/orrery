@@ -113,6 +113,8 @@ links?: {from: [sandbox_id], ports?: [port]}   # Sandbox Link：允许哪些自�
 
 `usage` 中 CPU 是采样间的平均占用核数，内存以字节返回实例实际用量与上限；GPU 只按分配给该实例的整卡 UUID 返回利用率及显存。磁盘样本仅来自限额项目；实例停止、换代、Node 离线或未能可靠归因时不返回旧值或整机值。`/metrics` 只允许 admin 抓取，以 Prometheus 文本提供平台汇总，不含 Sandbox、owner 等标识。
 
+`GET /sandboxes/{id}/usage` 响应字段固定为：`sampled_at`（RFC 3339，无样本时 `null`）、`freshness`（`fresh`：样本在 Node 可达窗口内；`stale`：样本仍属当前实例但已超出该窗口；`unavailable`：没有可归属样本）、`cpu_cores`、`memory_bytes`、`memory_limit_bytes`、`gpus[]`（`uuid` 与可空的 `utilization_percent`、`memory_used_bytes`、`memory_total_bytes`）、`disk_bytes`、`unavailable[]`。除 UUID 外的测量值都可为 `null`，表示未知而不是 0；`unavailable[]` 列出本轮缺失的项（`cpu`、`memory`、`memory_limit`、`gpu`、`disk`）。`disk_bytes` 在项目配额计量（05）接入前总是 `null`。`/metrics` 至少包含 `orrery_nodes{status}`、`orrery_sandboxes_queued` 与 `orrery_usage_samples{status="fresh"|"stale"}`，均为低基数平台汇总。
+
 Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装的包、`/workspace` 里的文件）跨 stop 和 start 保留，删除 Sandbox 时才删；停止时提交为 Generation，之后可以在任意可行的 Node 上启动（Volumes，`runtime.md` §16）。`/workspace` 是普通目录，是 Exec 的默认 cwd。
 
 `volumes`：
