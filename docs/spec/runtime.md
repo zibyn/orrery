@@ -211,7 +211,9 @@ Node 之间的 WireGuard 网络，只承载跨 Node 的 Sandbox Link 流量。�
 
 ## 16. Sandbox 文件系统的 Generation
 
-Volumes。Sandbox 写进根文件系统的一切（装的包、`/workspace` 里的仓库）停止后保留，删除 Sandbox 时才删，可以在任意 Node 上重新启动。
+Volumes。Sandbox 写进根文件系统的一切（装的包、`/workspace` 里的仓库）停止后保留，删除 Sandbox 时才删，可以在满足准入约束的 Node 上重新启动。
+
+- **本地磁盘硬限额**：有限 Sandbox 的 overlay upperdir 与持有卷的本地 `data/` 必须位于同一支持 project quota 的 XFS 文件系统，并共用同一个受限项目，按已分配块计量。只读镜像、共享块缓存、远端对象、seal/WAL 和 staging 不计入；临时数据仍消耗节点剩余空间。Node 必须实测强制限额才报 `disk_capacity_quota=enforced`；Local、不同文件系统或无法验证强制限额等情况不满足约束。启动与恢复先确保额度及既有内容归属正确，再允许写入；不能验证则不启动。
 
 - **提交的内容**：containerd Sandbox 是容器快照 upperdir 相对 SnapshotVersion 的差异（`kind=diff`）；Local Sandbox 是工作目录的完整树（`kind=tree`）。挂载点下的内容（卷、`/resources`、`/.orrery`、§2 生成的 `/etc` 文件）不在 upperdir 里，不提交。条目记录路径、类型（文件、目录、符号链接、硬链接、FIFO）、完整 mode、uid/gid、mtime、扩展属性，以及 overlay 的 whiteout（字符设备 0/0，表示删除了镜像里的文件）和 opaque 目录（`trusted.overlay.opaque=y`，表示整个目录被替换）。内容按 Resource 的布局存：不超过 4 MiB 的文件一个 CAS 对象，更大的按 4 MiB 分块（§11）。
 - **扫描**：Agent 在本地保存上次提交的 stat 表（size、mtime、ctime、ino、mode），提交时对 upperdir 做一遍 stat 扫描，只对变化的文件算 SHA-256、上传，流程见 `node-protocol.md` 的「Generation 提交」。同时有 `HEAD` 和 `objects/` 的目录视为 Git 目录，其中的 `*.lock` 不提交。
@@ -227,6 +229,7 @@ Volumes。Sandbox 写进根文件系统的一切（装的包、`/workspace` 里�
 Volumes。卷不绑 Node，内容是对象存储里的 Generation（`kind=tree`），由 `orrery-resourcefs`（§11）以可写方式挂载。卷用来放数据：FUSE 的写开销是本地盘的 2.5–16 倍（`docs/research/workspace-wsfs-fuse-spike.md`），Git 仓库和构建应放在 Sandbox 自己的文件系统里，平台不拦。
 
 - **挂载**：`CreateSandbox` 的每个 `volumes` 项，Agent 让守护进程挂载该卷的 head Generation（没有时为空目录），挂在 `<data-root>/volumes/<volume_id>/mnt`，再读写 bind mount 到容器里的 `path`（排在 `/workspace` 之后，所以挂在 `/workspace` 的卷盖住它）。同一个卷同一时间只被一个 Sandbox 持有（`schema.md` `sandbox_volumes`），所以一台 Node 上也只有一个挂载。卷已经挂着时（Agent 重启、Create 重发），守护进程保留它的本地状态，除非它既没有未提交的写入、base 也不等于请求的 head（上次 Create 失败留下的，head 已在别处前进），那就重新挂。Agent 把 Sandbox 的卷记在 `<data-root>/sandboxes/<id>/volumes.json`，重启后据此恢复定期提交，停止时据此提交和卸载。
+- **限额交接**：已有本地写缓存须在新持有者可以写入前完成重新归属。若既有分配块超过新限额，明确失败，不截断或抛弃内容。仍有计费块时不把项目 ID 交给另一个 Sandbox。项目到限不妨碍读取及在有底层空间时提交或停止；底层空间不足仍可能导致提交重试或失败。
 - **读取**：与 §11 相同，按块懒加载、校验、缓存。
 - **POSIX 范围**：目标是在单个挂载内做到完整 POSIX。支持的有：创建；写；截断；`O_APPEND` 和 `MAP_SHARED` 的 mmap 写（都经内核的写路径）；`fallocate` 的默认模式和 `KEEP_SIZE`、`PUNCH_HOLE`、`ZERO_RANGE`（先把文件复制进写缓存，再对写缓存文件做同样的操作）；rename（含覆盖已有名字、目录换到别处、`RENAME_NOREPLACE`、`RENAME_EXCHANGE`）；硬链接；符号链接；`O_TMPFILE` 和之后的 `linkat`（要 Node 的内核支持 FUSE_TMPFILE，否则内核自己返回 `EOPNOTSUPP`，例如 5.15）；unlink 后仍打开的文件可读写；`copy_file_range`；`lseek` 的 `SEEK_DATA` 和 `SEEK_HOLE`（写缓存里的文件透传，其余的整个文件都算数据）；mode、属主、mtime 和扩展属性。`st_blocks` 对写缓存里的文件取写缓存文件实际占用的块数，再加上还没落进写缓存、仍从已提交内容读的块（按逻辑长度算）。单个文件最大是「单文件上传上限」（`defaults.md`，1 TiB），截断、写和 `fallocate` 超过它返回 `EFBIG`；名字超过 255 字节，查找和创建都返回 `ENAMETOOLONG`。FIFO 和 §16 一样按 `fifo` 条目提交。权限由内核按 mode 检查（`default_permissions`）。卷根目录 mode 0777、属主 root，不随提交保存。
 - **与 POSIX 的偏差**：下面这份清单就是对外的承诺；e2e 的一致性测试（pjdfstest 和 fsx，runc、runsc 各一份清单）在清单外的项失败时失败，在清单内的项通过时也失败（说明清单过时）。增删条目要经过评审。
