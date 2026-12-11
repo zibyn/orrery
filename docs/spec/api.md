@@ -320,13 +320,14 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 - `tools/list` 的顺序固定，并标为可缓存。
 - 提供 server `instructions`，用一小段话说明典型流程：`sandbox_create` → `exec_run` → `exec_output` → `sandbox_delete`。
 
-**工具清单**（共 23 个，名字都是 snake_case）
+**工具清单**（共 24 个，名字都是 snake_case）
 
 | 工具 | 对应 REST | annotations |
 |---|---|---|
 | `sandbox_create` | `POST /sandboxes`，然后 `wait_for=ready` | |
 | `sandbox_list` | `GET /sandboxes` | readOnly |
 | `sandbox_get` | `GET /sandboxes/{id}?wait_for=` | readOnly |
+| `sandbox_usage` | `GET /sandboxes/{id}/usage` | readOnly |
 | `sandbox_start` | `POST …/start` | idempotent，destructive=false |
 | `sandbox_stop` | `POST …/stop` | idempotent |
 | `sandbox_commit` | `POST …/commit`，然后 `wait_for=committed` | idempotent，destructive=false |
@@ -357,9 +358,10 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 **参数与语义**
 
 - `sandbox_create`：
-  - 参数照搬 `CreateSandboxRequest` 的全部字段。
+  - 参数照搬 `CreateSandboxRequest` 的全部字段，包含 `disk`：省略取部署默认，`0` 仅在部署默认不限时表示不限。
   - 创建后用 `wait_for=ready` 等待，每次最多 60 秒；超时就返回 `pending`，带上 `queue_position` 和 `blocked_reason`。
   - 想继续等，就调用 `sandbox_get{id, wait_for}`。
+- `sandbox_usage{sandbox_id}`：对应 `GET /sandboxes/{id}/usage`，返回当前 Node、当前运行代次的最新采样；可空测量值保持 `null`，缺失项列在 `unavailable`，不能读作 0。`sandbox_get` 与 `exec_run` 的 `stage`/`reason` 是同一份白名单诊断，供调用方给出下一步动作。
 - `exec_run{sandbox_id, command, cwd, env, secrets, stdin, timeout, wait_seconds}`：
   - `command` 是一个字符串，执行为 argv `["sh","-c",command]`。
   - `timeout` 是 Exec 自己的超时，到点会杀掉进程；`wait_seconds` 只决定这次调用等多久，默认 30，上限 300，不等后进程照常跑。工具描述里写清两者的区别。
@@ -416,7 +418,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 |---|---|
 | 登录 `/login?return=` | `GET /oidc/login`，只有「使用 Polaris 登录」 |
 | CLI 授权 `/cli-auth?code=` | `POST /cli-logins/approve`：页面预填 `code`，提示与终端核对，点「授权」才调用；打开或刷新页面不生成任何东西，token 不在页面上出现。不在侧边栏里，只由 `orrery login` 打印的链接进入 |
-| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。resources、secrets、labels 用 CLI |
+| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、disk（留空取部署默认，0 在部署默认不限时表示不限）、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。详情另显示 `GET /sandboxes/{id}/usage` 的采样与新鲜度，并把单沙箱已用/上限和节点剩余空间分开展示。resources、secrets、labels 用 CLI |
 | Exec | `GET /sandboxes/{id}/execs`、`output?follow=true` 跟随、`POST /execs/{id}/cancel` |
 | 终端 | `POST /sandboxes/{id}/execs` 带 `pty`，argv 默认 `["/bin/sh", "-l"]`，可改；然后 `GET /execs/{id}/pty`。不提供非 PTY 的运行表单 |
 | 文件 | §5 的列目录；单文件上传 `PUT files/content`；下载走同源链接，文件用 `files/content`，目录用 `files/archive`；对当前目录或某个文件、目录「发布为 Resource」：`POST /sandboxes/{id}/publish`（名字不存在时新建 Resource），之后轮询该版本直到 `ready` 或 `failed`。不做浏览器内 tar 上传、删除、移动、mkdir、编辑 |

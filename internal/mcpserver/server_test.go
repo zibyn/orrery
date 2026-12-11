@@ -44,7 +44,7 @@ func TestToolListIsFixedAndComplete(t *testing.T) {
 		"port_url", "resource_list", "resource_version", "resource_versions",
 		"sandbox_commit", "sandbox_create", "sandbox_delete", "sandbox_get",
 		"sandbox_list", "sandbox_publish", "sandbox_start", "sandbox_stop",
-		"volume_publish",
+		"sandbox_usage", "volume_publish",
 	}
 	result, err := cs.ListTools(context.Background(), nil)
 	if err != nil {

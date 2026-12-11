@@ -47,6 +47,14 @@ export const createSandboxSchema = z.object({
   snapshot: z.string(),
   cpu: z.coerce.number().positive({ error: () => m.sandbox_form_cpu_positive() }),
   memoryMiB: z.coerce.number().int().positive({ error: () => m.sandbox_form_memory_positive() }),
+  // Empty omits disk and takes the deployment default; "0" is an explicit
+  // unlimited request (api.md §3), so it must not collapse into empty.
+  diskMiB: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || /^\d+$/.test(value), {
+      error: () => m.sandbox_form_disk_invalid(),
+    }),
   gpuCount: z.coerce.number().int().min(0, { error: () => m.sandbox_form_gpu_nonnegative() }),
   gpuModel: z.string(),
   volumes: volumeMountsSchema,
@@ -60,6 +68,7 @@ export function buildCreateSandboxBody(values: CreateSandboxFormValues): CreateS
     name: values.name,
     cpu: values.cpu,
     memory: values.memoryMiB * 1024 * 1024,
+    ...(values.diskMiB !== '' ? { disk: Number(values.diskMiB) * 1024 * 1024 } : {}),
     idle_stop: values.idleStop,
     ...(values.snapshot ? { snapshot: values.snapshot } : {}),
     ...(values.gpuCount > 0

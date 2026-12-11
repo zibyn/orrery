@@ -76,6 +76,7 @@ function NewSandboxPage() {
       snapshot: prefill.snapshot ?? '',
       cpu: '1',
       memoryMiB: '512',
+      diskMiB: '',
       gpuCount: '0',
       gpuModel: '',
       volumes: prefill.volume ? [{ volume: prefill.volume, path: '/workspace' }] : [],
@@ -231,6 +232,23 @@ function NewSandboxPage() {
                   )}
                 </form.Field>
               </div>
+
+              <form.Field name="diskMiB">
+                {(field) => (
+                  <Field>
+                    <FieldLabel htmlFor={field.name}>{m.new_disk_mib()}</FieldLabel>
+                    <Input
+                      id={field.name}
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={field.state.value}
+                      onChange={(e) => field.handleChange(e.target.value)}
+                    />
+                    <FieldDescription>{m.new_disk_hint()}</FieldDescription>
+                  </Field>
+                )}
+              </form.Field>
 
               <div className="grid grid-cols-2 gap-4">
                 <form.Field name="gpuCount">

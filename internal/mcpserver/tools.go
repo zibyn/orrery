@@ -28,10 +28,13 @@ const sandboxSchema = `{
     "address": {"type": "string"},
     "state": {"type": "string"},
     "cause": {"type": ["string", "null"]},
+    "stage": {"type": ["string", "null"]},
+    "reason": {"type": ["string", "null"]},
     "node_id": {"type": ["string", "null"]},
     "snapshot": {"type": "string"},
     "cpu": {"type": "number"},
     "memory": {"type": "integer"},
+    "disk": {"type": "integer", "minimum": 0},
     "gpu": {"type": ["object", "null"], "properties": {
       "count": {"type": "integer"},
       "model": {"type": ["string", "null"]}
@@ -54,10 +57,33 @@ const execResultSchema = `{
   "type": ["object", "null"],
   "properties": {
     "cause": {"type": "string"},
+    "stage": {"type": ["string", "null"]},
+    "reason": {"type": ["string", "null"]},
     "exit_code": {"type": ["integer", "null"]},
     "signal": {"type": ["integer", "null"]}
   },
   "required": ["cause"]
+}`
+
+const sandboxUsageSchema = `{
+  "type": "object",
+  "description": "The latest runtime sample attributed to the Sandbox's current Node and generation. Null measurements are unknown, never zero.",
+  "properties": {
+    "sampled_at": {"type": ["string", "null"]},
+    "freshness": {"type": "string", "enum": ["fresh", "stale", "unavailable"]},
+    "cpu_cores": {"type": ["number", "null"]},
+    "memory_bytes": {"type": ["integer", "null"]},
+    "memory_limit_bytes": {"type": ["integer", "null"]},
+    "gpus": {"type": "array", "items": {"type": "object", "properties": {
+      "uuid": {"type": "string"},
+      "utilization_percent": {"type": ["number", "null"]},
+      "memory_used_bytes": {"type": ["integer", "null"]},
+      "memory_total_bytes": {"type": ["integer", "null"]}
+    }, "required": ["uuid", "utilization_percent", "memory_used_bytes", "memory_total_bytes"]}},
+    "disk_bytes": {"type": ["integer", "null"]},
+    "unavailable": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["sampled_at", "freshness", "cpu_cores", "memory_bytes", "memory_limit_bytes", "gpus", "disk_bytes", "unavailable"]
 }`
 
 const frameSchema = `{
@@ -233,6 +259,7 @@ func (s *server) register(srv *sdk.Server) {
     "secrets": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment variable name to Secret name."},
     "cpu": {"type": "number"},
     "memory": {"type": "integer", "description": "Memory limit in bytes."},
+    "disk": {"type": "integer", "minimum": 0, "description": "Immutable local hard ceiling in bytes, covering the writable root filesystem and attached Volume data. Omit for the deployment default; 0 is unlimited only when the deployment default is unlimited. Requires an XFS Node that enforces project quotas."},
     "gpu": {"type": "object", "additionalProperties": false, "properties": {
       "count": {"type": "integer", "minimum": 1},
       "model": {"type": "string"}
@@ -275,6 +302,15 @@ func (s *server) register(srv *sdk.Server) {
 		OutputSchema: json.RawMessage(sandboxSchema),
 		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
 	}, s.sandboxGet)
+
+	addTool(srv, &sdk.Tool{
+		Name:         "sandbox_usage",
+		Title:        "Get Sandbox Usage",
+		Description:  "Read the latest runtime sample for the Sandbox's current Node and generation. A null measurement means unknown, never zero; freshness is fresh, stale or unavailable, and unavailable lists the missing measurements.",
+		InputSchema:  objectSchema(sandboxID, `"sandbox_id"`),
+		OutputSchema: json.RawMessage(sandboxUsageSchema),
+		Annotations:  &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, s.sandboxUsage)
 
 	addTool(srv, &sdk.Tool{
 		Name:         "sandbox_start",

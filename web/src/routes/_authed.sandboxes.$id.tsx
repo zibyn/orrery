@@ -3,11 +3,20 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Play, ScrollText, Square, Terminal, Trash } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
-import { api, listAll, type Sandbox, type Snapshot } from '@/api'
+import {
+  api,
+  type CapacityNode,
+  listAll,
+  type ListResponse,
+  type Sandbox,
+  type SandboxUsage,
+  type Snapshot,
+} from '@/api'
 import { PageHeader } from '@/components/page-header'
 import { SandboxFiles } from '@/components/sandbox-files'
 import { SandboxPorts } from '@/components/sandbox-ports'
 import { StatusBadge } from '@/components/status-badge'
+import { Badge } from '@/components/ui/badge'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,14 +37,19 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
+import { formatBytes } from '@/lib/files'
 import { useLocale } from '@/lib/i18n'
 import {
   causeLabel,
   idleStopLabel,
   conditionLabel,
+  reasonAction,
+  reasonLabel,
   runtimeLabel,
+  sandboxDiskLabel,
+  stageLabel,
 } from '@/lib/labels'
 import { sandboxPollInterval } from '@/lib/sandbox'
 import { snapshotForRef } from '@/lib/snapshots'
@@ -69,10 +83,29 @@ function SandboxDetailPage() {
     refetchInterval: (query) => sandboxPollInterval(query.state.data?.state),
   })
 
+  const current = sandbox.data
+
   const snapshots = useQuery({
     queryKey: ['snapshots'],
     queryFn: () => listAll<Snapshot>('/snapshots'),
   })
+
+  // Live usage only exists for the current Node and generation (api.md §3).
+  const usage = useQuery({
+    queryKey: ['sandbox-usage', id],
+    queryFn: () => api<SandboxUsage>('GET', `/sandboxes/${id}/usage`),
+    enabled: sandbox.isSuccess,
+    refetchInterval: current?.state === 'ready' ? 2000 : false,
+  })
+
+  // Node free space is capacity, deliberately a different number from the
+  // Sandbox's own used/quota pair.
+  const capacity = useQuery({
+    queryKey: ['capacity'],
+    queryFn: () => api<ListResponse<CapacityNode>>('GET', '/capacity'),
+    enabled: Boolean(current?.node_id),
+  })
+  const nodeDisk = capacity.data?.items.find((entry) => entry.node_id === current?.node_id)?.disk
 
   const action = useMutation({
     mutationFn: (verb: 'start' | 'stop') => api<Sandbox>('POST', `/sandboxes/${id}/${verb}`),
@@ -89,7 +122,6 @@ function SandboxDetailPage() {
     },
   })
 
-  const current = sandbox.data
   const busy = current?.state === 'stopping' || current?.state === 'deleting' || current?.state === 'deleted'
 
   return (
@@ -215,6 +247,15 @@ function SandboxDetailPage() {
               {current.cause && (
                 <Detail label={m.sandbox_cause()}>{causeLabel(current.cause)}</Detail>
               )}
+              {current.stage && (
+                <Detail label={m.diagnostic_stage()}>{stageLabel(current.stage)}</Detail>
+              )}
+              {current.reason && (
+                <Detail label={m.diagnostic_reason()}>{reasonLabel(current.reason)}</Detail>
+              )}
+              {current.reason && reasonAction(current.reason) && (
+                <Detail label={m.diagnostic_next_step()}>{reasonAction(current.reason)}</Detail>
+              )}
               {current.queue_position != null && (
                 <Detail label={m.sandbox_queue_position()}>{current.queue_position}</Detail>
               )}
@@ -229,6 +270,9 @@ function SandboxDetailPage() {
               <Detail label="CPU">{current.cpu}</Detail>
               <Detail label={m.sandbox_memory()}>
                 {(current.memory / 1024 / 1024).toFixed(0)} MiB
+              </Detail>
+              <Detail label={m.sandbox_disk()}>
+                <span data-testid="sandbox-disk">{sandboxDiskLabel(current.disk)}</span>
               </Detail>
               <Detail label="GPU">
                 {current.gpu
@@ -268,6 +312,15 @@ function SandboxDetailPage() {
         </Card>
       )}
 
+      {current && (
+        <UsageCard
+          sandbox={current}
+          usage={usage.data}
+          loading={usage.isPending}
+          nodeDisk={nodeDisk}
+        />
+      )}
+
       {current && current.state !== 'ready' && !busy && (
         <p className="text-sm text-muted-foreground">
           {current.state === 'stopped' ? m.sandbox_stopped_hint() : m.sandbox_ready_hint()}
@@ -281,6 +334,138 @@ function SandboxDetailPage() {
         </div>
       )}
     </div>
+  )
+}
+
+function freshnessLabel(freshness: SandboxUsage['freshness']): string {
+  if (freshness === 'fresh') return m.usage_fresh()
+  if (freshness === 'stale') return m.usage_stale()
+  return m.usage_unavailable()
+}
+
+// UsageCard separates the Sandbox's own used/quota pair from the Node's free
+// space. A null measurement is shown as unavailable, never as zero.
+function UsageCard({
+  sandbox,
+  usage,
+  loading,
+  nodeDisk,
+}: {
+  sandbox: Sandbox
+  usage: SandboxUsage | undefined
+  loading: boolean
+  nodeDisk: CapacityNode['disk'] | undefined
+}) {
+  // Defensive: an older Server may send null for an empty list.
+  const unavailable = (name: string) =>
+    usage?.unavailable?.includes(name) ? m.usage_unknown() : undefined
+  const value = (shown: string | undefined) => shown ?? m.usage_unknown()
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{m.usage_title()}</CardTitle>
+        <CardDescription>{m.usage_description()}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!usage ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            {loading ? <Spinner /> : null}
+            {m.usage_no_sample()}
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{m.usage_freshness()}</span>
+              <Badge
+                variant={
+                  usage.freshness === 'fresh'
+                    ? 'success'
+                    : usage.freshness === 'stale'
+                      ? 'warning'
+                      : 'secondary'
+                }
+                data-testid="usage-freshness"
+              >
+                {freshnessLabel(usage.freshness)}
+              </Badge>
+              <span className="text-muted-foreground">
+                {usage.sampled_at
+                  ? m.usage_sampled_at({ time: formatTimestamp(usage.sampled_at) })
+                  : m.usage_no_sample()}
+              </span>
+            </div>
+            {(usage.freshness === 'stale' || usage.freshness === 'unavailable') && (
+              <p className="mt-2 text-sm text-muted-foreground" data-testid="usage-freshness-hint">
+                {usage.freshness === 'stale' ? m.usage_stale_hint() : m.usage_unavailable_hint()}
+              </p>
+            )}
+
+            <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
+              <Detail label={m.usage_cpu()}>
+                <span data-testid="usage-cpu">
+                  {usage.cpu_cores == null
+                    ? value(unavailable('cpu'))
+                    : m.usage_cores({ value: usage.cpu_cores.toFixed(2) })}
+                </span>
+              </Detail>
+              <Detail label={m.usage_memory()}>
+                <span data-testid="usage-memory">
+                  {usage.memory_bytes == null
+                    ? value(unavailable('memory'))
+                    : usage.memory_limit_bytes == null
+                      ? formatBytes(usage.memory_bytes)
+                      : m.usage_memory_with_limit({
+                          used: formatBytes(usage.memory_bytes),
+                          limit: formatBytes(usage.memory_limit_bytes),
+                        })}
+                </span>
+              </Detail>
+              <Detail label={m.usage_gpu()}>
+                <span data-testid="usage-gpus">
+                  {(usage.gpus ?? []).length === 0
+                    ? sandbox.gpu
+                      ? value(unavailable('gpu') ?? m.usage_gpu_missing())
+                      : '—'
+                    : usage.gpus
+                        .map((gpu) => {
+                          const utilization =
+                            gpu.utilization_percent == null
+                              ? m.usage_unknown()
+                              : m.usage_gpu_utilization({
+                                  percent: String(gpu.utilization_percent),
+                                })
+                          const memory =
+                            gpu.memory_used_bytes == null || gpu.memory_total_bytes == null
+                              ? m.usage_unknown()
+                              : m.usage_gpu_memory({
+                                  used: formatBytes(gpu.memory_used_bytes),
+                                  total: formatBytes(gpu.memory_total_bytes),
+                                })
+                          return `${gpu.uuid.slice(0, 8)}: ${utilization} · ${memory}`
+                        })
+                        .join('; ')}
+                </span>
+              </Detail>
+              <Detail label={m.usage_disk_used()}>
+                <span data-testid="usage-disk-used">
+                  {usage.disk_bytes == null
+                    ? value(unavailable('disk'))
+                    : formatBytes(usage.disk_bytes)}
+                </span>
+              </Detail>
+              <Detail label={m.usage_disk_quota()}>
+                <span data-testid="usage-disk-quota">{sandboxDiskLabel(sandbox.disk)}</span>
+              </Detail>
+              <Detail label={m.usage_node_free()}>
+                <span data-testid="usage-node-free">
+                  {nodeDisk ? formatBytes(nodeDisk.free) : m.usage_unknown()}
+                </span>
+              </Detail>
+            </dl>
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

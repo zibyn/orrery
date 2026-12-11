@@ -200,6 +200,53 @@ def secrets(client: Orrery) -> None:
     check(not any(item.name == name for item in client.list_secrets().items), "the Secret is still listed")
 
 
+def usage_and_diagnostics(client: Orrery) -> None:
+    sandbox = create_ready(client, cpu=0.5, memory=128 << 20, disk=0, idle_stop=0)
+    try:
+        check(sandbox.disk == 0, f"effective disk is {sandbox.disk}, want explicit 0")
+        deadline = time.monotonic() + 60
+        while True:
+            usage = client.get_sandbox_usage(sandbox.id)
+            if usage.freshness in ("fresh", "stale"):
+                break
+            check(time.monotonic() < deadline, f"usage never sampled: {usage}")
+            time.sleep(0.5)
+        check(usage.freshness in ("fresh", "stale"), f"freshness is {usage.freshness}")
+        if usage.disk_bytes is None:
+            check("disk" in usage.unavailable, "null disk_bytes is not listed unavailable")
+        else:
+            check("disk" not in usage.unavailable, "disk_bytes is set but disk is unavailable")
+
+        finished, _ = run(
+            client, sandbox.id, [f"e2e-missing-{os.getpid()}-{int(time.time())}"]
+        )
+        check(finished.result is not None, "a failed start has no result")
+        check(finished.result.stage == "exec_start", f"stage is {finished.result.stage}")
+        check(
+            finished.result.reason == "command_not_found",
+            f"reason is {finished.result.reason}, want command_not_found",
+        )
+
+        finished, _ = run(client, sandbox.id, ["sh", "-c", "true"], cwd="no-such-cwd")
+        check(finished.result is not None, "a missing cwd has no result")
+        check(
+            finished.result.reason == "cwd_not_found",
+            f"reason is {finished.result.reason}, want cwd_not_found",
+        )
+
+        finished, _ = run(client, sandbox.id, ["sh", "-c", "printf fixed"])
+        check(
+            finished.result is not None
+            and finished.result.cause == "exited"
+            and finished.result.exit_code == 0
+            and finished.result.reason is None,
+            f"fixed command result = {finished.result}",
+        )
+    finally:
+        client.delete_sandbox(sandbox.id)
+        wait_deleted(client, sandbox.id)
+
+
 def gpu_sandbox_ready(client: Orrery) -> None:
     snapshot = os.environ.get("ORRERY_E2E_GPU_SNAPSHOT", "cuda")
     sandbox = create_ready(
@@ -232,6 +279,7 @@ def main() -> int:
         for name, scenario in (
             ("exec-log-stream", exec_log_stream),
             ("files-api", files_api),
+            ("usage-and-diagnostics", usage_and_diagnostics),
             ("secrets", secrets),
         ):
             scenario(client)

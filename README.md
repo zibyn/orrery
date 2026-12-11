@@ -68,8 +68,10 @@ orrery port-forward <sandbox-id> 8080:3000
 curl -fsS -X POST https://cp.example.com/api/v1/sandboxes \
   -H "Authorization: Bearer $ORRERY_SANDBOX_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"demo","cpu":1,"memory":1073741824}'
+  -d '{"name":"demo","cpu":1,"memory":1073741824,"disk":1073741824}'
 ```
+
+`disk` 是单 Sandbox 的本地磁盘硬上限（字节，创建后不变）：省略取部署默认；部署默认不限时 `0` 表示不限；有限值只在能强制执行 XFS project quota 的节点上启动。运行中的 Sandbox 可用 `GET /api/v1/sandboxes/{id}/usage` 读取当前实例的 CPU、内存、GPU 与磁盘用量；未知值返回 `null` 并列在 `unavailable`，不会当成 0。失败响应里的 `stage`/`reason` 是可安全展示的白名单诊断。
 
 约定、资源路径、错误码和 Gateway 语义见 [`docs/spec/api.md`](docs/spec/api.md)。`orrery-server openapi` 输出由代码生成的 OpenAPI 文档。
 
@@ -100,13 +102,13 @@ claude mcp add orrery -- orrery mcp
 }
 ```
 
-典型流程：`sandbox_create` → `exec_run` → `exec_output`（长命令超时后重新接上）→ `sandbox_delete`。
+典型流程：`sandbox_create`（可用 `disk` 声明上限）→ `exec_run` → `exec_output`（长命令超时后重新接上）→ `sandbox_usage`（当前实例的实际用量）→ `sandbox_delete`。`sandbox_get`、`exec_run` 的 `stage`/`reason` 是白名单失败原因，可直接据此调整命令、工作目录或磁盘上限。
 
 ### SDK
 
 Python SDK 见 [`sdk/python`](sdk/python/README.md)，用 `pip install "git+https://github.com/zibyn/orrery#subdirectory=sdk/python"` 安装。
 
-Go SDK 在 [`client`](client) 包，CLI 和 MCP 都构建在它之上。
+Go SDK 在 [`client`](client) 包，CLI 和 MCP 都构建在它之上。两个 SDK 的创建请求都接受 `disk`（Go 用 `Disk *int64` 区分省略与 `0`），并分别提供 `GetSandboxUsage` / `get_sandbox_usage`；Sandbox 与 Exec 结果暴露 `stage`/`reason`。
 
 ## 开发
 

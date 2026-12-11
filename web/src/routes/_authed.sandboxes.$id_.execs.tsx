@@ -4,7 +4,14 @@ import { Terminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Terminal as XTerminal } from '@xterm/xterm'
 
-import { api, type Exec, type ExecResultFrame, listAll, type Sandbox } from '@/api'
+import {
+  api,
+  type Exec,
+  type ExecResult,
+  type ExecResultFrame,
+  listAll,
+  type Sandbox,
+} from '@/api'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
 import { StatusBadge } from '@/components/status-badge'
@@ -31,7 +38,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { execListPollInterval, followExecOutput, formatExecResult } from '@/lib/exec-stream'
 import { useLocale } from '@/lib/i18n'
-import { stateLabel } from '@/lib/labels'
+import { reasonAction, reasonLabel, stageLabel, stateLabel } from '@/lib/labels'
 import { notifyError } from '@/lib/notify'
 import { formatLocalDateTime } from '@/lib/tokens'
 import { cn } from '@/lib/utils'
@@ -227,6 +234,23 @@ function ExecsPage() {
   )
 }
 
+// The whitelisted diagnostic and one actionable next step, never a raw host
+// error (api.md §3).
+function ExecDiagnostic({ result }: { result: ExecResult | null | undefined }) {
+  const reason = result?.reason
+  const stage = result?.stage
+  if (!reason && !stage) return null
+  const action = reason ? reasonAction(reason) : undefined
+  return (
+    <p className="text-sm text-muted-foreground" data-testid="exec-diagnostic">
+      {stage ? stageLabel(stage) : null}
+      {stage && reason ? ' · ' : null}
+      {reason ? reasonLabel(reason) : null}
+      {action ? ` — ${action}` : null}
+    </p>
+  )
+}
+
 function ExecLog({ exec }: { exec: Exec }) {
   const [terminal, setTerminal] = useState<XTerminal | null>(null)
   const [result, setResult] = useState<ExecResultFrame | null>(null)
@@ -261,6 +285,7 @@ function ExecLog({ exec }: { exec: Exec }) {
             ? m.execs_result_finished({ result: formatExecResult(exec.result) })
             : m.execs_result_state({ state: stateLabel(exec.state) })}
       </p>
+      <ExecDiagnostic result={result ?? exec.result} />
       <TerminalView readOnly onReady={setTerminal} className="h-[28rem]" />
     </div>
   )

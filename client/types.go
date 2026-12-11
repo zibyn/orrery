@@ -347,35 +347,46 @@ type CreateSandboxRequest struct {
 	Secrets   map[string]string `json:"secrets,omitempty"`
 	CPU       *float64          `json:"cpu,omitempty"`
 	Memory    *int64            `json:"memory,omitempty"`
-	GPU       *SandboxGPU       `json:"gpu,omitempty"`
-	IdleStop  *int32            `json:"idle_stop,omitempty"`
-	Egress    *SandboxEgress    `json:"egress,omitempty"`
-	Links     *SandboxLinks     `json:"links,omitempty"`
+	// Disk is the immutable local hard ceiling in bytes. nil omits it and takes
+	// the deployment default; 0 is unlimited only when that default is
+	// unlimited, otherwise it is rejected (api.md §3).
+	Disk     *int64         `json:"disk,omitempty"`
+	GPU      *SandboxGPU    `json:"gpu,omitempty"`
+	IdleStop *int32         `json:"idle_stop,omitempty"`
+	Egress   *SandboxEgress `json:"egress,omitempty"`
+	Links    *SandboxLinks  `json:"links,omitempty"`
 }
 
 // Sandbox is one running or pending Sandbox.
 type Sandbox struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Labels        map[string]string `json:"labels"`
-	Runtime       string            `json:"runtime"`
-	Egress        SandboxEgress     `json:"egress"`
-	Links         *SandboxLinks     `json:"links,omitempty"`
-	Address       string            `json:"address"`
-	State         string            `json:"state"`
-	Cause         *string           `json:"cause"`
-	NodeID        *string           `json:"node_id"`
-	Snapshot      string            `json:"snapshot"`
-	CPU           float64           `json:"cpu"`
-	Memory        int64             `json:"memory"`
-	GPU           *SandboxGPU       `json:"gpu,omitempty"`
-	IdleStop      int32             `json:"idle_stop"`
-	Volumes       []SandboxVolume   `json:"volumes"`
-	Conditions    []string          `json:"conditions"`
-	CommitPending bool              `json:"commit_pending"`
-	QueuePosition *int64            `json:"queue_position,omitempty"`
-	BlockedReason *string           `json:"blocked_reason,omitempty"`
-	CreatedAt     time.Time         `json:"created_at"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Labels  map[string]string `json:"labels"`
+	Runtime string            `json:"runtime"`
+	Egress  SandboxEgress     `json:"egress"`
+	Links   *SandboxLinks     `json:"links,omitempty"`
+	Address string            `json:"address"`
+	State   string            `json:"state"`
+	Cause   *string           `json:"cause"`
+	// Stage and Reason are the safe startup diagnostic enums (api.md §3).
+	// Both are absent on old records and old Agents.
+	Stage    *string `json:"stage,omitempty"`
+	Reason   *string `json:"reason,omitempty"`
+	NodeID   *string `json:"node_id"`
+	Snapshot string  `json:"snapshot"`
+	CPU      float64 `json:"cpu"`
+	Memory   int64   `json:"memory"`
+	// Disk is the effective immutable hard ceiling in bytes; 0 is unlimited.
+	// A Server that predates the field omits it, which also decodes as 0.
+	Disk          int64           `json:"disk"`
+	GPU           *SandboxGPU     `json:"gpu,omitempty"`
+	IdleStop      int32           `json:"idle_stop"`
+	Volumes       []SandboxVolume `json:"volumes"`
+	Conditions    []string        `json:"conditions"`
+	CommitPending bool            `json:"commit_pending"`
+	QueuePosition *int64          `json:"queue_position,omitempty"`
+	BlockedReason *string         `json:"blocked_reason,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
 }
 
 // SandboxList is one page of Sandboxes.
@@ -403,9 +414,36 @@ type ExecRequest struct {
 
 // ExecResult is how an Exec ended.
 type ExecResult struct {
-	Cause    string `json:"cause"`
-	ExitCode *int32 `json:"exit_code,omitempty"`
-	Signal   *int32 `json:"signal,omitempty"`
+	Cause string `json:"cause"`
+	// Stage and Reason are the safe diagnostic enums (api.md §3); absent when
+	// the failure is not confirmed or the result predates them.
+	Stage    *string `json:"stage,omitempty"`
+	Reason   *string `json:"reason,omitempty"`
+	ExitCode *int32  `json:"exit_code,omitempty"`
+	Signal   *int32  `json:"signal,omitempty"`
+}
+
+// SandboxGPUUsage is one whole card allocated to the Sandbox. A nil field means
+// the driver could not report it this round.
+type SandboxGPUUsage struct {
+	UUID               string   `json:"uuid"`
+	UtilizationPercent *float64 `json:"utilization_percent"`
+	MemoryUsedBytes    *uint64  `json:"memory_used_bytes"`
+	MemoryTotalBytes   *uint64  `json:"memory_total_bytes"`
+}
+
+// SandboxUsage is the latest runtime sample attributed to the Sandbox's
+// current Node and generation. A nil measurement means unknown, never zero;
+// Freshness is fresh, stale or unavailable (api.md §3).
+type SandboxUsage struct {
+	SampledAt        *time.Time        `json:"sampled_at"`
+	Freshness        string            `json:"freshness"`
+	CPUcores         *float64          `json:"cpu_cores"`
+	MemoryBytes      *uint64           `json:"memory_bytes"`
+	MemoryLimitBytes *uint64           `json:"memory_limit_bytes"`
+	GPUs             []SandboxGPUUsage `json:"gpus"`
+	DiskBytes        *int64            `json:"disk_bytes"`
+	Unavailable      []string          `json:"unavailable"`
 }
 
 // Exec is one command execution.

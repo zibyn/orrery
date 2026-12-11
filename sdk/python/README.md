@@ -16,14 +16,22 @@ pip install "git+https://github.com/zibyn/orrery#subdirectory=sdk/python"
 from orrery import Orrery, OrreryError
 
 with Orrery("http://127.0.0.1:8080", token) as client:
-    sandbox = client.create_sandbox(cpu=0.5, memory=128 << 20, idle_stop=0)
+    # disk is bytes, immutable: omit it for the deployment default, pass 0 for
+    # unlimited when that default is unlimited, or a positive hard ceiling.
+    sandbox = client.create_sandbox(cpu=0.5, memory=128 << 20, disk=0, idle_stop=0)
     sandbox = client.wait_for_sandbox(sandbox.id, "ready")
+
+    usage = client.get_sandbox_usage(sandbox.id)
+    print(usage.freshness, usage.cpu_cores, usage.memory_bytes, usage.disk_bytes)
+    # A None measurement is unknown, never zero; usage.unavailable lists it.
 
     exec_ = client.create_exec(sandbox.id, ["sh", "-c", "printf hello; exit 7"])
     for frame in client.follow_output(exec_.id):
         print(frame.stream, frame.data_bytes)
     finished = client.wait_exec(exec_.id)
     print(finished.result.cause, finished.result.exit_code)  # exited 7
+    # result.stage/result.reason are safe diagnostics when a start fails, e.g.
+    # "exec_start"/"command_not_found" or "cwd_not_found".
 
     client.write_file(sandbox.id, "src/hello.txt", b"hello sandboxes\n")
     data = client.read_file(sandbox.id, "src/hello.txt", offset=6, limit=9)  # workspa
@@ -52,7 +60,8 @@ except OrreryError as err:
 
 ## 覆盖范围
 
-- Sandbox 生命周期：create、list、get（含 `wait_for`）、wait_for、start、stop、delete
+- Sandbox 生命周期：create（含 `disk`）、list、get（含 `wait_for`）、get_sandbox_usage、wait_for、start、stop、delete
+- Sandbox/Exec 的 `stage`/`reason` 白名单诊断，旧响应缺字段时为 `None`
 - Exec：create、get、list、wait、按 `after` 跟随输出、cancel
 - 文件（§5 全部）：list、stat、读（Range）、写、mkdir、move、delete、tar 下载与上传
 - Secret：put、list、delete

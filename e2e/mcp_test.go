@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,8 +61,8 @@ func TestMCPToolListStable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
 	}
-	if len(first.Tools) != 23 {
-		t.Fatalf("got %d tools, want 23", len(first.Tools))
+	if len(first.Tools) != 24 {
+		t.Fatalf("got %d tools, want 24", len(first.Tools))
 	}
 	for _, tool := range first.Tools {
 		if !mcpToolName.MatchString(tool.Name) {
@@ -129,13 +130,52 @@ func TestMCPTools(t *testing.T) {
 	// Create, run a command longer than wait_seconds, reattach, read files,
 	// then delete.
 	created := mcpStructured(t, call("sandbox_create", map[string]any{
-		"name": fmt.Sprintf("mcp-%d", suffix), "cpu": 0.5, "memory": 128 << 20, "idle_stop": 0,
+		"name": fmt.Sprintf("mcp-%d", suffix), "cpu": 0.5, "memory": 128 << 20,
+		"disk": 0, "idle_stop": 0,
 	}))
 	sandboxID, _ := created["id"].(string)
-	if sandboxID == "" || created["state"] != "ready" {
+	if sandboxID == "" || created["state"] != "ready" || created["disk"] != float64(0) {
 		t.Fatalf("created Sandbox = %#v", created)
 	}
 	t.Cleanup(func() { _, _, _ = postJSON(http.MethodDelete, "/api/v1/sandboxes/"+sandboxID, admin, nil) })
+
+	// Live usage: a connected Node eventually samples the current generation.
+	// Unknown measurements stay null and are listed in unavailable, never zero.
+	usageDeadline := time.Now().Add(60 * time.Second)
+	for {
+		usage := mcpStructured(t, call("sandbox_usage", map[string]any{"sandbox_id": sandboxID}))
+		if usage["freshness"] == "fresh" || usage["freshness"] == "stale" {
+			unavailable, _ := usage["unavailable"].([]any)
+			if usage["disk_bytes"] == nil {
+				if !slices.ContainsFunc(unavailable, func(v any) bool { return v == "disk" }) {
+					t.Fatalf("disk_bytes is null but unavailable = %v", unavailable)
+				}
+			} else if slices.ContainsFunc(unavailable, func(v any) bool { return v == "disk" }) {
+				t.Fatalf("disk_bytes = %v but disk is listed unavailable", usage["disk_bytes"])
+			}
+			break
+		}
+		if time.Now().After(usageDeadline) {
+			t.Fatalf("sandbox_usage never reported a sample: %#v", usage)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	// A missing working directory carries the whitelisted reason and stays
+	// actionable; correcting cwd succeeds. No host path is exposed.
+	badCwd := mcpStructured(t, call("exec_run", map[string]any{
+		"sandbox_id": sandboxID, "command": "true", "cwd": "no-such-cwd", "wait_seconds": 10,
+	}))
+	if result, _ := badCwd["result"].(map[string]any); result["reason"] != "cwd_not_found" {
+		t.Fatalf("missing cwd result = %#v", badCwd["result"])
+	}
+	fixedCwd := mcpStructured(t, call("exec_run", map[string]any{
+		"sandbox_id": sandboxID, "command": "printf fixed", "wait_seconds": 10,
+	}))
+	if result, _ := fixedCwd["result"].(map[string]any); result["cause"] != "exited" ||
+		result["exit_code"] != float64(0) || result["reason"] != nil {
+		t.Fatalf("fixed cwd result = %#v", fixedCwd["result"])
+	}
 
 	const command = `printf first; sleep 3; printf second`
 	run := mcpStructured(t, call("exec_run", map[string]any{

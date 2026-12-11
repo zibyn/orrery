@@ -20,8 +20,10 @@ __all__ = [
     "FileEntry",
     "Frame",
     "GPU",
+    "GPUUsage",
     "Page",
     "Sandbox",
+    "SandboxUsage",
     "Secret",
     "Orrery",
     "OrreryError",
@@ -91,10 +93,16 @@ class Sandbox:
     egress: Egress = field(default_factory=Egress)
     state: str = ""
     cause: str | None = None
+    # Safe startup diagnostics (api.md §3); absent on old responses.
+    stage: str | None = None
+    reason: str | None = None
     node_id: str | None = None
     snapshot: str = ""
     cpu: float | None = None
     memory: int | None = None
+    # Effective immutable local hard ceiling in bytes; 0 is unlimited. None
+    # means this response predates the field.
+    disk: int | None = None
     gpu: GPU | None = None
     idle_stop: int | None = None
     conditions: list[str] = field(default_factory=list)
@@ -120,8 +128,48 @@ class Sandbox:
 @dataclass
 class ExecResult:
     cause: str = ""
+    # Safe diagnostic enums (api.md §3); absent when unconfirmed or old.
+    stage: str | None = None
+    reason: str | None = None
     exit_code: int | None = None
     signal: int | None = None
+
+
+@dataclass
+class GPUUsage:
+    """One whole card allocated to the Sandbox; None means unknown this round."""
+
+    uuid: str = ""
+    utilization_percent: float | None = None
+    memory_used_bytes: int | None = None
+    memory_total_bytes: int | None = None
+
+
+@dataclass
+class SandboxUsage:
+    """The latest runtime sample for the Sandbox's current Node and generation.
+
+    A None measurement means unknown, never zero (api.md §3). freshness is
+    fresh, stale or unavailable.
+    """
+
+    sampled_at: str | None = None
+    freshness: str = "unavailable"
+    cpu_cores: float | None = None
+    memory_bytes: int | None = None
+    memory_limit_bytes: int | None = None
+    gpus: list[GPUUsage] = field(default_factory=list)
+    disk_bytes: int | None = None
+    unavailable: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_data(cls, data: dict[str, Any]) -> "SandboxUsage":
+        data = dict(data)
+        gpus = data.get("gpus")
+        data["gpus"] = [_fit(GPUUsage, gpu) for gpu in gpus] if isinstance(gpus, list) else []
+        # An empty result is still a list; null must not reach callers.
+        data["unavailable"] = data.get("unavailable") or []
+        return _fit(cls, data)
 
 
 @dataclass
@@ -275,6 +323,12 @@ class Orrery:
                 f"/sandboxes/{_q(sandbox_id)}",
                 params=_clean({"wait_for": wait_for}),
             )
+        )
+
+    def get_sandbox_usage(self, sandbox_id: str) -> SandboxUsage:
+        """GET /sandboxes/{id}/usage; unknown measurements are None, not zero."""
+        return SandboxUsage.from_data(
+            self._request("GET", f"/sandboxes/{_q(sandbox_id)}/usage")
         )
 
     def wait_for_sandbox(
