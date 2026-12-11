@@ -9,6 +9,7 @@ const valid = {
   snapshot: '',
   cpu: '1',
   memoryMiB: '512',
+  diskMiB: '',
   gpuCount: '0',
   gpuModel: '',
   volumes: [] as { volume: string; path: string }[],
@@ -79,6 +80,28 @@ describe('buildCreateSandboxBody', () => {
 
   it('omits the GPU model when the count is set but no model is chosen', () => {
     expect(buildCreateSandboxBody(parse({ gpuCount: '1' })).gpu).toEqual({ count: 1 })
+  })
+
+  it('distinguishes an omitted disk limit from zero and a finite limit', () => {
+    expect(buildCreateSandboxBody(parse({ diskMiB: '' }))).not.toHaveProperty('disk')
+    expect(buildCreateSandboxBody(parse({ diskMiB: '0' }))).toMatchObject({ disk: 0 })
+    expect(buildCreateSandboxBody(parse({ diskMiB: '64' }))).toMatchObject({
+      disk: 64 * 1024 * 1024,
+    })
+  })
+})
+
+describe('the disk field', () => {
+  it('accepts a blank, zero or positive whole number of MiB', () => {
+    expect(parse({ diskMiB: '  ' }).diskMiB).toBe('')
+    expect(parse({ diskMiB: '0' }).diskMiB).toBe('0')
+    expect(parse({ diskMiB: ' 128 ' }).diskMiB).toBe('128')
+  })
+
+  it('rejects negative and fractional limits', () => {
+    expect(createSandboxSchema.safeParse({ ...valid, diskMiB: '-1' }).success).toBe(false)
+    expect(createSandboxSchema.safeParse({ ...valid, diskMiB: '1.5' }).success).toBe(false)
+    expect(createSandboxSchema.safeParse({ ...valid, diskMiB: 'lots' }).success).toBe(false)
   })
 })
 

@@ -36,6 +36,7 @@ type sandboxCreateInput struct {
 	Secrets   map[string]string        `json:"secrets"`
 	CPU       *float64                 `json:"cpu"`
 	Memory    *int64                   `json:"memory"`
+	Disk      *int64                   `json:"disk"`
 	GPU       *client.SandboxGPU       `json:"gpu"`
 	IdleStop  *int32                   `json:"idle_stop"`
 	Egress    *client.SandboxEgress    `json:"egress"`
@@ -45,6 +46,9 @@ type sandboxCreateInput struct {
 func (in *sandboxCreateInput) validate() error {
 	if in.Runtime != nil && *in.Runtime != "container" && *in.Runtime != "local" {
 		return fmt.Errorf("runtime must be container or local")
+	}
+	if in.Disk != nil && *in.Disk < 0 {
+		return fmt.Errorf("disk must not be negative")
 	}
 	return nil
 }
@@ -60,6 +64,7 @@ func (s *server) sandboxCreate(ctx context.Context, _ *sdk.CallToolRequest, in s
 		Secrets:   in.Secrets,
 		CPU:       in.CPU,
 		Memory:    in.Memory,
+		Disk:      in.Disk,
 		GPU:       in.GPU,
 		IdleStop:  in.IdleStop,
 		Egress:    in.Egress,
@@ -93,6 +98,14 @@ func (s *server) sandboxGet(ctx context.Context, _ *sdk.CallToolRequest, in sand
 		return fail(err)
 	}
 	return okResult(sb)
+}
+
+func (s *server) sandboxUsage(ctx context.Context, _ *sdk.CallToolRequest, in sandboxIDInput) (*sdk.CallToolResult, error) {
+	usage, err := s.c.GetSandboxUsage(ctx, in.SandboxID)
+	if err != nil {
+		return fail(err)
+	}
+	return okResult(usage)
 }
 
 type sandboxListInput struct {

@@ -11,6 +11,7 @@ import (
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/nodeproto"
+	"github.com/zibyn/orrery/internal/supervisor"
 )
 
 // noGenerationFence skips the stale-generation check. CancelExec uses it: the
@@ -120,6 +121,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				imageDigest: cmd.ImageDigest,
 				cpu:         cmd.Limits.GetCpu(),
 				memory:      cmd.Limits.GetMemory(),
+				disk:        cmd.Limits.GetDisk(),
 				gpuUUIDs:    cmd.GpuUuids,
 				resources:   resourceMounts(cmd.Resources),
 				volumes:     volumeMounts(cmd.Volumes),
@@ -128,7 +130,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				restore:     cmd.GetRestore().GetGenerationId(),
 			})
 			if err != nil {
-				c.observeSandbox(cmd.SandboxId, cmd.Generation, nodeproto.SandboxPhaseCreateFailed, cause)
+				c.reportSandbox(cmd.SandboxId, cmd.Generation, nodeproto.SandboxPhaseCreateFailed, cause, false, "sandbox_create", supervisor.FailureReason(err))
 				return err
 			}
 			c.observeSandbox(cmd.SandboxId, cmd.Generation, nodeproto.SandboxPhaseRunning, "")
@@ -274,7 +276,7 @@ func (c *commandRunner) run(key, commandID string, generation int64, fn func() e
 // stop's generation.
 func (c *commandRunner) stopSandbox(id uuid.UUID, generation int64) error {
 	return c.rt.stopSandbox(c.ctx, id, generation, func(phase nodeproto.SandboxPhase, cause string, retrying bool) {
-		c.reportSandbox(id.String(), generation, phase, cause, retrying)
+		c.reportSandbox(id.String(), generation, phase, cause, retrying, "", "")
 	})
 }
 
@@ -343,11 +345,11 @@ func resourceMounts(in []*nodev1.ResourceMount) []resourceMount {
 // observeSandbox reports a phase; `running` carries the address recorded at
 // Create (node-protocol.md).
 func (c *commandRunner) observeSandbox(id string, generation int64, phase nodeproto.SandboxPhase, cause string) {
-	c.reportSandbox(id, generation, phase, cause, false)
+	c.reportSandbox(id, generation, phase, cause, false, "", "")
 }
 
 // reportSandbox is observeSandbox with commit_retrying for `committing`.
-func (c *commandRunner) reportSandbox(id string, generation int64, phase nodeproto.SandboxPhase, cause string, retrying bool) {
+func (c *commandRunner) reportSandbox(id string, generation int64, phase nodeproto.SandboxPhase, cause string, retrying bool, stage, reason string) {
 	var address string
 	if phase == nodeproto.SandboxPhaseRunning {
 		if sbID, err := uuid.Parse(id); err == nil {
@@ -357,7 +359,7 @@ func (c *commandRunner) reportSandbox(id string, generation int64, phase nodepro
 	c.send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_SandboxObserved{
 		SandboxObserved: &nodev1.SandboxObserved{
 			SandboxId: id, Generation: generation, Phase: string(phase), Cause: cause, Address: address,
-			CommitRetrying: retrying,
+			CommitRetrying: retrying, Stage: stage, Reason: reason,
 		},
 	}})
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/zibyn/orrery/internal/httpjson"
+	"github.com/zibyn/orrery/internal/supervisor"
 )
 
 // OpenAPIDocument is generated from the same route table that serves requests,
@@ -184,6 +185,8 @@ func problemCodeFor(status string) string {
 func schemas() map[string]any {
 	nullableString := map[string]any{"type": []string{"string", "null"}}
 	nullableTime := map[string]any{"type": []string{"string", "null"}, "format": "date-time"}
+	nullableNumber := map[string]any{"type": []string{"number", "null"}}
+	nullableInteger := map[string]any{"type": []string{"integer", "null"}}
 	return map[string]any{
 		"Problem": map[string]any{
 			"type":     "object",
@@ -475,6 +478,17 @@ func schemas() map[string]any {
 				"general_pool": schemaRef("CapacityPool"),
 			},
 		},
+		"CapacityDiskRegion": map[string]any{
+			"type":     "object",
+			"required": []string{"areas", "total", "free", "available", "limiting"},
+			"properties": map[string]any{
+				"areas":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"agent_data", "containerd", "containerd_content", "buildkit"}}},
+				"total":     map[string]any{"type": "integer", "description": "Filesystem bytes; zero when unavailable."},
+				"free":      map[string]any{"type": "integer", "description": "Available bytes; zero when unavailable."},
+				"available": map[string]any{"type": "boolean", "description": "Discovery and sampling succeeded."},
+				"limiting":  map[string]any{"type": "boolean", "description": "Below watermark or unavailable; blocks new admissions."},
+			},
+		},
 		"CapacityDisk": map[string]any{
 			"type":        "object",
 			"description": "Observed, not allocated: admission gates on free space against the watermark.",
@@ -483,6 +497,7 @@ func schemas() map[string]any {
 				"total":     map[string]any{"type": "integer", "description": "Bytes."},
 				"free":      map[string]any{"type": "integer", "description": "Bytes."},
 				"watermark": map[string]any{"type": "number", "description": "Fraction of total that must stay free."},
+				"regions":   map[string]any{"type": "array", "items": schemaRef("CapacityDiskRegion")},
 			},
 		},
 		"CapacityNode": map[string]any{
@@ -691,6 +706,7 @@ func schemas() map[string]any {
 				},
 				"cpu":    map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "CPU cores."},
 				"memory": map[string]any{"type": "integer", "minimum": 1, "description": "Bytes of memory."},
+				"disk":   map[string]any{"type": "integer", "format": "int64", "minimum": 0, "description": "Immutable local allocated-block hard ceiling in bytes, shared by writable rootfs and attached Volume data. Omit for sandbox.disk; 0 is unlimited only when the deployment default is unlimited. Requires enforced XFS project quotas and Agent minor >= 9; not a free-space reservation."},
 				"gpu": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -739,9 +755,11 @@ func schemas() map[string]any {
 				},
 			},
 		},
+		"StartupStage":  map[string]any{"type": "string", "enum": supervisor.DiagnosticStages, "description": "Confirmed startup phase; omitted for legacy or unknown diagnostics."},
+		"StartupReason": map[string]any{"type": "string", "enum": supervisor.DiagnosticReasons, "description": "Confirmed safe failure reason, never inferred from application stderr."},
 		"Sandbox": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "idle_stop", "volumes", "commit_pending", "created_at"},
+			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "disk", "idle_stop", "volumes", "commit_pending", "created_at"},
 			"properties": map[string]any{
 				"id":       map[string]any{"type": "string", "format": "uuid"},
 				"name":     map[string]any{"type": "string"},
@@ -752,10 +770,13 @@ func schemas() map[string]any {
 				"address":  map[string]any{"type": "string", "description": "Current IPv4 address; changes on every start, empty while not running."},
 				"state":    map[string]any{"type": "string", "enum": sandboxStateNames},
 				"cause":    nullableString,
+				"stage":    schemaRef("StartupStage"),
+				"reason":   schemaRef("StartupReason"),
 				"node_id":  nullableString,
 				"snapshot": map[string]any{"type": "string"},
 				"cpu":      map[string]any{"type": "number"},
 				"memory":   map[string]any{"type": "integer"},
+				"disk":     map[string]any{"type": "integer", "format": "int64", "minimum": 0, "description": "Effective immutable local disk hard ceiling in bytes; 0 is unlimited."},
 				"gpu": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -779,6 +800,34 @@ func schemas() map[string]any {
 			"properties": map[string]any{
 				"items":       map[string]any{"type": "array", "items": schemaRef("Sandbox")},
 				"next_cursor": nullableString,
+			},
+		},
+		"SandboxUsage": map[string]any{
+			"type":        "object",
+			"description": "The latest sample attributed to the Sandbox's current Node and generation. Null means unknown, never zero. freshness is fresh (within the Node reachability window), stale (older, but the sample still belongs to this instance), or unavailable (no attributable sample).",
+			"required":    []string{"sampled_at", "freshness", "cpu_cores", "memory_bytes", "memory_limit_bytes", "gpus", "disk_bytes", "unavailable"},
+			"properties": map[string]any{
+				"sampled_at":         nullableTime,
+				"freshness":          map[string]any{"type": "string", "enum": []string{"fresh", "stale", "unavailable"}},
+				"cpu_cores":          map[string]any{"type": []string{"number", "null"}, "description": "Average cores used over the interval between samples; null on the first sample of a run."},
+				"memory_bytes":       nullableInteger,
+				"memory_limit_bytes": map[string]any{"type": []string{"integer", "null"}, "description": "The instance's memory ceiling in bytes; null when unlimited or unknown."},
+				"gpus": map[string]any{
+					"type":  "array",
+					"items": schemaRef("SandboxGPUUsage"),
+				},
+				"disk_bytes":  map[string]any{"type": []string{"integer", "null"}, "description": "Allocated disk bytes from the Sandbox's project quota; null until a later Agent minor reports it."},
+				"unavailable": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Measurements with no value this round: cpu, memory, memory_limit, gpu, disk."},
+			},
+		},
+		"SandboxGPUUsage": map[string]any{
+			"type":     "object",
+			"required": []string{"uuid", "utilization_percent", "memory_used_bytes", "memory_total_bytes"},
+			"properties": map[string]any{
+				"uuid":                map[string]any{"type": "string", "description": "Platform UUID of a whole card allocated to this Sandbox."},
+				"utilization_percent": nullableNumber,
+				"memory_used_bytes":   nullableInteger,
+				"memory_total_bytes":  nullableInteger,
 			},
 		},
 		"CreateExecRequest": map[string]any{
@@ -810,6 +859,8 @@ func schemas() map[string]any {
 			"required": []string{"cause"},
 			"properties": map[string]any{
 				"cause":     map[string]any{"type": "string", "enum": execCauseNames},
+				"stage":     schemaRef("StartupStage"),
+				"reason":    schemaRef("StartupReason"),
 				"exit_code": map[string]any{"type": "integer"},
 				"signal":    map[string]any{"type": "integer"},
 			},

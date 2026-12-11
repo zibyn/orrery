@@ -48,9 +48,11 @@ func validExecCwd(cwd string) bool {
 }
 
 type execResultDTO struct {
-	Cause    string `json:"cause"`
-	ExitCode *int32 `json:"exit_code,omitempty"`
-	Signal   *int32 `json:"signal,omitempty"`
+	Cause    string  `json:"cause"`
+	Stage    *string `json:"stage,omitempty"`
+	Reason   *string `json:"reason,omitempty"`
+	ExitCode *int32  `json:"exit_code,omitempty"`
+	Signal   *int32  `json:"signal,omitempty"`
 }
 
 type execDTO struct {
@@ -94,11 +96,13 @@ func (f logFrame) end() int64 {
 }
 
 type execResultFrame struct {
-	Type         string `json:"type"`
-	Cause        string `json:"cause"`
-	ExitCode     *int32 `json:"exit_code,omitempty"`
-	Signal       *int32 `json:"signal,omitempty"`
-	LogTruncated bool   `json:"log_truncated"`
+	Type         string  `json:"type"`
+	Cause        string  `json:"cause"`
+	Stage        *string `json:"stage,omitempty"`
+	Reason       *string `json:"reason,omitempty"`
+	ExitCode     *int32  `json:"exit_code,omitempty"`
+	Signal       *int32  `json:"signal,omitempty"`
+	LogTruncated bool    `json:"log_truncated"`
 }
 
 // hasPTY reports whether a requested or stored pty field asks for a PTY.
@@ -393,7 +397,7 @@ func (s *Server) followExecOutput(w http.ResponseWriter, r *http.Request, execID
 						cause = *e.Cause
 					}
 					_ = websocket.JSON.Send(conn, execResultFrame{
-						Type: "result", Cause: cause, ExitCode: e.ExitCode,
+						Type: "result", Cause: cause, ExitCode: e.ExitCode, Stage: e.Stage, Reason: e.Reason,
 						Signal: e.Signal, LogTruncated: e.LogTruncated,
 					})
 					return
@@ -494,7 +498,7 @@ func execToDTO(e store.Exec) execDTO {
 		DeadlineAt: timePtr(e.DeadlineAt),
 	}
 	if e.FinishedAt.Valid && e.Cause != nil {
-		dto.Result = &execResultDTO{Cause: *e.Cause, ExitCode: e.ExitCode, Signal: e.Signal}
+		dto.Result = &execResultDTO{Cause: *e.Cause, ExitCode: e.ExitCode, Signal: e.Signal, Stage: e.Stage, Reason: e.Reason}
 	}
 	return dto
 }

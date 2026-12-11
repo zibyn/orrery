@@ -65,11 +65,16 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 		return "runtime_create_failed", err
 	}
 	// The Runtime is about to write the filesystem: it is no longer what was
-	// committed, and eviction must leave it alone (runtime.md §16).
+	// committed, and eviction must leave it alone (runtime.md §16). Take it
+	// away before quota preparation, which may otherwise race an eviction that
+	// drops the disk and releases the project mid-Create.
 	r.diskMu.Lock()
 	err = os.Remove(cleanMarkPath(r.dataRoot, id))
 	r.diskMu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "runtime_create_failed", err
+	}
+	if err := r.prepareSandboxQuota(ctx, id, cmd); err != nil {
 		return "runtime_create_failed", err
 	}
 	// Versions are mounted before the Runtime starts, so a restart that adopts
@@ -83,6 +88,12 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	if cause, err := r.mountVolumes(ctx, id, cmd.volumes); err != nil {
 		r.releaseResources(context.WithoutCancel(ctx), id)
 		return cause, err
+	}
+	if cmd.disk > 0 {
+		if err := r.verifyVolumeProjects(id, cmd.volumes); err != nil {
+			r.releaseResources(context.WithoutCancel(ctx), id)
+			return "runtime_create_failed", err
+		}
 	}
 	cause, err := r.driver.createSandbox(ctx, cmd)
 	if err != nil {
@@ -177,7 +188,12 @@ func (r *Runtime) dropSandboxDiskLocked(ctx context.Context, id uuid.UUID) error
 	if err := r.driver.dropSandboxDisk(ctx, id); err != nil {
 		return err
 	}
-	return r.forgetCachedDiff(id)
+	if err := r.forgetCachedDiff(id); err != nil {
+		return err
+	}
+	// Only once the disk is gone may a project ID with nothing charged be
+	// handed back for reuse (ticket 05).
+	return r.releaseProject(id)
 }
 
 func (r *Runtime) startExec(ctx context.Context, cmd *nodev1.StartExec) error {

@@ -35,6 +35,7 @@ type createSandboxRequest struct {
 	Secrets   map[string]string        `json:"secrets"`
 	CPU       *float64                 `json:"cpu"`
 	Memory    *int64                   `json:"memory"`
+	Disk      *int64                   `json:"disk"`
 	GPU       *sandboxGPURequest       `json:"gpu"`
 	IdleStop  *int32                   `json:"idle_stop"`
 	Egress    *sandboxEgress           `json:"egress"`
@@ -224,10 +225,13 @@ type sandboxDTO struct {
 	Address       string             `json:"address"`
 	State         string             `json:"state"`
 	Cause         *string            `json:"cause"`
+	Stage         *string            `json:"stage,omitempty"`
+	Reason        *string            `json:"reason,omitempty"`
 	NodeID        *string            `json:"node_id"`
 	Snapshot      string             `json:"snapshot"`
 	CPU           float64            `json:"cpu"`
 	Memory        int64              `json:"memory"`
+	Disk          int64              `json:"disk"`
 	GPU           *sandboxGPUDTO     `json:"gpu,omitempty"`
 	IdleStop      int32              `json:"idle_stop"`
 	Volumes       []sandboxVolumeDTO `json:"volumes"`
@@ -319,6 +323,14 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	}
 	if req.Memory == nil || *req.Memory <= 0 || *req.Memory > maxMemoryBytes {
 		writeProblem(w, "invalid_request", "memory must be a positive number of bytes")
+		return
+	}
+	disk := s.cfg.DefaultSandboxDisk
+	if req.Disk != nil {
+		disk = *req.Disk
+	}
+	if disk < 0 || s.cfg.DefaultSandboxDisk > 0 && (disk == 0 || disk > s.cfg.DefaultSandboxDisk) {
+		writeProblem(w, "invalid_request", "disk must be non-negative bytes and must not exceed or disable the finite deployment default")
 		return
 	}
 	if !validLabels(req.Labels) {
@@ -432,7 +444,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		func() (store.Sandbox, error) {
 			return q.CreateSandbox(ctx, store.CreateSandboxParams{
 				ID: id, OwnerID: p.user.ID, Name: name, Labels: labels, Runtime: runtime,
-				SnapshotDigest: snapshot, Cpu: *req.CPU, Memory: *req.Memory,
+				SnapshotDigest: snapshot, Cpu: *req.CPU, Memory: *req.Memory, Disk: disk,
 				GpuCount: gpuCount, GpuModel: gpuModel,
 				IdleStopSeconds: idleStop, IdempotencyKey: key, SecretEnvCt: secretEnvCt,
 				EgressMode: egressMode, EgressAllow: egressAllow,
@@ -850,6 +862,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 	}
 	switch SandboxState(sb.State) {
 	case SandboxStopped:
+		s.usage.forget(id)
 		writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), sb))
 		return
 	case SandboxDeleting, SandboxDeleted:
@@ -860,6 +873,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Already stopping: the action is idempotent.
 		if current, getErr := s.q.GetSandbox(ctx, id); getErr == nil {
+			s.usage.forget(id)
 			writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), current))
 			return
 		}
@@ -870,6 +884,7 @@ func (s *Server) handleStopSandbox(w http.ResponseWriter, r *http.Request, p *pr
 		s.internal(w, "stop Sandbox", err)
 		return
 	}
+	s.usage.forget(id)
 	s.audit(ctx, p, "sandbox.stop", "sandbox", id.String(), nil)
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), stopped))
@@ -887,6 +902,7 @@ func (s *Server) handleDeleteSandbox(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	if SandboxState(sb.State) == SandboxDeleting {
+		s.usage.forget(id)
 		writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), sb))
 		return
 	}
@@ -899,6 +915,7 @@ func (s *Server) handleDeleteSandbox(w http.ResponseWriter, r *http.Request, p *
 		s.internal(w, "delete Sandbox", err)
 		return
 	}
+	s.usage.forget(id)
 	s.audit(ctx, p, "sandbox.delete", "sandbox", id.String(), nil)
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(r.Context(), deleted))
@@ -979,8 +996,8 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 		ID: sb.ID.String(), Name: sb.Name, Labels: labels,
 		Runtime: sandboxRuntimeValue(sb.Runtime),
 		Egress:  sandboxEgress{Mode: new(sandboxEgressValue(sb.EgressMode)), Allow: sb.EgressAllow},
-		State:   sb.State, Cause: sb.Cause, NodeID: uuidPtr(sb.NodeID),
-		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory,
+		State:   sb.State, Cause: sb.Cause, Stage: sb.Stage, Reason: sb.Reason, NodeID: uuidPtr(sb.NodeID),
+		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk,
 		IdleStop: sb.IdleStopSeconds, CreatedAt: sb.CreatedAt.Time.UTC(),
 		Conditions:    parseSandboxConditions(sb.Conditions).names(),
 		CommitPending: sb.CommitDone < sb.CommitRequested,
@@ -1002,7 +1019,7 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 	// a failed read degrades the display, not the response.
 	if SandboxState(sb.State) == SandboxPending {
 		if position, err := s.q.AdmissionQueuePosition(ctx, sb.ID); err == nil {
-			hint := queueHint(sb)
+			hint := s.queueHint(ctx, sb)
 			dto.QueuePosition = &position
 			dto.BlockedReason = &hint
 		}
@@ -1012,7 +1029,62 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 
 // queueHint describes why a pending Sandbox is waiting. It is deliberately
 // coarse: the exact fitting decision is the admission sweep's.
-func queueHint(sb store.Sandbox) string {
+func (s *Server) queueHint(ctx context.Context, sb store.Sandbox) string {
+	nodes, err := s.q.ListAllNodes(ctx)
+	if err == nil {
+		if sb.Disk > 0 {
+			if s.reconcile != nil && s.reconcile.hub != nil {
+				nodes = s.reconcile.hub.currentReports(nodes)
+			}
+			// Capability is a property of the whole fleet: a capable Node that
+			// is merely offline must not read as "no Node can do this".
+			if !slices.ContainsFunc(nodes, diskQuotaCapable) {
+				return "waiting for enforced disk capacity quota (Agent minor >= 9)"
+			}
+			if s.reconcile != nil && s.reconcile.hub != nil {
+				nodes = slices.DeleteFunc(nodes, func(node store.Node) bool { return !s.reconcile.hub.connected(node.ID) })
+			}
+		}
+		var pressured, unknown []string
+		for _, node := range nodes {
+			if sb.Disk > 0 && !diskQuotaCapable(node) {
+				continue
+			}
+			status, _ := deriveNodeStatus(node, time.Now())
+			if status != "ready" || (sb.Kind != string(SandboxKindBuild) && !runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime))) {
+				continue
+			}
+			fit, ok := fitFor(node, store.NodePlacementRow{})
+			if !ok {
+				continue
+			}
+			blocked := false
+			for _, region := range fit.diskRegions {
+				if !region.Limiting {
+					continue
+				}
+				blocked = true
+				if !region.Available || region.Total == 0 {
+					unknown = append(unknown, region.Areas...)
+				} else {
+					pressured = append(pressured, region.Areas...)
+				}
+			}
+			// Do not blame disk if another usable Node has confirmed space.
+			if !blocked {
+				pressured, unknown = nil, nil
+				break
+			}
+		}
+		if len(unknown) > 0 {
+			slices.Sort(unknown)
+			return "waiting for disk observation: " + strings.Join(slices.Compact(unknown), ", ")
+		}
+		if len(pressured) > 0 {
+			slices.Sort(pressured)
+			return "waiting for disk space: " + strings.Join(slices.Compact(pressured), ", ")
+		}
+	}
 	if sb.NodeID == nil {
 		return "waiting for Node capacity"
 	}

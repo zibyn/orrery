@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,9 +67,43 @@ type PTY struct {
 // Exit is the `exit` record (runtime.md §3).
 type Exit struct {
 	Cause      string    `json:"cause"`
+	Stage      string    `json:"stage,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
 	ExitCode   *int32    `json:"exit_code,omitempty"`
 	Signal     *int32    `json:"signal,omitempty"`
 	FinishedAt time.Time `json:"finished_at"`
+}
+
+// DiagnosticStages and DiagnosticReasons are the safe wire enums shared by
+// Supervisor, Agent and REST. Unknown values are omitted, never passed through.
+var DiagnosticStages = []string{"exec_prepare", "exec_start", "sandbox_create"}
+var DiagnosticReasons = []string{"command_not_found", "cwd_not_found", "permission_denied", "disk_quota_exceeded", "filesystem_full"}
+
+// SanitizeDiagnostic accepts only the public enum values, including records
+// written inside an untrusted Sandbox's run directory.
+func SanitizeDiagnostic(stage, reason string) (string, string) {
+	if !slices.Contains(DiagnosticStages, stage) {
+		return "", ""
+	}
+	if !slices.Contains(DiagnosticReasons, reason) {
+		reason = ""
+	}
+	return stage, reason
+}
+
+// SanitizeExit keeps terminal records and both output transports on the same
+// closed cause and diagnostic vocabulary, even for Sandbox-written records.
+func SanitizeExit(exit Exit) Exit {
+	switch exit.Cause {
+	case "exited", "canceled", "timed_out", "oom_killed", "runtime_lost", "node_lost", "pty_idle", "start_failed":
+	default:
+		exit.Cause = "start_failed"
+	}
+	exit.Stage, exit.Reason = SanitizeDiagnostic(exit.Stage, exit.Reason)
+	if exit.Cause != "start_failed" || exit.Stage == "sandbox_create" {
+		exit.Stage, exit.Reason = "", ""
+	}
+	return exit
 }
 
 // Run is `supervisor run <exec_id>`. A container mounts the record directory
@@ -135,10 +170,10 @@ func runIn(dir string) error {
 	select {
 	case spec = <-ctl.specs:
 	case <-time.After(SpecWait):
-		return failStart(dir)
+		return failStart(dir, nil)
 	}
 	if len(spec.Argv) == 0 {
-		return failStart(dir)
+		return failStart(dir, nil)
 	}
 	if spec.Pty != nil {
 		return runPTY(dir, spec, ctl)
@@ -154,7 +189,7 @@ func runIn(dir string) error {
 func runPipe(dir string, spec Spec, ctl *controlServer) error {
 	frames, err := newFrameWriter(filepath.Join(dir, "output"), spec.LogCap)
 	if err != nil {
-		return failStart(dir)
+		return failStart(dir, err)
 	}
 	defer frames.Close() //nolint:errcheck // read-only by the Agent
 
@@ -164,13 +199,13 @@ func runPipe(dir string, spec Spec, ctl *controlServer) error {
 	cmd := buildCommand(spec)
 	stdout, stderr, err := pipeOutputs(cmd)
 	if err != nil {
-		return failStart(dir)
+		return failStart(dir, err)
 	}
 	// A failed Start is the execve verdict: Go's own CLOEXEC status pipe is
 	// exactly the pipe runtime.md §4 describes.
 	if err := cmd.Start(); err != nil {
 		closePipes(stdout, stderr)
-		return failStart(dir)
+		return failCommandStart(dir, cmd, err)
 	}
 	// The child holds the write ends now; the parent closes its copies so the
 	// readers see EOF when the last writer exits.
@@ -425,13 +460,50 @@ func writeStarted(dir string, at time.Time) error {
 	return os.Rename(tmp, filepath.Join(dir, "started"))
 }
 
-func failStart(dir string) error {
-	return WriteExit(dir, Exit{Cause: "start_failed", FinishedAt: time.Now().UTC()})
+// FailureReason classifies only typed operating-system errors. Runtime or
+// application error text (including stderr) is never diagnostic evidence.
+func FailureReason(err error) string {
+	switch {
+	case errors.Is(err, syscall.EDQUOT):
+		return "disk_quota_exceeded"
+	case errors.Is(err, syscall.ENOSPC):
+		return "filesystem_full"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission_denied"
+	default:
+		return ""
+	}
+}
+
+func failCommandStart(dir string, cmd *exec.Cmd, err error) error {
+	reason := FailureReason(err)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, cwdErr := os.Stat(cmd.Dir); errors.Is(cwdErr, fs.ErrNotExist) {
+			reason = "cwd_not_found"
+		} else if cwdErr == nil {
+			path := cmd.Path
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(cmd.Dir, path)
+			}
+			if _, pathErr := os.Stat(path); errors.Is(pathErr, fs.ErrNotExist) {
+				reason = "command_not_found"
+			}
+		}
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		reason = "command_not_found"
+	}
+	return WriteExit(dir, Exit{Cause: "start_failed", Stage: "exec_start", Reason: reason, FinishedAt: time.Now().UTC()})
+}
+
+func failStart(dir string, err error) error {
+	return WriteExit(dir, Exit{Cause: "start_failed", Stage: "exec_prepare", Reason: FailureReason(err), FinishedAt: time.Now().UTC()})
 }
 
 // WriteExit atomically writes the `exit` record. The Agent uses it when it has
 // to end an Exec the Supervisor no longer can (runtime.md §8).
 func WriteExit(dir string, exit Exit) error {
+	exit = SanitizeExit(exit)
 	raw, err := json.Marshal(exit)
 	if err != nil {
 		return err

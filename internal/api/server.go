@@ -20,17 +20,21 @@ import (
 )
 
 type Server struct {
-	cfg          Config
-	pool         *pgxpool.Pool
-	q            *store.Queries
-	log          *slog.Logger
-	objects      *objectstore.Store // nil when object storage is unconfigured
-	generations  generationStore    // s.objects, or a test fake; nil without object storage
-	crossOrigin  http.CrossOriginProtection
-	reconcile    *reconciler
-	mesh         *meshMatrix
-	tunnels      *tunnelRegistry
-	activity     *activityTracker
+	cfg         Config
+	pool        *pgxpool.Pool
+	q           *store.Queries
+	log         *slog.Logger
+	objects     *objectstore.Store // nil when object storage is unconfigured
+	generations generationStore    // s.objects, or a test fake; nil without object storage
+	crossOrigin http.CrossOriginProtection
+	reconcile   *reconciler
+	mesh        *meshMatrix
+	tunnels     *tunnelRegistry
+	activity    *activityTracker
+	// usage holds the latest runtime sample per Sandbox. It is written by the
+	// authenticated Node Control stream and read by GET /sandboxes/{id}/usage
+	// and /metrics; the zero value is usable.
+	usage        usageTracker
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
 	polaris      *polaris.Verifier // with oidcProvider, under oidcMu

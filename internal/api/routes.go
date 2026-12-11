@@ -88,6 +88,7 @@ func (s *Server) routes() []route {
 		{http.MethodPost, "/sandboxes", "user", "createSandbox", "Create a Sandbox", "CreateSandboxRequest", "Sandbox", nil, http.StatusCreated, s.handleCreateSandbox},
 		{http.MethodGet, "/sandboxes", "user", "listSandboxes", "List Sandboxes", "", "SandboxList", []string{"owner", "state", "label", "node", "has_gpu", "limit", "cursor"}, http.StatusOK, s.handleListSandboxes},
 		{http.MethodGet, "/sandboxes/{id}", "user", "getSandbox", "Get a Sandbox", "", "Sandbox", []string{"wait_for"}, http.StatusOK, s.handleGetSandbox},
+		{http.MethodGet, "/sandboxes/{id}/usage", "user", "getSandboxUsage", "Get a Sandbox's latest runtime usage", "", "SandboxUsage", nil, http.StatusOK, s.handleGetSandboxUsage},
 		{http.MethodDelete, "/sandboxes/{id}", "user", "deleteSandbox", "Delete a Sandbox", "", "Sandbox", nil, http.StatusAccepted, s.handleDeleteSandbox},
 		{http.MethodPost, "/sandboxes/{id}/publish", "user", "publishSandbox", "Publish a path of a ready Sandbox as a Resource version", "PublishRequest", "ResourceVersion", nil, http.StatusAccepted, s.handlePublishSandbox},
 		{http.MethodPost, "/sandboxes/{id}/commit", "user", "commitSandbox", "Commit a ready Sandbox's filesystem and Volumes off its Node", "", "Sandbox", nil, http.StatusAccepted, s.handleCommitSandbox},
@@ -115,6 +116,7 @@ func (s *Server) routes() []route {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", s.wrapAuth("admin", s.handleMetrics))
 	for _, rt := range s.routes() {
 		h := rt.Handler
 		var handler http.HandlerFunc

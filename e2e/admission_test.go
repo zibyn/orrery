@@ -118,6 +118,12 @@ func TestAdmissionQueueAndDeadline(t *testing.T) {
 			NodeID string `json:"node_id"`
 			Name   string `json:"name"`
 			Status string `json:"status"`
+			Disk   *struct {
+				Regions []struct {
+					Areas     []string `json:"areas"`
+					Available bool     `json:"available"`
+				} `json:"regions"`
+			} `json:"disk"`
 		} `json:"items"`
 	}
 	mustJSON(t, data, &capacity)
@@ -127,6 +133,23 @@ func TestAdmissionQueueAndDeadline(t *testing.T) {
 			found = true
 			if item.Status != "ready" {
 				t.Fatalf("capacity status = %q, want ready", item.Status)
+			}
+			if item.Disk == nil || len(item.Disk.Regions) == 0 {
+				t.Fatal("Node did not report storage regions")
+			}
+			dataObserved := false
+			for _, region := range item.Disk.Regions {
+				for _, area := range region.Areas {
+					if area == "agent_data" {
+						dataObserved = region.Available
+					}
+					if area != "agent_data" && area != "containerd" && area != "containerd_content" && area != "buildkit" {
+						t.Fatalf("unexpected or host-path storage area %q", area)
+					}
+				}
+			}
+			if !dataObserved {
+				t.Fatal("capacity has no confirmed Agent data filesystem observation")
 			}
 		}
 	}

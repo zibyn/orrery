@@ -300,15 +300,14 @@ func servePTY(ws *websocket.Conn, ctl net.Conn, dir string) {
 }
 
 func sendExit(ws *websocket.Conn, dir string) {
-	raw, err := readRecord(dir, "exit")
-	if err != nil {
+	exit, ok := readExit(dir)
+	if !ok {
 		return
 	}
-	var frame map[string]any
-	if json.Unmarshal(raw, &frame) != nil {
-		return
-	}
-	frame["type"] = "exit"
+	frame := struct {
+		Type string `json:"type"`
+		supervisor.Exit
+	}{Type: "exit", Exit: exit}
 	msg, _ := json.Marshal(frame)
 	_ = ptywire.Codec.Send(ws, string(msg))
 }

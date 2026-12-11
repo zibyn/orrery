@@ -318,8 +318,8 @@ INSERT INTO sandboxes (
     id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
     idempotency_key, secret_env_ct, egress_mode, egress_allow,
-    links_from, links_ports
-) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17)
+    links_from, links_ports, disk
+) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17, $18)
 RETURNING *;
 
 -- ListSandboxLinkEnds is every Sandbox Link whose target is addressed, with
@@ -409,7 +409,7 @@ WHERE owner_id = $1 AND kind = 'user'
 
 -- name: StartSandbox :one
 UPDATE sandboxes
-SET desired_state = 'running', state = 'pending', cause = NULL, address = NULL,
+SET desired_state = 'running', state = 'pending', cause = NULL, stage = NULL, reason = NULL, address = NULL,
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state = 'stopped'
 RETURNING *;
@@ -500,7 +500,7 @@ WHERE id = $1 AND desired_state = 'deleted';
 
 -- name: MarkSandboxReady :execrows
 UPDATE sandboxes
-SET state = 'ready', cause = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
+SET state = 'ready', cause = NULL, stage = NULL, reason = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
 WHERE id = $1 AND generation = $2 AND desired_state = 'running'
   AND state IN ('pending', 'provisioning');
 
@@ -512,9 +512,14 @@ SET address = NULLIF(sqlc.arg('address')::text, '')
 WHERE id = $1 AND generation = $2 AND desired_state = 'running'
   AND state IN ('provisioning', 'ready');
 
+-- Preserve the first failure while matching retries so runtime release can
+-- recover if the Control Plane stopped between the result and cleanup.
 -- name: MarkSandboxFailed :execrows
 UPDATE sandboxes
-SET state = 'failed', cause = $3, conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now()
+SET state = 'failed', cause = CASE WHEN state = 'failed' THEN cause ELSE $3 END,
+    conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now(),
+    stage = CASE WHEN state = 'failed' THEN stage ELSE NULLIF(sqlc.arg('stage')::text, '') END,
+    reason = CASE WHEN state = 'failed' THEN reason ELSE NULLIF(sqlc.arg('reason')::text, '') END
 WHERE id = $1 AND generation = $2 AND state <> 'deleted';
 
 -- SetSandboxConditions writes the Agent-reported condition set under the
@@ -628,6 +633,11 @@ WHERE other.ended_at IS NULL
   AND (CASE other.priority WHEN 'system' THEN 0 ELSE 1 END, other.enqueued_at, other.id)
    <= (CASE me.priority WHEN 'system' THEN 0 ELSE 1 END, me.enqueued_at, me.id)
 HAVING count(*) > 0;
+
+-- CountQueuedAdmissions is the platform queue depth: one open request per
+-- Sandbox waiting to be placed (api.md §3, /metrics).
+-- name: CountQueuedAdmissions :one
+SELECT count(*)::bigint FROM admission_requests WHERE ended_at IS NULL;
 
 -- Ended requests no longer hold quota or a queue position.
 -- name: PurgeTerminalAdmissionRequests :exec
@@ -751,7 +761,8 @@ WHERE id = $1;
 
 -- name: FinishExec :execrows
 UPDATE execs
-SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL
+SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL,
+    stage = NULLIF(sqlc.arg('stage')::text, ''), reason = NULLIF(sqlc.arg('reason')::text, '')
 WHERE id = $1 AND finished_at IS NULL;
 
 -- name: FinishSandboxExecs :execrows

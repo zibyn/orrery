@@ -314,7 +314,7 @@ func createSandboxCommand(id string, sb store.Sandbox, gpus []string, resources 
 		SandboxId:   sb.ID.String(),
 		Generation:  sb.Generation,
 		ImageDigest: sb.SnapshotDigest,
-		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory},
+		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk},
 		GpuUuids:    gpus,
 		Resources:   resources,
 		Egress:      &nodev1.EgressMode{Mode: sandboxEgressValue(sb.EgressMode), Allow: sb.EgressAllow},
@@ -519,6 +519,7 @@ func (r *reconciler) idle(ctx context.Context) {
 				}
 			} else {
 				r.s.log.Info("idle stop", "sandbox_id", sb.ID)
+				r.s.usage.forget(sb.ID)
 			}
 			continue
 		}
@@ -551,6 +552,7 @@ func (r *reconciler) fail(ctx context.Context, sb store.Sandbox, cause string) {
 			r.s.log.Warn("reconcile: release runtime", "sandbox_id", sb.ID, "error", err)
 			return
 		}
+		r.s.usage.forget(sb.ID)
 	}
 	r.endAdmission(ctx, q, sb.ID, "canceled")
 	if err := tx.Commit(ctx); err != nil {

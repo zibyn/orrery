@@ -133,7 +133,49 @@ message AgentMessage {
     // A Snapshot build reached a terminal state (node-protocol.md "构建").
     BuildObserved build_observed = 8;
     MeshReport mesh_report = 9;
+    // Runtime usage of the Sandboxes this Node runs (node-protocol.md
+    // "用量采样"). Separate from Heartbeat so sampling never delays liveness.
+    SandboxUsage sandbox_usage = 10;
   }
+}
+
+// SandboxUsage is one sampling round. The Agent sends every Sample it could
+// attribute to a Sandbox it runs, and consumers never treat a missing field
+// as zero.
+message SandboxUsage {
+  repeated SandboxUsageSample samples = 1;
+}
+
+message SandboxUsageSample {
+  string sandbox_id = 1;
+  // The generation the sample belongs to; a sample from an older generation
+  // must not replace a newer one.
+  int64 generation = 2;
+  // RFC 3339 time the values were read.
+  string sampled_at = 3;
+  // Average cores used over the interval since this run's previous sample.
+  // Unset on the first sample of a run: there is no interval to divide, and
+  // zero would be a lie.
+  optional double cpu_cores = 4;
+  // Actual bytes in use. Unset when the cgroup could not be read.
+  optional uint64 memory_bytes = 5;
+  // The instance's memory ceiling in bytes; unset when unlimited or unknown.
+  optional uint64 memory_limit_bytes = 6;
+  // Only whole cards allocated to this Sandbox, matched by platform UUID;
+  // a card the batch did not report carries only its UUID.
+  repeated SandboxGPUUsage gpus = 7;
+  // Allocated bytes charged to the Sandbox's disk project. Unset until the
+  // project-quota sampler reports it (05); absent is unknown, not zero.
+  optional int64 disk_bytes = 8;
+}
+
+message SandboxGPUUsage {
+  string uuid = 1;
+  // Percent of the card busy over the driver's last sampling interval.
+  optional double utilization_percent = 2;
+  // Unset when the batch did not report this card.
+  optional uint64 memory_used_bytes = 3;
+  optional uint64 memory_total_bytes = 4;
 }
 
 message Hello {
@@ -184,6 +226,18 @@ message Heartbeat {
   // Fraction of the disk that must stay free before the Node takes new
   // allocations (defaults.md, Node configuration).
   double disk_watermark = 9;
+  // One observation per backing filesystem, with path-free storage area names.
+  repeated DiskRegion disk_regions = 10;
+}
+
+message DiskRegion {
+  // agent_data, containerd, containerd_content, or buildkit; co-located areas
+  // share one observation rather than adding their capacity together.
+  repeated string areas = 1;
+  uint64 total = 2;
+  uint64 free = 3;
+  // False means discovery or sampling failed, not confirmed free space.
+  bool available = 4;
 }
 
 message GPUHealth {
@@ -228,6 +282,9 @@ message SandboxObserved {
   // With "committing": the commit keeps failing and is being retried; the
   // Control Plane shows commit_stalled.
   bool commit_retrying = 6;
+  // Optional safe startup diagnostics (api.md); never raw error text.
+  string stage = 7;
+  string reason = 8;
 }
 
 message CommandResult {
@@ -446,6 +503,9 @@ message Limits {
   // Cores, e.g. 0.5.
   double cpu = 1;
   int64 memory = 2;
+  // Immutable local allocated-block hard ceiling, shared by upperdir and Volume data.
+  // Zero is unlimited. Finite requests require minor >= 9 and enforced disk_capacity_quota.
+  int64 disk = 3;
 }
 
 message StopSandbox {
@@ -507,6 +567,9 @@ message OutputFrame {
   string cause = 4;
   optional int32 exit_code = 5;
   optional int32 signal = 6;
+  // Optional safe startup diagnostics on exit frames (api.md).
+  string stage = 7;
+  string reason = 8;
 }
 
 message OutputBatch {

@@ -14,7 +14,14 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from orrery import Egress, Orrery, OrreryError, VolumeMount  # noqa: E402
+from orrery import (  # noqa: E402
+    Egress,
+    GPUUsage,
+    Orrery,
+    OrreryError,
+    SandboxUsage,
+    VolumeMount,
+)
 
 
 def client(handler) -> Orrery:
@@ -81,6 +88,91 @@ class SandboxTest(unittest.TestCase):
             return httpx.Response(200, json={"id": "sb-1", "state": "ready", "egress": {"mode": "open"}})
 
         self.assertEqual(client(handler).get_sandbox("sb-1").egress, Egress(mode="open"))
+
+    def test_disk_omitted_zero_and_finite_are_distinct(self) -> None:
+        for disk, sent, effective in (
+            (None, False, None),
+            (0, True, 0),
+            (4 << 20, True, 4 << 20),
+        ):
+            with self.subTest(disk=disk):
+                bodies = []
+
+                def handler(request: httpx.Request) -> httpx.Response:
+                    bodies.append(json.loads(request.content))
+                    body = {"id": "sb-1", "state": "pending"}
+                    if disk is not None:
+                        body["disk"] = disk
+                    return httpx.Response(201, json=body)
+
+                kwargs = {} if disk is None else {"disk": disk}
+                sandbox = client(handler).create_sandbox(cpu=1, memory=1 << 30, **kwargs)
+                self.assertEqual("disk" in bodies[0], sent)
+                if sent:
+                    self.assertEqual(bodies[0]["disk"], disk)
+                self.assertEqual(sandbox.disk, effective)
+
+    def test_sandbox_diagnostics_and_old_responses(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={
+                "id": "sb-1", "state": "failed", "cause": "runtime_create_failed",
+                "disk": 8 << 20, "stage": "sandbox_create", "reason": "disk_quota_exceeded",
+            })
+
+        sandbox = client(handler).get_sandbox("sb-1")
+        self.assertEqual((sandbox.disk, sandbox.stage, sandbox.reason),
+                         (8 << 20, "sandbox_create", "disk_quota_exceeded"))
+
+        old = client(lambda request: httpx.Response(200, json={"id": "sb-2", "state": "ready"}))
+        legacy = old.get_sandbox("sb-2")
+        self.assertEqual((legacy.disk, legacy.stage, legacy.reason), (None, None, None))
+
+    def test_usage_keeps_unknown_distinct_from_zero(self) -> None:
+        missing = client(lambda request: httpx.Response(200, json={
+            "sampled_at": None, "freshness": "unavailable",
+            "cpu_cores": None, "memory_bytes": None, "memory_limit_bytes": None,
+            "gpus": [], "disk_bytes": None,
+            "unavailable": ["cpu", "memory", "memory_limit", "gpu", "disk"],
+        })).get_sandbox_usage("sb-1")
+        self.assertEqual(missing, SandboxUsage(
+            sampled_at=None, freshness="unavailable", cpu_cores=None,
+            memory_bytes=None, memory_limit_bytes=None, gpus=[], disk_bytes=None,
+            unavailable=["cpu", "memory", "memory_limit", "gpu", "disk"],
+        ))
+        self.assertIsNone(missing.disk_bytes)
+
+        zero = client(lambda request: httpx.Response(200, json={
+            "sampled_at": "2026-01-01T00:00:00Z", "freshness": "fresh",
+            "cpu_cores": 0, "memory_bytes": 0, "memory_limit_bytes": 0,
+            "gpus": [{"uuid": "GPU-1", "utilization_percent": 0,
+                      "memory_used_bytes": 0, "memory_total_bytes": 40 << 30}],
+            "disk_bytes": 0, "unavailable": [],
+        })).get_sandbox_usage("sb-1")
+        self.assertEqual((zero.cpu_cores, zero.memory_bytes, zero.disk_bytes), (0, 0, 0))
+        self.assertEqual(zero.freshness, "fresh")
+        self.assertEqual(zero.gpus, [GPUUsage(
+            uuid="GPU-1", utilization_percent=0,
+            memory_used_bytes=0, memory_total_bytes=40 << 30,
+        )])
+
+        nulls = client(lambda request: httpx.Response(200, json={
+            "sampled_at": None, "freshness": "fresh", "cpu_cores": 0.5,
+            "memory_bytes": 1, "memory_limit_bytes": 2,
+            "gpus": None, "disk_bytes": 0, "unavailable": None,
+        })).get_sandbox_usage("sb-1")
+        self.assertEqual((nulls.gpus, nulls.unavailable), ([], []))
+
+    def test_exec_result_exposes_diagnostics(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={
+                "id": "e-1", "sandbox_id": "sb-1", "argv": ["nope"], "state": "finished",
+                "result": {"cause": "start_failed", "stage": "exec_start",
+                            "reason": "command_not_found"},
+            })
+
+        result = client(handler).get_exec("e-1").result
+        self.assertEqual((result.cause, result.stage, result.reason),
+                         ("start_failed", "exec_start", "command_not_found"))
 
 
 class ExecOutputTest(unittest.TestCase):

@@ -2,10 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +28,58 @@ type createRecorder struct {
 func (d *createRecorder) createSandbox(_ context.Context, cmd *createSandboxSpec) (string, error) {
 	d.created <- cmd
 	return "", nil
+}
+
+type createFailureDriver struct {
+	runtimeDriver
+	err error
+}
+
+func (d *createFailureDriver) createSandbox(context.Context, *createSandboxSpec) (string, error) {
+	return "runtime_create_failed", d.err
+}
+
+func TestCreateSandboxQuotaDiagnostic(t *testing.T) {
+	testCreateDiagnostic(t, syscall.EDQUOT, "disk_quota_exceeded")
+}
+
+func TestCreateSandboxFilesystemFullDiagnostic(t *testing.T) {
+	testCreateDiagnostic(t, syscall.ENOSPC, "filesystem_full")
+}
+
+func TestCreateSandboxUnknownErrorDoesNotGuessFromText(t *testing.T) {
+	testCreateDiagnostic(t, errors.New("disk quota exceeded: no space left on device"), "")
+}
+
+func testCreateDiagnostic(t *testing.T, failure error, reason string) {
+	t.Helper()
+	rt := newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString())
+	rt.driver = &createFailureDriver{err: fmt.Errorf("/host/private diagnostic-secret: %w", failure)}
+	observed := make(chan *nodev1.SandboxObserved, 1)
+	runner := newCommandRunner(t.Context(), rt, func(msg *nodev1.AgentMessage) {
+		if obs := msg.GetSandboxObserved(); obs != nil {
+			observed <- obs
+		}
+	})
+	runner.selfChecked()
+	runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_CreateSandbox{
+		CreateSandbox: &nodev1.CreateSandbox{CommandId: "quota", SandboxId: uuid.NewString(), Generation: 1},
+	}})
+	select {
+	case obs := <-observed:
+		raw, err := json.Marshal(obs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if obs.Cause != "runtime_create_failed" || obs.Stage != "sandbox_create" || obs.Reason != reason {
+			t.Fatalf("observed = %s, want sandbox_create / %s", raw, reason)
+		}
+		if strings.Contains(string(raw), "/host/private") || strings.Contains(string(raw), "diagnostic-secret") {
+			t.Fatalf("unsafe observation: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no failure observation")
+	}
 }
 
 // #178: commands are served before the self-check ends, but a CreateSandbox

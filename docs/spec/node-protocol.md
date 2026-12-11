@@ -23,16 +23,19 @@ service Node {
 
 Agent 发的第一条消息必须是 `Hello`；Control Plane 回 `HelloAck`，或用 `incompatible` 拒绝。
 
+minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后不变的本地磁盘硬上限。有限请求同时要求 Agent minor ≥ 9 和 `disk_capacity_quota=enforced`，不能仅靠其中一个条件放置；旧 Sandbox 的 0 不改写为有限值。
+
 `proto_minor` 告诉 Control Plane 这个 Agent 认识哪些消息，Control Plane 不向更旧的 Agent 发它不认识的消息：minor 5 起有 `SandboxLinks`；minor 7 起 PTY 走带 `sandbox_id` 的路径（见下文 `agent_http`）；minor 8 起有 `CommitSandbox`，Reconciler 只向 minor ≥ 8 的 Agent 下发它，`POST /sandboxes/{id}/commit` 对更旧 Agent 上的 Sandbox 返回 `409`（`api.md` §3）。
 
 `AgentMessage`（oneof）：
 - `Hello{node_id, agent_version, proto_major, proto_minor, mesh?{public_key, sandbox_subnet, endpoint?}}`；`mesh` 只在 containerd Node 且内核有 WireGuard 时带，`endpoint` 是 `--mesh-endpoint`（`runtime.md` §15）
-- `Heartbeat{runtime_health, disk_free, gpu_health[]}`
+- `Heartbeat{runtime_health, disk_free, disk_total, disk_watermark, disk_regions[{areas[], total, free, available}], gpu_health[]}`；`disk_regions` 是可选的增量字段，区域名与旧标量的代表值口径见 `api.md` §3 容量。区域观测覆盖上次样本，存入现有 Node 硬件观测；没有该字段的旧 Agent 继续使用旧标量。
 - `Capabilities{runtime_provider, entries[{name, value: enforced|best_effort|unsupported}], gpus[{uuid, model}]}`；`runtime_provider` 是这台 Node 唯一的 Runtime Provider（`containerd`、`local`，由 Agent 的 `--runtime` 选定）；`entries` 含 `resource_mount`、`snapshot_build`、`kernel_isolation`、`egress_policy` 和 `sandbox_links`；`sandbox_links` 由注册时的 Link 自检决定，Local 上为 `unsupported`；`kernel_isolation` 在 runsc Node 上为 `enforced`，runc 和 Local 上为 `unsupported`；`egress_policy` 由注册时的出网自检决定，Local 上为 `unsupported`（`runtime.md` §13）；`resource_mount` 由 Agent 对 `orrery-resourcefs` 的自检决定，containerd 和 Local 都一样（`runtime.md` §10、§11）；`snapshot_build` 由 BuildKit 端点的自检决定，与 Runtime 无关
-- `SandboxObserved{sandbox_id, generation, phase: running|committing|gone|create_failed|commit_failed|disk_dropped, cause?, address?, commit_retrying?}`；`address` 随 `running` 上报，是 CNI 分给这次 Create 的地址，Control Plane 存为 Sandbox 的 `address`，`gone` 时清空；`create_failed` 的 cause 可以是 `resource_fetch_failed`，即 manifest 读不到（`runtime.md` §11）。去掉了 `fetching_resources`。Runtime 结束后（`StopSandbox` 或 Runtime 死亡），Agent 先报 `committing`，文件系统和所挂卷的 Generation 都提交成功后才报 `gone`；`commit_retrying` 为真时 Control Plane 挂上 `commit_stalled`（运行中的提交在重试时，Agent 报 `running` 并带 `commit_retrying`，`runtime.md` §16）；upperdir 读不出时报 `commit_failed`（`runtime.md` §16）；`disk_dropped` 不带 `generation`，是 Agent 按磁盘水位淘汰了停止 Sandbox 的缓存差异，Control Plane 在该 Sandbox 没有 Allocation、`node_id` 仍是这台 Node 时把 `node_id` 置空，放置不再偏好这台 Node（不按 generation 过滤：有 Allocation 就说明已经重新放置）；消息丢了只多一次恢复
+- `SandboxObserved{sandbox_id, generation, phase: running|committing|gone|create_failed|commit_failed|disk_dropped, cause?, address?, commit_retrying?, stage?, reason?}`；`address` 随 `running` 上报，是 CNI 分给这次 Create 的地址，Control Plane 存为 Sandbox 的 `address`，`gone` 时清空；`create_failed` 的 cause 可以是 `resource_fetch_failed`，即 manifest 读不到（`runtime.md` §11）。去掉了 `fetching_resources`。Runtime 结束后（`StopSandbox` 或 Runtime 死亡），Agent 先报 `committing`，文件系统和所挂卷的 Generation 都提交成功后才报 `gone`；`commit_retrying` 为真时 Control Plane 挂上 `commit_stalled`（运行中的提交在重试时，Agent 报 `running` 并带 `commit_retrying`，`runtime.md` §16）；upperdir 读不出时报 `commit_failed`（`runtime.md` §16）；`disk_dropped` 不带 `generation`，是 Agent 按磁盘水位淘汰了停止 Sandbox 的缓存差异，Control Plane 在该 Sandbox 没有 Allocation、`node_id` 仍是这台 Node 时把 `node_id` 置空，放置不再偏好这台 Node（不按 generation 过滤：有 Allocation 就说明已经重新放置）；消息丢了只多一次恢复
 - `ExecObserved{exec_id, started_at, sandbox_id}`（结果不走这里，见 ExecOutput）
 - `BuildObserved{version_id, digest?, from_digests[], cause?}`：构建结束时上报，见下文「构建」
 - `MeshReport{peers[{node_id, last_handshake_at}]}`：每个上报间隔一次，Control Plane 据此维护内存里的连通矩阵（`runtime.md` §15）
+- `SandboxUsage{samples[{sandbox_id, generation, sampled_at, cpu_cores?, memory_bytes?, memory_limit_bytes?, gpus[{uuid, utilization_percent?, memory_used_bytes?, memory_total_bytes?}], disk_bytes?}]}`：字段 10，随采样节奏（15 秒）上报，与 `Heartbeat` 分开，采样慢或失败不拖慢心跳。只包含本 Agent 能归属的 Sandbox；`sample` 缺失或字段 absent 分别表示无样本与该项未知，任何消费者都不得当作 0。`cpu_cores` 是两次样本间 CPU 时间差除以间隔的平均核数，本次运行的第一次采样没有差值时省略；`memory_bytes` 是实际用量，`memory_limit_bytes` 是实例上限，`max`（不限）或读不到时省略。`gpus` 只列分配给该 Sandbox 的整卡，按平台 UUID 匹配每轮一次批量 `nvidia-smi` 的结果；批量未返回的卡只带 `uuid`。`disk_bytes` 来自该 Sandbox 有限项目的内核已分配块（共享同一项目的 upperdir 与持有卷本地写缓存），不是 Allocation 或整盘数字；不限、能力缺失或读数不可靠时省略，absent 是未知而不是 0。该消息不新增 minor，旧 Control Plane 必须已经理解它（升级顺序为先 Control Plane 后 Agent）。
 - `CommandResult{command_id, error?}`
 
 `ControlMessage`（oneof）：
@@ -89,7 +92,9 @@ Volumes。Sandbox 的文件系统和卷都按 Generation 提交，流程相同�
 
 ## ExecOutput：每个 Exec 一条
 
-Agent 推送 `OutputBatch{exec_id, frames[{seq, stream, data}], sandbox_id}`。`sandbox_id` 是记录所在的 Sandbox：每个 Sandbox 都能在自己的 run 目录里建 `run/<exec_id>`，所以 Agent 只在 Exec 自己的 Sandbox 里找记录（`CancelExec`、PTY attach 都带 Sandbox），Control Plane 也拒绝 `sandbox_id` 不是该 Exec 的 Sandbox 的流（`PermissionDenied`）和 `ExecObserved`；为空时（旧 Agent）不检查。Control Plane 写入 `exec_log_chunks` 后回 `OutputAck{exec_id, stored_seq}`。重连后，Agent 从 `stored_seq` 之后接着推。`seq` 是帧在 Node 记录文件里的字节偏移（`runtime.md`）。最后一帧的 `stream` 是 `exit`，携带 `{cause, exit_code?, signal?}`；它的 `OutputAck` 到达后，Agent 删除该 Exec 在 Node 上的记录。PTY 的输出不走这条流，PTY Exec 的这条流只传 exit 帧。
+Agent 推送 `OutputBatch{exec_id, frames[{seq, stream, data}], sandbox_id}`。`sandbox_id` 是记录所在的 Sandbox：每个 Sandbox 都能在自己的 run 目录里建 `run/<exec_id>`，所以 Agent 只在 Exec 自己的 Sandbox 里找记录（`CancelExec`、PTY attach 都带 Sandbox），Control Plane 也拒绝 `sandbox_id` 不是该 Exec 的 Sandbox 的流（`PermissionDenied`）和 `ExecObserved`；为空时（旧 Agent）不检查。Control Plane 写入 `exec_log_chunks` 后回 `OutputAck{exec_id, stored_seq}`。重连后，Agent 从 `stored_seq` 之后接着推。`seq` 是帧在 Node 记录文件里的字节偏移（`runtime.md`）。最后一帧的 `stream` 是 `exit`，携带 `{cause, exit_code?, signal?, stage?, reason?}`；它的 `OutputAck` 到达后，Agent 删除该 Exec 在 Node 上的记录。PTY 的输出不走这条流，PTY Exec 的这条流只传 exit 帧。
+
+`SandboxObserved` 和退出 `OutputFrame` 的 `stage/reason` 是可选的向后兼容扩展（字段各为 7、8），不改变当前 minor。只传 `api.md` §3 的安全枚举，不传 `CommandResult.error`；Control Plane 丢弃未知诊断，Sandbox 上报继续按 Node/generation 校验，Exec 流继续按所属 Node/Sandbox 校验。
 
 ## Tunnel：反向拨号的字节流
 

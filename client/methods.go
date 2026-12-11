@@ -474,6 +474,25 @@ func (c *Client) GetSandbox(ctx context.Context, id, waitFor string) (*Sandbox, 
 	return &out, err
 }
 
+// GetSandboxUsage reads the latest runtime sample attributed to the Sandbox's
+// current Node and generation. Unavailable measurements are nil, not zero.
+func (c *Client) GetSandboxUsage(ctx context.Context, id string) (*SandboxUsage, error) {
+	var out SandboxUsage
+	err := c.do(ctx, http.MethodGet, "/api/v1/sandboxes/"+url.PathEscape(id)+"/usage", nil, nil, &out, "")
+	if err != nil {
+		return &out, err
+	}
+	// An empty result is still a list; a Server that sent null must not make
+	// callers distinguish two spellings of "nothing missing".
+	if out.GPUs == nil {
+		out.GPUs = []SandboxGPUUsage{}
+	}
+	if out.Unavailable == nil {
+		out.Unavailable = []string{}
+	}
+	return &out, nil
+}
+
 // DeleteSandbox deletes a Sandbox and cancels its running Execs.
 func (c *Client) DeleteSandbox(ctx context.Context, id string) (*Sandbox, error) {
 	return c.sandboxAction(ctx, id, "")

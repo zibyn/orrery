@@ -23,6 +23,8 @@ type Config struct {
 	EnrollmentPacketTTL time.Duration
 	DefaultGPUQuota     int32
 	DefaultSandboxQuota int32
+	// DefaultSandboxDisk is the creation default and request ceiling; 0 is unlimited.
+	DefaultSandboxDisk int64
 	// PlatformSnapshots are the deployment's platform images (defaults.md,
 	// ORRERY_PLATFORM_SNAPSHOTS). The Control Plane imports them at startup.
 	PlatformSnapshots []PlatformSnapshot
@@ -196,6 +198,12 @@ func ConfigFromEnv() (Config, error) {
 	}
 	if cfg.DefaultSandboxQuota, err = envInt32("ORRERY_DEFAULT_SANDBOX_QUOTA", 0); err != nil {
 		return Config{}, err
+	}
+	if cfg.DefaultSandboxDisk, err = envInt64("ORRERY_SANDBOX_DISK", 0); err != nil {
+		return Config{}, err
+	}
+	if cfg.DefaultSandboxDisk < 0 {
+		return Config{}, fmt.Errorf("ORRERY_SANDBOX_DISK must be non-negative")
 	}
 	if cfg.ExecLogCap, err = envInt64("ORRERY_EXEC_LOG_CAP", 16<<20); err != nil {
 		return Config{}, err

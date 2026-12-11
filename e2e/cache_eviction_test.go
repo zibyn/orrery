@@ -28,6 +28,7 @@ func TestCacheEviction(t *testing.T) {
 	state, dataRoot := enrollAgent(t, admin, nodeName)
 	first := startAgent(t, state, dataRoot)
 	waitForNodeReady(t, admin, nodeName)
+	node := findNode(t, admin, nodeName)
 
 	cli := newCLIRunner(t, admin)
 	name := fmt.Sprintf("evict-%d", suffix)
@@ -85,6 +86,44 @@ func TestCacheEviction(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+	// Eviction and admission explain pressure through the same observation.
+	status, data := call(t, http.MethodGet, "/api/v1/capacity", admin, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /capacity: %d %s", status, data)
+	}
+	var capacity struct {
+		Items []struct {
+			NodeID string `json:"node_id"`
+			Disk   struct {
+				Regions []struct {
+					Areas    []string `json:"areas"`
+					Limiting bool     `json:"limiting"`
+				} `json:"regions"`
+			} `json:"disk"`
+		} `json:"items"`
+	}
+	mustJSON(t, data, &capacity)
+	limited := false
+	for _, item := range capacity.Items {
+		if item.NodeID != node.ID {
+			continue
+		}
+		for _, region := range item.Disk.Regions {
+			if region.Limiting && len(region.Areas) > 0 {
+				limited = true
+			}
+		}
+	}
+	if !limited {
+		t.Fatalf("capacity does not explain the eviction watermark: %s", data)
+	}
+	waiting := createSandbox(t, admin, map[string]any{"cpu": 0.1, "memory": 64 << 20})
+	defer deleteSandbox(t, admin, waiting.ID)
+	queued := getSandbox(t, admin, waiting.ID)
+	if queued.State != "pending" || queued.NodeID != nil || queued.BlockedBy == nil || !strings.HasPrefix(*queued.BlockedBy, "waiting for disk space: ") {
+		t.Fatalf("new Sandbox must queue behind disk pressure: %+v", queued)
+	}
+
 	// The mounted version still reads (from the page cache or a re-fetch).
 	if got, _, code := execInSandbox(t, admin, a.ID, "cat", "/resources/data/payload.txt"); code != 0 || got != content {
 		t.Fatalf("read after eviction = %q code %d", got, code)

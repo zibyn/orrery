@@ -39,6 +39,8 @@ const (
 // holds the per-Sandbox directories and Supervisor records.
 type Runtime struct {
 	dataRoot string
+	// diskUsage is the host filesystem boundary used by observations and eviction.
+	diskUsage func(string) (device, free, total uint64, err error)
 	// nodeID is this Agent's Node identity. Every Runtime instance carries it
 	// as orrery.node so two Agents sharing a containerd never touch each
 	// other's containers (runtime.md §8).
@@ -113,6 +115,7 @@ type Runtime struct {
 func newRuntime(provider, dataRoot, nodeID string) *Runtime {
 	return &Runtime{
 		dataRoot:       dataRoot,
+		diskUsage:      diskUsage,
 		nodeID:         nodeID,
 		provider:       provider,
 		execs:          make(map[string]struct{}),
@@ -273,6 +276,12 @@ func (r *Runtime) prepareSandboxHost(id uuid.UUID, cmd *createSandboxSpec) (runD
 	// be gone; see sandboxPins.
 	pins := sandboxPins{ImageDigest: cmd.imageDigest}
 	if err := writeSandboxPins(sandboxPath(r.dataRoot, id), pins); err != nil {
+		return "", err
+	}
+	// Usage sampling attributes the Node's batched GPU readings to Sandboxes
+	// through the persisted allocation, the same record Local Create already
+	// writes for StartExec (ticket 04).
+	if err := writeSandboxGPUs(sandboxPath(r.dataRoot, id), cmd.gpuUUIDs); err != nil {
 		return "", err
 	}
 	// Any create or adopt counts as a use of the image for LRU eviction
@@ -489,6 +498,7 @@ type createSandboxSpec struct {
 	imageDigest string
 	cpu         float64
 	memory      int64
+	disk        int64
 	gpuUUIDs    []string
 	resources   []resourceMount
 	volumes     []volumeMount

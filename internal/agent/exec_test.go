@@ -7,15 +7,19 @@ import (
 	"errors"
 	"io/fs"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/websocket"
 	"google.golang.org/grpc/metadata"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/ptywire"
 	"github.com/zibyn/orrery/internal/supervisor"
 )
 
@@ -104,6 +108,72 @@ func TestStartExecReplaysFinishedRecord(t *testing.T) {
 			t.Fatal("record was not removed after the exit was acknowledged")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStartExecReplaysStartupDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	sandboxID, execID := uuid.New(), uuid.New()
+	dir := filepath.Join(sandboxRunPath(root, sandboxID), execID.String())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.WriteExit(dir, supervisor.Exit{Cause: "start_failed", Stage: "exec_start", Reason: "cwd_not_found", FinishedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	stream := &fakeExecOutput{ctx: t.Context(), exited: make(chan struct{})}
+	r := newTestRuntime(root, stream)
+	if err := (&containerdDriver{r: r}).startExec(t.Context(), &nodev1.StartExec{SandboxId: sandboxID.String(), ExecId: execID.String()}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stream.exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no replayed exit")
+	}
+	frame := stream.batches[len(stream.batches)-1].Frames[0]
+	if frame.Cause != "start_failed" || frame.Stage != "exec_start" || frame.Reason != "cwd_not_found" {
+		t.Fatalf("replayed terminal result = %v, want start_failed / exec_start / cwd_not_found", frame)
+	}
+}
+
+func TestPTYStartupResultOnlyExposesSafeEnums(t *testing.T) {
+	r := newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString())
+	sandboxID, execID := uuid.New(), uuid.New()
+	dir := filepath.Join(sandboxRunPath(r.dataRoot, sandboxID), execID.String())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Sandbox processes can forge records, including arbitrary extra fields.
+	raw := []byte(`{"cause":"/host/private/diagnostic-secret","stage":"/host/private/diagnostic-secret","reason":"diagnostic-secret","error":"diagnostic-secret"}`)
+	if err := os.WriteFile(filepath.Join(dir, "exit"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(r.tunnelMux())
+	defer srv.Close()
+	config, err := websocket.NewConfig("ws"+strings.TrimPrefix(srv.URL, "http")+"/sandboxes/"+sandboxID.String()+"/execs/"+execID.String()+"/pty", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Protocol = []string{"sandbox.v1"}
+	ws, err := websocket.DialConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if err := ws.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var frame ptywire.Frame
+	if err := ptywire.Codec.Receive(ws, &frame); err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(frame.Data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !frame.Text || result["cause"] != "start_failed" || result["stage"] != nil || result["reason"] != nil || result["error"] != nil || strings.Contains(string(frame.Data), "diagnostic-secret") || strings.Contains(string(frame.Data), "/host/private") {
+		t.Fatalf("unsafe PTY result: %s", frame.Data)
 	}
 }
 

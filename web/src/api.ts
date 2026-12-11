@@ -75,10 +75,16 @@ export type Sandbox = {
   runtime: 'container' | 'local'
   state: SandboxState
   cause: string | null
+  // Safe startup diagnostics (api.md §3); absent on old records and servers.
+  stage?: string | null
+  reason?: string | null
   node_id: string | null
   snapshot: string
   cpu: number
   memory: number
+  // Effective immutable disk hard ceiling in bytes; 0 is unlimited. Older
+  // servers omit the field, so it stays optional here.
+  disk?: number
   gpu?: { count: number; model?: string }
   idle_stop: number
   volumes?: SandboxVolume[]
@@ -93,6 +99,9 @@ export type CreateSandboxRequest = {
   snapshot?: string
   cpu: number
   memory: number
+  // Omit for the deployment default; 0 is unlimited only when that default is
+  // unlimited (api.md §3).
+  disk?: number
   gpu?: { count: number; model?: string }
   volumes?: SandboxVolume[]
   idle_stop?: number
@@ -193,6 +202,9 @@ export type ExecState = 'pending' | 'running' | 'canceling' | 'finished'
 
 export type ExecResult = {
   cause: string
+  // Safe diagnostic enums (api.md §3); absent when unconfirmed or old.
+  stage?: string | null
+  reason?: string | null
   exit_code?: number
   signal?: number
 }
@@ -210,6 +222,26 @@ export type Exec = {
   started_at: string | null
   finished_at: string | null
   deadline_at: string | null
+}
+
+// GET /sandboxes/{id}/usage (api.md §3). Every measurement may be null, which
+// means unknown, never zero; `freshness` is fresh, stale or unavailable.
+export type SandboxGPUUsage = {
+  uuid: string
+  utilization_percent: number | null
+  memory_used_bytes: number | null
+  memory_total_bytes: number | null
+}
+
+export type SandboxUsage = {
+  sampled_at: string | null
+  freshness: 'fresh' | 'stale' | 'unavailable'
+  cpu_cores: number | null
+  memory_bytes: number | null
+  memory_limit_bytes: number | null
+  gpus: SandboxGPUUsage[]
+  disk_bytes: number | null
+  unavailable: string[]
 }
 
 export type ExecOutputFrame = {

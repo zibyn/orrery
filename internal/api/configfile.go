@@ -41,6 +41,9 @@ type fileConfig struct {
 		DefaultGPU     int32 `yaml:"default_gpu"`
 		DefaultSandbox int32 `yaml:"default_sandbox"`
 	} `yaml:"quotas"`
+	Sandbox struct {
+		Disk int64 `yaml:"disk"`
+	} `yaml:"sandbox"`
 	Lifecycle struct {
 		PtyIdleSeconds   int64  `yaml:"pty_idle_seconds"`
 		IdleStopSeconds  int32  `yaml:"idle_stop_seconds"`
@@ -228,6 +231,13 @@ func (o envOverride) apply(f *fileConfig) error {
 		}
 		f.Quotas.DefaultSandbox = int32(n)
 	}
+	if v, ok := o.get("sandbox.disk", "ORRERY_SANDBOX_DISK"); ok {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("ORRERY_SANDBOX_DISK must be an integer")
+		}
+		f.Sandbox.Disk = n
+	}
 	if v, ok := o.get("lifecycle.pty_idle_seconds", "ORRERY_PTY_IDLE_SECONDS"); ok {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -363,6 +373,10 @@ func (f *fileConfig) toConfig(logger *slog.Logger) (Config, error) {
 	cfg.DatabaseURL = databaseURL
 	cfg.DefaultGPUQuota = f.Quotas.DefaultGPU
 	cfg.DefaultSandboxQuota = f.Quotas.DefaultSandbox
+	cfg.DefaultSandboxDisk = f.Sandbox.Disk
+	if cfg.DefaultSandboxDisk < 0 {
+		return Config{}, fmt.Errorf("sandbox.disk must be non-negative")
+	}
 	cfg.PtyIdleSeconds = f.Lifecycle.PtyIdleSeconds
 	cfg.IdleStopSeconds = f.Lifecycle.IdleStopSeconds
 	cfg.BuildCPU = f.Builds.CPU

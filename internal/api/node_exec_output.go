@@ -80,11 +80,15 @@ func (n *nodeService) ExecOutput(stream nodev1.Node_ExecOutputServer) error {
 			}
 		}
 		if exit != nil {
-			cause := ExecCause(exit.Cause)
+			cause := exit.Cause
 			if cause == "" {
-				cause = ExecExited
+				cause = string(ExecExited)
 			}
-			if err := finishExec(ctx, n.s.q, execID, cause, exit.ExitCode, exit.Signal); err != nil {
+			result := supervisor.SanitizeExit(supervisor.Exit{Cause: cause, Stage: exit.Stage, Reason: exit.Reason})
+			if _, err := n.s.q.FinishExec(ctx, store.FinishExecParams{
+				ID: execID, Cause: &result.Cause, ExitCode: exit.ExitCode, Signal: exit.Signal,
+				Stage: result.Stage, Reason: result.Reason,
+			}); err != nil {
 				n.s.log.Error("finish Exec", "exec_id", execID, "error", err)
 				return status.Error(codes.Internal, "store result")
 			}

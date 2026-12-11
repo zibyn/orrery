@@ -184,7 +184,7 @@ const cancelExec = `-- name: CancelExec :one
 UPDATE execs
 SET cancel_requested_at = COALESCE(cancel_requested_at, now())
 WHERE id = $1 AND finished_at IS NULL
-RETURNING id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct
+RETURNING id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct, stage, reason
 `
 
 func (q *Queries) CancelExec(ctx context.Context, id uuid.UUID) (Exec, error) {
@@ -213,6 +213,8 @@ func (q *Queries) CancelExec(ctx context.Context, id uuid.UUID) (Exec, error) {
 		&i.IdempotencyKey,
 		&i.State,
 		&i.SecretEnvCt,
+		&i.Stage,
+		&i.Reason,
 	)
 	return i, err
 }
@@ -385,6 +387,19 @@ SELECT count(*)::bigint FROM allocations WHERE node_id = $1
 // a stopped one only prefers it and does not block (api.md §3).
 func (q *Queries) CountNodeNonTerminalSandboxes(ctx context.Context, nodeID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countNodeNonTerminalSandboxes, nodeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countQueuedAdmissions = `-- name: CountQueuedAdmissions :one
+SELECT count(*)::bigint FROM admission_requests WHERE ended_at IS NULL
+`
+
+// CountQueuedAdmissions is the platform queue depth: one open request per
+// Sandbox waiting to be placed (api.md §3, /metrics).
+func (q *Queries) CountQueuedAdmissions(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedAdmissions)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -585,7 +600,7 @@ INSERT INTO sandboxes (
     id, owner_id, kind, name, labels, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, idle_stop_seconds, generation, secret_env_ct
 ) VALUES ($1, $2, 'build', $3, '{}', 'running', 'pending', $4, $5, $6, 0, 0, 1, $7)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 type CreateBuildSandboxParams struct {
@@ -646,6 +661,9 @@ func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandbox
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -720,7 +738,7 @@ INSERT INTO execs (
     id, sandbox_id, argv, env, cwd, stdin, timeout_seconds, generation, idempotency_key, pty,
     secret_env_ct
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct
+RETURNING id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct, stage, reason
 `
 
 type CreateExecParams struct {
@@ -776,6 +794,8 @@ func (q *Queries) CreateExec(ctx context.Context, arg CreateExecParams) (Exec, e
 		&i.IdempotencyKey,
 		&i.State,
 		&i.SecretEnvCt,
+		&i.Stage,
+		&i.Reason,
 	)
 	return i, err
 }
@@ -1124,9 +1144,9 @@ INSERT INTO sandboxes (
     id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
     idempotency_key, secret_env_ct, egress_mode, egress_allow,
-    links_from, links_ports
-) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+    links_from, links_ports, disk
+) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17, $18)
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 type CreateSandboxParams struct {
@@ -1147,6 +1167,7 @@ type CreateSandboxParams struct {
 	EgressAllow     []string
 	LinksFrom       []uuid.UUID
 	LinksPorts      []int32
+	Disk            int64
 }
 
 // Sandboxes
@@ -1169,6 +1190,7 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		arg.EgressAllow,
 		arg.LinksFrom,
 		arg.LinksPorts,
+		arg.Disk,
 	)
 	var i Sandbox
 	err := row.Scan(
@@ -1205,6 +1227,9 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -1634,7 +1659,7 @@ UPDATE sandboxes
 SET desired_state = 'deleted', state = 'deleting', deleted_at = now(),
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state <> 'deleted'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -1674,6 +1699,9 @@ func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, err
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -2026,7 +2054,8 @@ func (q *Queries) FindPublishObjectOwner(ctx context.Context, arg FindPublishObj
 
 const finishExec = `-- name: FinishExec :execrows
 UPDATE execs
-SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL
+SET finished_at = now(), cause = $2, exit_code = $3, signal = $4, secret_env_ct = NULL,
+    stage = NULLIF($5::text, ''), reason = NULLIF($6::text, '')
 WHERE id = $1 AND finished_at IS NULL
 `
 
@@ -2035,6 +2064,8 @@ type FinishExecParams struct {
 	Cause    *string
 	ExitCode *int32
 	Signal   *int32
+	Stage    string
+	Reason   string
 }
 
 func (q *Queries) FinishExec(ctx context.Context, arg FinishExecParams) (int64, error) {
@@ -2043,6 +2074,8 @@ func (q *Queries) FinishExec(ctx context.Context, arg FinishExecParams) (int64, 
 		arg.Cause,
 		arg.ExitCode,
 		arg.Signal,
+		arg.Stage,
+		arg.Reason,
 	)
 	if err != nil {
 		return 0, err
@@ -2181,7 +2214,7 @@ func (q *Queries) GetEnrollmentPacket(ctx context.Context, id uuid.UUID) (Enroll
 }
 
 const getExec = `-- name: GetExec :one
-SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct FROM execs WHERE id = $1
+SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct, stage, reason FROM execs WHERE id = $1
 `
 
 func (q *Queries) GetExec(ctx context.Context, id uuid.UUID) (Exec, error) {
@@ -2210,12 +2243,14 @@ func (q *Queries) GetExec(ctx context.Context, id uuid.UUID) (Exec, error) {
 		&i.IdempotencyKey,
 		&i.State,
 		&i.SecretEnvCt,
+		&i.Stage,
+		&i.Reason,
 	)
 	return i, err
 }
 
 const getExecByIdempotencyKey = `-- name: GetExecByIdempotencyKey :one
-SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct FROM execs WHERE sandbox_id = $1 AND idempotency_key = $2
+SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct, stage, reason FROM execs WHERE sandbox_id = $1 AND idempotency_key = $2
 `
 
 type GetExecByIdempotencyKeyParams struct {
@@ -2249,12 +2284,14 @@ func (q *Queries) GetExecByIdempotencyKey(ctx context.Context, arg GetExecByIdem
 		&i.IdempotencyKey,
 		&i.State,
 		&i.SecretEnvCt,
+		&i.Stage,
+		&i.Reason,
 	)
 	return i, err
 }
 
 const getExecWithNode = `-- name: GetExecWithNode :one
-SELECT e.id, e.sandbox_id, e.argv, e.env, e.cwd, e.stdin, e.pty, e.timeout_seconds, e.accepted_at, e.started_at, e.cancel_requested_at, e.deadline_at, e.finished_at, e.cause, e.exit_code, e.signal, e.log_truncated, e.stored_seq, e.generation, e.idempotency_key, e.state, e.secret_env_ct, s.node_id AS sandbox_node_id
+SELECT e.id, e.sandbox_id, e.argv, e.env, e.cwd, e.stdin, e.pty, e.timeout_seconds, e.accepted_at, e.started_at, e.cancel_requested_at, e.deadline_at, e.finished_at, e.cause, e.exit_code, e.signal, e.log_truncated, e.stored_seq, e.generation, e.idempotency_key, e.state, e.secret_env_ct, e.stage, e.reason, s.node_id AS sandbox_node_id
 FROM execs e
 JOIN sandboxes s ON s.id = e.sandbox_id
 WHERE e.id = $1
@@ -2291,6 +2328,8 @@ func (q *Queries) GetExecWithNode(ctx context.Context, id uuid.UUID) (GetExecWit
 		&i.Exec.IdempotencyKey,
 		&i.Exec.State,
 		&i.Exec.SecretEnvCt,
+		&i.Exec.Stage,
+		&i.Exec.Reason,
 		&i.SandboxNodeID,
 	)
 	return i, err
@@ -2700,7 +2739,7 @@ func (q *Queries) GetResourceVersionByVolumePublishIdempotencyKey(ctx context.Co
 }
 
 const getSandbox = `-- name: GetSandbox :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
 `
 
 func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -2740,12 +2779,15 @@ func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error)
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
 
 const getSandboxByIdempotencyKey = `-- name: GetSandboxByIdempotencyKey :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
 WHERE owner_id = $1 AND kind = 'user' AND idempotency_key = $2 AND state <> 'deleted'
 `
 
@@ -2791,12 +2833,15 @@ func (q *Queries) GetSandboxByIdempotencyKey(ctx context.Context, arg GetSandbox
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
 
 const getSandboxIncludingDeleted = `-- name: GetSandboxIncludingDeleted :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes WHERE id = $1
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1
 `
 
 // GetSandboxIncludingDeleted does not filter kind: a build Exec's log is
@@ -2838,6 +2883,9 @@ func (q *Queries) GetSandboxIncludingDeleted(ctx context.Context, id uuid.UUID) 
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -3415,7 +3463,7 @@ func (q *Queries) InsertResourceVersionObject(ctx context.Context, arg InsertRes
 }
 
 const listActiveExecs = `-- name: ListActiveExecs :many
-SELECT e.id, e.sandbox_id, e.argv, e.env, e.cwd, e.stdin, e.pty, e.timeout_seconds, e.accepted_at, e.started_at, e.cancel_requested_at, e.deadline_at, e.finished_at, e.cause, e.exit_code, e.signal, e.log_truncated, e.stored_seq, e.generation, e.idempotency_key, e.state, e.secret_env_ct, s.node_id AS sandbox_node_id, s.owner_id AS sandbox_owner_id,
+SELECT e.id, e.sandbox_id, e.argv, e.env, e.cwd, e.stdin, e.pty, e.timeout_seconds, e.accepted_at, e.started_at, e.cancel_requested_at, e.deadline_at, e.finished_at, e.cause, e.exit_code, e.signal, e.log_truncated, e.stored_seq, e.generation, e.idempotency_key, e.state, e.secret_env_ct, e.stage, e.reason, s.node_id AS sandbox_node_id, s.owner_id AS sandbox_owner_id,
        s.secret_env_ct AS sandbox_secret_env_ct,
        s.state AS sandbox_state, s.desired_state AS sandbox_desired_state
 FROM execs e
@@ -3465,6 +3513,8 @@ func (q *Queries) ListActiveExecs(ctx context.Context) ([]ListActiveExecsRow, er
 			&i.Exec.IdempotencyKey,
 			&i.Exec.State,
 			&i.Exec.SecretEnvCt,
+			&i.Exec.Stage,
+			&i.Exec.Reason,
 			&i.SandboxNodeID,
 			&i.SandboxOwnerID,
 			&i.SandboxSecretEnvCt,
@@ -3607,7 +3657,7 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 }
 
 const listBuildRuns = `-- name: ListBuildRuns :many
-SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key,
+SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk,
        e.id AS exec_id, e.accepted_at AS exec_accepted_at,
        e.started_at AS exec_started_at, e.deadline_at AS exec_deadline_at,
        e.cancel_requested_at AS exec_cancel_requested_at,
@@ -3695,6 +3745,9 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 			&i.Sandbox.CommitRequested,
 			&i.Sandbox.CommitDone,
 			&i.Sandbox.CommitIdempotencyKey,
+			&i.Sandbox.Stage,
+			&i.Sandbox.Reason,
+			&i.Sandbox.Disk,
 			&i.ExecID,
 			&i.ExecAcceptedAt,
 			&i.ExecStartedAt,
@@ -3870,7 +3923,7 @@ func (q *Queries) ListExecOutputChunks(ctx context.Context, arg ListExecOutputCh
 }
 
 const listExecs = `-- name: ListExecs :many
-SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct FROM execs
+SELECT id, sandbox_id, argv, env, cwd, stdin, pty, timeout_seconds, accepted_at, started_at, cancel_requested_at, deadline_at, finished_at, cause, exit_code, signal, log_truncated, stored_seq, generation, idempotency_key, state, secret_env_ct, stage, reason FROM execs
 WHERE sandbox_id = $1
   AND ($2::uuid IS NULL OR id > $2)
 ORDER BY id
@@ -3915,6 +3968,8 @@ func (q *Queries) ListExecs(ctx context.Context, arg ListExecsParams) ([]Exec, e
 			&i.IdempotencyKey,
 			&i.State,
 			&i.SecretEnvCt,
+			&i.Stage,
+			&i.Reason,
 		); err != nil {
 			return nil, err
 		}
@@ -4080,7 +4135,7 @@ func (q *Queries) ListGarbageGenerations(ctx context.Context, limit int32) ([]Ge
 }
 
 const listIdleSandboxes = `-- name: ListIdleSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
 WHERE kind = 'user' AND state = 'ready' AND desired_state = 'running' AND idle_stop_seconds > 0
 ORDER BY id
 `
@@ -4130,6 +4185,9 @@ func (q *Queries) ListIdleSandboxes(ctx context.Context) ([]Sandbox, error) {
 			&i.CommitRequested,
 			&i.CommitDone,
 			&i.CommitIdempotencyKey,
+			&i.Stage,
+			&i.Reason,
+			&i.Disk,
 		); err != nil {
 			return nil, err
 		}
@@ -4448,7 +4506,7 @@ func (q *Queries) ListNodes(ctx context.Context, arg ListNodesParams) ([]Node, e
 }
 
 const listOpenAdmissionRequests = `-- name: ListOpenAdmissionRequests :many
-SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key
+SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk
 FROM admission_requests a
 JOIN sandboxes s ON s.id = a.sandbox_id
 WHERE a.ended_at IS NULL
@@ -4512,6 +4570,9 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 			&i.Sandbox.CommitRequested,
 			&i.Sandbox.CommitDone,
 			&i.Sandbox.CommitIdempotencyKey,
+			&i.Sandbox.Stage,
+			&i.Sandbox.Reason,
+			&i.Sandbox.Disk,
 		); err != nil {
 			return nil, err
 		}
@@ -4632,7 +4693,7 @@ func (q *Queries) ListPendingVolumePublishes(ctx context.Context, limit int32) (
 
 const listReconcilableSandboxes = `-- name: ListReconcilableSandboxes :many
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
 WHERE kind = 'user'
   AND (state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
        -- A failed Sandbox can still hold a Runtime; the stop
@@ -4688,6 +4749,9 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 			&i.CommitRequested,
 			&i.CommitDone,
 			&i.CommitIdempotencyKey,
+			&i.Stage,
+			&i.Reason,
+			&i.Disk,
 		); err != nil {
 			return nil, err
 		}
@@ -5046,7 +5110,7 @@ func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 }
 
 const listSandboxes = `-- name: ListSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
 WHERE owner_id = $1
   AND kind = 'user'
   AND state <> 'deleted'
@@ -5124,6 +5188,9 @@ func (q *Queries) ListSandboxes(ctx context.Context, arg ListSandboxesParams) ([
 			&i.CommitRequested,
 			&i.CommitDone,
 			&i.CommitIdempotencyKey,
+			&i.Stage,
+			&i.Reason,
+			&i.Disk,
 		); err != nil {
 			return nil, err
 		}
@@ -5577,7 +5644,7 @@ func (q *Queries) LockExecStoredSeq(ctx context.Context, id uuid.UUID) (int64, e
 
 const lockGenerationSandbox = `-- name: LockGenerationSandbox :one
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key FROM sandboxes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1 FOR UPDATE
 `
 
 // Generations (Volumes, node-protocol.md "Generation 提交").
@@ -5620,6 +5687,9 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -5918,7 +5988,10 @@ func (q *Queries) MarkSandboxDeleted(ctx context.Context, id uuid.UUID) (int64, 
 
 const markSandboxFailed = `-- name: MarkSandboxFailed :execrows
 UPDATE sandboxes
-SET state = 'failed', cause = $3, conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now()
+SET state = 'failed', cause = CASE WHEN state = 'failed' THEN cause ELSE $3 END,
+    conditions = NULL, desired_state = 'stopped', address = NULL, updated_at = now(),
+    stage = CASE WHEN state = 'failed' THEN stage ELSE NULLIF($4::text, '') END,
+    reason = CASE WHEN state = 'failed' THEN reason ELSE NULLIF($5::text, '') END
 WHERE id = $1 AND generation = $2 AND state <> 'deleted'
 `
 
@@ -5926,10 +5999,20 @@ type MarkSandboxFailedParams struct {
 	ID         uuid.UUID
 	Generation int64
 	Cause      *string
+	Stage      string
+	Reason     string
 }
 
+// Preserve the first failure while matching retries so runtime release can
+// recover if the Control Plane stopped between the result and cleanup.
 func (q *Queries) MarkSandboxFailed(ctx context.Context, arg MarkSandboxFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markSandboxFailed, arg.ID, arg.Generation, arg.Cause)
+	result, err := q.db.Exec(ctx, markSandboxFailed,
+		arg.ID,
+		arg.Generation,
+		arg.Cause,
+		arg.Stage,
+		arg.Reason,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -5939,7 +6022,7 @@ func (q *Queries) MarkSandboxFailed(ctx context.Context, arg MarkSandboxFailedPa
 const markSandboxReady = `-- name: MarkSandboxReady :execrows
 
 UPDATE sandboxes
-SET state = 'ready', cause = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
+SET state = 'ready', cause = NULL, stage = NULL, reason = NULL, conditions = NULL, last_activity_at = now(), updated_at = now()
 WHERE id = $1 AND generation = $2 AND desired_state = 'running'
   AND state IN ('pending', 'provisioning')
 `
@@ -6452,7 +6535,7 @@ SET commit_requested = commit_requested + 1,
 WHERE id = $1 AND state = 'ready'
   AND ($2::text IS NULL
        OR commit_idempotency_key IS DISTINCT FROM $2::text)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 type RequestSandboxCommitParams struct {
@@ -6500,6 +6583,9 @@ func (q *Queries) RequestSandboxCommit(ctx context.Context, arg RequestSandboxCo
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -7027,10 +7113,10 @@ func (q *Queries) StartLegacyDirs(ctx context.Context, sandboxID uuid.UUID) erro
 
 const startSandbox = `-- name: StartSandbox :one
 UPDATE sandboxes
-SET desired_state = 'running', state = 'pending', cause = NULL, address = NULL,
+SET desired_state = 'running', state = 'pending', cause = NULL, stage = NULL, reason = NULL, address = NULL,
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state = 'stopped'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -7070,6 +7156,9 @@ func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, erro
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }
@@ -7079,7 +7168,7 @@ UPDATE sandboxes
 SET desired_state = 'stopped', state = 'stopping',
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state IN ('pending', 'provisioning', 'ready')
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
 `
 
 func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -7119,6 +7208,9 @@ func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error
 		&i.CommitRequested,
 		&i.CommitDone,
 		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
 	)
 	return i, err
 }

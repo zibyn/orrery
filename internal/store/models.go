@@ -104,6 +104,8 @@ type Exec struct {
 	IdempotencyKey    *string
 	State             *string
 	SecretEnvCt       []byte
+	Stage             *string
+	Reason            *string
 }
 
 type ExecLogChunk struct {
@@ -259,6 +261,9 @@ type Sandbox struct {
 	CommitRequested      int64
 	CommitDone           int64
 	CommitIdempotencyKey *string
+	Stage                *string
+	Reason               *string
+	Disk                 int64
 }
 
 type SandboxResource struct {

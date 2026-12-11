@@ -209,6 +209,110 @@ func TestSandboxCreateWaitsForReady(t *testing.T) {
 	}
 }
 
+func TestSandboxCreatePassesDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want any
+	}{
+		{name: "omitted", args: map[string]any{"name": "one"}, want: nil},
+		{name: "zero is unlimited", args: map[string]any{"name": "one", "disk": 0}, want: float64(0)},
+		{name: "finite bytes", args: map[string]any{"name": "one", "disk": 4 << 20}, want: float64(4 << 20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := fakeAPI(t)
+			var sent map[string]any
+			api.handle("POST", "/api/v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
+				sent = map[string]any{}
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				writeJSON(w, http.StatusCreated, map[string]any{"id": "sb-1", "name": "one", "runtime": "container", "state": "pending"})
+			})
+			api.handle("GET", "/api/v1/sandboxes/sb-1", func(w http.ResponseWriter, r *http.Request) {
+				body := map[string]any{"id": "sb-1", "name": "one", "runtime": "container", "state": "ready"}
+				if tc.want != nil {
+					body["disk"] = tc.want
+				}
+				writeJSON(w, http.StatusOK, body)
+			})
+			cs := connect(t, clientAPI(api))
+			body := structured(t, callTool(t, cs, "sandbox_create", tc.args))
+			got, present := sent["disk"]
+			if tc.want == nil {
+				if present {
+					t.Fatalf("omitted disk was sent as %v", got)
+				}
+			} else if !present || got != tc.want {
+				t.Fatalf("disk = %v (present %v), want %v", got, present, tc.want)
+			}
+			if tc.want != nil && body["disk"] != tc.want {
+				t.Fatalf("effective disk = %v, want %v", body["disk"], tc.want)
+			}
+		})
+	}
+}
+
+func TestSandboxUsageTool(t *testing.T) {
+	api := fakeAPI(t)
+	api.handle("GET", "/api/v1/sandboxes/sb-1/usage", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"sampled_at": "2026-01-01T00:00:00Z", "freshness": "fresh",
+			"cpu_cores": 0.5, "memory_bytes": 64 << 20, "memory_limit_bytes": 128 << 20,
+			"gpus": []any{map[string]any{
+				"uuid": "GPU-1", "utilization_percent": 25,
+				"memory_used_bytes": 1 << 30, "memory_total_bytes": 40 << 30,
+			}},
+			"disk_bytes": 4 << 20, "unavailable": []string{},
+		})
+	})
+	cs := connect(t, clientAPI(api))
+	body := structured(t, callTool(t, cs, "sandbox_usage", map[string]any{"sandbox_id": "sb-1"}))
+	if body["freshness"] != "fresh" || body["disk_bytes"] != float64(4<<20) || body["cpu_cores"] != 0.5 {
+		t.Fatalf("usage = %#v", body)
+	}
+	gpus, _ := body["gpus"].([]any)
+	if len(gpus) != 1 || gpus[0].(map[string]any)["uuid"] != "GPU-1" {
+		t.Fatalf("gpus = %#v", body["gpus"])
+	}
+}
+
+func TestSandboxUsageToolKeepsUnknownNull(t *testing.T) {
+	api := fakeAPI(t)
+	api.handle("GET", "/api/v1/sandboxes/sb-1/usage", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"sampled_at": nil, "freshness": "unavailable",
+			"cpu_cores": nil, "memory_bytes": nil, "memory_limit_bytes": nil,
+			"gpus": []any{}, "disk_bytes": nil,
+			"unavailable": []string{"cpu", "memory", "memory_limit", "gpu", "disk"},
+		})
+	})
+	cs := connect(t, clientAPI(api))
+	body := structured(t, callTool(t, cs, "sandbox_usage", map[string]any{"sandbox_id": "sb-1"}))
+	if body["freshness"] != "unavailable" || body["disk_bytes"] != nil || body["cpu_cores"] != nil {
+		t.Fatalf("unknown usage = %#v", body)
+	}
+}
+
+func TestExecResultExposesDiagnostics(t *testing.T) {
+	api := fakeAPI(t)
+	api.handle("POST", "/api/v1/sandboxes/sb-1/execs", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusCreated, execJSON("exec-1", "running", nil))
+	})
+	api.handle("GET", "/api/v1/execs/exec-1/output", frameHandler(nil))
+	api.handle("GET", "/api/v1/execs/exec-1", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, execJSON("exec-1", "finished", map[string]any{
+			"cause": "start_failed", "stage": "exec_start", "reason": "command_not_found",
+		}))
+	})
+	cs := connect(t, clientAPI(api))
+	body := structured(t, callTool(t, cs, "exec_run", map[string]any{
+		"sandbox_id": "sb-1", "command": "not-a-command", "wait_seconds": 10,
+	}))
+	result, _ := body["result"].(map[string]any)
+	if result["stage"] != "exec_start" || result["reason"] != "command_not_found" {
+		t.Fatalf("result = %#v", body["result"])
+	}
+}
+
 func TestSandboxCommitWaitsForCommitted(t *testing.T) {
 	api := fakeAPI(t)
 	var posted bool
