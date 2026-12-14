@@ -285,6 +285,18 @@ func TestVolumeHeldByOneSandbox(t *testing.T) {
 	a.createSandbox(mountReq{w.ID, "/data"}).want(t, http.StatusNotFound)
 }
 
+// A read-only Volume mounted by a running Sandbox is not deleted: its mount
+// would fail the Sandbox's next start. Once the Sandbox stops, the delete
+// succeeds.
+func TestReadOnlyVolumeDeleteWhileMounted(t *testing.T) {
+	a := newVolumeAPI(t)
+	v := a.createVolumeMode("shared", "ro")
+	sb := want[sandboxDTO](t, a.createSandbox(mountReq{v.ID, "/data"}), http.StatusCreated)
+	a.do(http.MethodDelete, "/volumes/"+v.ID, nil).want(t, http.StatusConflict)
+	a.stop(sb.ID)
+	a.do(http.MethodDelete, "/volumes/"+v.ID, nil).want(t, http.StatusAccepted)
+}
+
 // commitVolume records m as the Volume's new head, as a Volume commit would.
 func (a *volumeAPI) commitVolume(volumeID string, m generation.Manifest) uuid.UUID {
 	a.t.Helper()

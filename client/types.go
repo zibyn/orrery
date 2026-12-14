@@ -216,10 +216,11 @@ type VolumeList struct {
 }
 
 // SandboxVolume mounts a Volume (id, or name in a request) at an absolute
-// Path in a Sandbox.
+// Path in a Sandbox. Mode is "rw" or "ro" in a response.
 type SandboxVolume struct {
 	Volume string `json:"volume"`
 	Path   string `json:"path"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 // Snapshot is a named image with versions.

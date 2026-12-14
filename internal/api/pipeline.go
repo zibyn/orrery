@@ -51,7 +51,6 @@ var constraintProblems = map[string]constraintProblem{
 	"sandbox_volumes_held": {"conflict", "another Sandbox holds the Volume"},
 	"volumes_owner_name":   {"conflict", "a Volume with that name already exists"},
 	"snapshots_owner_name": {"conflict", "a Snapshot with that name already exists"},
-	"resources_owner_name": {"conflict", "a Resource with that name already exists"},
 }
 
 // writeConstraintProblem writes the problem for a known unique-constraint

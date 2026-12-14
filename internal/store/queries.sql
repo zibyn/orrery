@@ -1323,12 +1323,19 @@ SELECT * FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE;
 SELECT * FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE;
 
 -- MarkVolumeDeleted runs after LockVolume, so the hold check sees every
--- committed create and start.
+-- committed create and start. A read-only mount never holds, so a live
+-- Sandbox also blocks the delete while it is in a running state.
 -- name: MarkVolumeDeleted :execrows
 UPDATE volumes v
 SET state = 'deleted', deleted_at = now(), updated_at = now()
 WHERE v.id = $1 AND v.state = 'ready'
-  AND NOT EXISTS (SELECT 1 FROM sandbox_volumes sv WHERE sv.volume_id = v.id AND sv.held);
+  AND NOT EXISTS (
+    SELECT 1
+    FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.volume_id = v.id
+      AND (sv.held OR s.state IN ('pending', 'provisioning', 'ready', 'stopping'))
+  );
 
 -- name: PurgeVolumeIdempotencyKeys :exec
 UPDATE volumes SET idempotency_key = NULL

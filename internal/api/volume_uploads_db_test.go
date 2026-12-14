@@ -4,11 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zibyn/orrery/internal/manifest"
+	"github.com/zibyn/orrery/internal/objectstore"
 )
 
 // uploadVolumeFile opens an upload for one file, marks its object uploaded and
@@ -36,7 +39,9 @@ func (a *volumeAPI) uploadVolumeFile(volumeID, path, content string) string {
 func TestVolumeUploadCommitsANewHead(t *testing.T) {
 	a := newVolumeAPI(t)
 	v := a.createVolume("data")
+	before := time.Now()
 	head := a.uploadVolumeFile(v.ID, "a.txt", "hello")
+	after := time.Now()
 
 	got := want[volumeDTO](t, a.do(http.MethodGet, "/volumes/"+v.ID, nil), http.StatusOK)
 	if got.HeadGenerationID == nil || *got.HeadGenerationID != head {
@@ -52,6 +57,10 @@ func TestVolumeUploadCommitsANewHead(t *testing.T) {
 	if len(tree.Entries) != 1 || tree.Entries[0].Path != "a.txt" || tree.Entries[0].Type != manifest.TypeFile ||
 		tree.Entries[0].Mode != 0o644 || tree.Entries[0].UID != 0 || tree.Entries[0].GID != 0 {
 		t.Fatalf("manifest entries = %+v", tree.Entries)
+	}
+	// The entry's mtime is the commit time (spec: Decisions).
+	if mtime := tree.Entries[0].Mtime; mtime < before.UnixNano() || mtime > after.UnixNano() {
+		t.Fatalf("mtime = %d, want the commit time in [%d, %d]", mtime, before.UnixNano(), after.UnixNano())
 	}
 }
 
@@ -87,6 +96,10 @@ func TestVolumeUploadConflicts(t *testing.T) {
 	})
 	a.uploadVolumeFile(v.ID, "c.txt", "two")
 	a.commitUpload(v.ID, stale.UploadID).want(t, http.StatusConflict)
+	// A refused commit leaves no Generation manifest behind.
+	if _, err := a.store.GetGeneration(a.ctx, a.user.String(), stale.UploadID); !errors.Is(err, objectstore.ErrNotFound) {
+		t.Fatalf("a refused commit left a Generation manifest: %v", err)
+	}
 
 	// base_generation_id absent while the Volume has a head is a mismatch.
 	digest := a.store.putContent(a.user, []byte("y"))
@@ -296,8 +309,11 @@ func TestVolumeUploadDownloads(t *testing.T) {
 	if len(got.URLs) != 1 || !strings.Contains(got.URLs[0], digest) {
 		t.Fatalf("downloads = %+v", got)
 	}
+	// An object stored in the CAS but not referenced by the head manifest is
+	// not downloadable: the check is the manifest, not object existence.
+	unreferenced := a.store.putContent(a.user, []byte("unreferenced"))
 	a.do(http.MethodPost, "/volumes/"+v.ID+"/files/downloads",
-		map[string]any{"sha256": []string{strings.Repeat("0", 64)}}).want(t, http.StatusBadRequest)
+		map[string]any{"sha256": []string{unreferenced}}).want(t, http.StatusBadRequest)
 }
 
 type urlsResponse struct {
