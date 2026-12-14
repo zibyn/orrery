@@ -111,15 +111,10 @@ func (r *reconciler) pushMeshPeers(nodes []store.Node) {
 			members = append(members, n)
 		}
 	}
-	if r.meshSent == nil {
-		r.meshSent = map[uuid.UUID]string{}
-	}
-	forgetOthers(r.meshSent, members)
-	for _, n := range members {
+	r.pushFullSet("mesh-peers", members, 0, func(n store.Node) *nodev1.ControlMessage {
 		msg := &nodev1.MeshPeers{Peers: meshPeers(n, members)}
-		r.pushSet(r.meshSent, n.ID, "mesh-peers",
-			&nodev1.ControlMessage{Message: &nodev1.ControlMessage_MeshPeers{MeshPeers: msg}})
-	}
+		return &nodev1.ControlMessage{Message: &nodev1.ControlMessage_MeshPeers{MeshPeers: msg}}
+	})
 }
 
 // meshMatrix is the in-memory connectivity matrix (runtime.md §15). It is

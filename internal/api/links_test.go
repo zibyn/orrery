@@ -33,7 +33,7 @@ func TestCreateSandboxCommandFlagsAnAccessTarget(t *testing.T) {
 
 // runtime.md §15: a consumer may go to an Endpoint's Node, or to a Node with
 // a live Mesh path to every placed peer's Node; no placed peer leaves it free.
-func TestLinkPlaceable(t *testing.T) {
+func TestPlacementReachable(t *testing.T) {
 	a, b, c, d := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	// Paths: a-b, b-c. None to d.
 	live := func(x, y uuid.UUID) bool {
@@ -55,8 +55,8 @@ func TestLinkPlaceable(t *testing.T) {
 		{"a source's Node with a path to the other", []uuid.UUID{a, b}, a, true},
 		{"a source's Node without a path to the other", []uuid.UUID{a, c}, a, false},
 	} {
-		if got := linkPlaceable(tt.sources, tt.node, live); got != tt.want {
-			t.Errorf("%s: linkPlaceable = %v, want %v", tt.name, got, tt.want)
+		if got := placementReachable(tt.sources, tt.node, live); got != tt.want {
+			t.Errorf("%s: placementReachable = %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }
@@ -120,8 +120,8 @@ func TestPushSandboxLinks(t *testing.T) {
 		t.Fatal("an Agent older than minor 5 was sent SandboxLinks")
 	}
 	r.pushSandboxLinks(nil, nil)
-	if len(r.linksSent) != 0 {
-		t.Fatalf("a deleted Node's last set is still remembered: %v", r.linksSent)
+	if len(r.sent["sandbox-links"]) != 0 {
+		t.Fatalf("a deleted Node's last set is still remembered: %v", r.sent["sandbox-links"])
 	}
 }
 
@@ -202,7 +202,7 @@ func TestServiceAccessEdges(t *testing.T) {
 		Ports: []uint32{5432, 5433},
 	}}
 
-	a.s.reconcile.sandboxLinks(a.ctx)
+	a.s.reconcile.syncServiceNetwork(a.ctx)
 	links, targets := serviceMessage(conn)
 	if !proto.Equal(&nodev1.SandboxLinks{Links: links}, &nodev1.SandboxLinks{Links: wantEdge}) {
 		t.Fatalf("Access Edges = %v, want %v", links, wantEdge)
@@ -225,19 +225,19 @@ func TestServiceAccessEdges(t *testing.T) {
 
 	// A ready flip removes the edge; turning it back on restores it.
 	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": false}).want(t, http.StatusOK)
-	a.s.reconcile.sandboxLinks(a.ctx)
+	a.s.reconcile.syncServiceNetwork(a.ctx)
 	if links, _ := serviceMessage(conn); len(links) != 0 {
 		t.Fatalf("Access Edges after ready false = %v, want none", links)
 	}
 	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
-	a.s.reconcile.sandboxLinks(a.ctx)
+	a.s.reconcile.syncServiceNetwork(a.ctx)
 	if links, _ := serviceMessage(conn); !proto.Equal(&nodev1.SandboxLinks{Links: links}, &nodev1.SandboxLinks{Links: wantEdge}) {
 		t.Fatalf("Access Edges after ready true = %v, want %v", links, wantEdge)
 	}
 
 	// Unbinding removes it too; the unbound Sandbox never had one.
 	a.do(http.MethodDelete, "/sandboxes/"+consumer.ID+"/bindings/"+svc.ID, nil).want(t, http.StatusAccepted)
-	a.s.reconcile.sandboxLinks(a.ctx)
+	a.s.reconcile.syncServiceNetwork(a.ctx)
 	if links, _ := serviceMessage(conn); len(links) != 0 {
 		t.Fatalf("Access Edges after unbind = %v, want none", links)
 	}
@@ -321,10 +321,10 @@ func TestDynamicEndpoints(t *testing.T) {
 		}
 		return services[0]
 	}
-	endpointAddresses := func(service *nodev1.SandboxService) map[string]string {
-		out := map[string]string{}
+	endpointAddresses := func(service *nodev1.SandboxService) []string {
+		var out []string
 		for _, ep := range service.GetEndpoints() {
-			out[ep.EndpointId] = ep.Address
+			out = append(out, ep.Address)
 		}
 		return out
 	}
@@ -350,7 +350,7 @@ func TestDynamicEndpoints(t *testing.T) {
 	if got := edgeAddresses(links); len(got) != 1 || got[first.ID] != "10.213.0.2" {
 		t.Fatalf("edges after ready = %v", got)
 	}
-	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[first.ID] != "10.213.0.2" {
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[0] != "10.213.0.2" {
 		t.Fatalf("DNS endpoints after ready = %v", got)
 	}
 
@@ -362,7 +362,7 @@ func TestDynamicEndpoints(t *testing.T) {
 	if got := edgeAddresses(links); len(got) != 2 || got[second.ID] != "10.213.0.4" {
 		t.Fatalf("edges after a second Endpoint = %v", got)
 	}
-	if got := endpointAddresses(oneService(services)); len(got) != 2 || got[second.ID] != "10.213.0.4" {
+	if got := endpointAddresses(oneService(services)); len(got) != 2 || !slices.Contains(got, "10.213.0.2") || !slices.Contains(got, "10.213.0.4") {
 		t.Fatalf("DNS endpoints after a second Endpoint = %v", got)
 	}
 
@@ -373,7 +373,7 @@ func TestDynamicEndpoints(t *testing.T) {
 	if got := edgeAddresses(links); len(got) != 1 || got[second.ID] == "" {
 		t.Fatalf("edges after removing an Endpoint = %v", got)
 	}
-	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[second.ID] == "" {
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[0] != "10.213.0.4" {
 		t.Fatalf("DNS endpoints after removing an Endpoint = %v", got)
 	}
 
@@ -406,7 +406,7 @@ func TestDynamicEndpoints(t *testing.T) {
 	if got := edgeAddresses(links); len(got) != 1 || got[second.ID] != "10.213.0.9" {
 		t.Fatalf("edges after restart and re-ready = %v", got)
 	}
-	if got := endpointAddresses(oneService(services)); got[second.ID] != "10.213.0.9" {
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[0] != "10.213.0.9" {
 		t.Fatalf("DNS endpoints after restart and re-ready = %v", got)
 	}
 
@@ -429,7 +429,7 @@ func TestDynamicEndpoints(t *testing.T) {
 	if !servicesSeen {
 		t.Fatal("the consumer's Node was not sent Services after the move")
 	}
-	if got := endpointAddresses(oneService(services)); got[second.ID] != "10.213.1.9" {
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[0] != "10.213.1.9" {
 		t.Fatalf("DNS endpoints after the move = %v", got)
 	}
 

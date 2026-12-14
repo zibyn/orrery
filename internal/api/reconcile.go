@@ -29,12 +29,8 @@ type reconciler struct {
 	s    *Server
 	hub  *nodeHub
 	wake chan struct{}
-	// linksSent is each Node's last SandboxLinks command id (links.go).
-	linksSent map[uuid.UUID]string
-	// servicesSent is each Node's last Services command id (services_dns.go).
-	servicesSent map[uuid.UUID]string
-	// meshSent is each Node's last MeshPeers command id (mesh.go).
-	meshSent map[uuid.UUID]string
+	// sent is each Node's last full-set command id, keyed by message kind.
+	sent map[string]map[uuid.UUID]string
 }
 
 func newReconciler(s *Server) *reconciler {
@@ -132,7 +128,7 @@ func (r *reconciler) once(ctx context.Context) {
 	r.builds(ctx)
 	r.execs(ctx)
 	r.idle(ctx)
-	r.sandboxLinks(ctx)
+	r.syncServiceNetwork(ctx)
 	r.meshPeerSets(ctx)
 	// Admission is last so its writes commit with the sweep and its own
 	// capacity arithmetic sees everything this tick already released.
@@ -145,6 +141,36 @@ func (r *reconciler) once(ctx context.Context) {
 	if err := tx.Commit(ctx); err != nil && ctx.Err() == nil {
 		r.s.log.Warn("reconcile: commit sweep", "error", err)
 	}
+}
+
+// syncServiceNetwork pushes the whole Service network to each Node: compiled
+// SandboxLinks Access Edges, SandboxAccessTarget marks for running Endpoints,
+// and the Services set (api.md §3, node-protocol.md).
+func (r *reconciler) syncServiceNetwork(ctx context.Context) {
+	// The flag is persistent: it is set the first time a Sandbox becomes an
+	// Endpoint and never cleared (api.md §3, schema.md).
+	if _, err := r.s.q.MarkSandboxLinkTargets(ctx); err != nil {
+		r.s.log.Warn("reconcile: mark link targets", "error", err)
+		return
+	}
+	access, err := r.s.q.ListServiceAccessEnds(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list service access edges", "error", err)
+		return
+	}
+	nodes, err := r.s.q.ListAllNodes(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list nodes for service network", "error", err)
+		return
+	}
+	services, err := r.s.q.ListNodeServices(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list node services", "error", err)
+		return
+	}
+	r.pushSandboxLinks(nodes, access)
+	r.pushSandboxAccessTargets(ctx, nodes)
+	r.pushServices(nodes, services)
 }
 
 // execs derives StartExec and CancelExec from the unavoidable truth of the

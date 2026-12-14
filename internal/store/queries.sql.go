@@ -3396,38 +3396,6 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 	return items, nil
 }
 
-const listBindingEndpointNodes = `-- name: ListBindingEndpointNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM sandbox_bindings b
-JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
-JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
-JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-WHERE b.sandbox_id = $1 AND t.state = 'ready' AND t.node_id IS NOT NULL
-`
-
-// ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
-// the Services a Sandbox consumes: the consumer is placed on the same Node or
-// a Mesh-reachable one (runtime.md §15).
-func (q *Queries) ListBindingEndpointNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listBindingEndpointNodes, sandboxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var node_id uuid.UUID
-		if err := rows.Scan(&node_id); err != nil {
-			return nil, err
-		}
-		items = append(items, node_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listBuildRuns = `-- name: ListBuildRuns :many
 SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target,
        e.id AS exec_id, e.accepted_at AS exec_accepted_at,
@@ -3611,38 +3579,6 @@ func (q *Queries) ListDeletedSnapshots(ctx context.Context, limit int32) ([]Snap
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listEndpointConsumerNodes = `-- name: ListEndpointConsumerNodes :many
-SELECT DISTINCT c.node_id::uuid AS node_id
-FROM service_endpoints e
-JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
-JOIN sandbox_bindings b ON b.service_id = sv.id
-JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
-WHERE e.sandbox_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL
-`
-
-// ListEndpointConsumerNodes is the distinct Nodes of the ready consumers
-// bound to any Service a Sandbox is an Endpoint of: the Endpoint is placed on
-// the same Node or a Mesh-reachable one (runtime.md §15).
-func (q *Queries) ListEndpointConsumerNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listEndpointConsumerNodes, sandboxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var node_id uuid.UUID
-		if err := rows.Scan(&node_id); err != nil {
-			return nil, err
-		}
-		items = append(items, node_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -4023,8 +3959,7 @@ func (q *Queries) ListNodeGPUs(ctx context.Context, nodeID uuid.UUID) ([]Gpu, er
 }
 
 const listNodeServices = `-- name: ListNodeServices :many
-SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
-       sv.name, sv.ports,
+SELECT c.node_id::uuid AS node_id, sv.owner_id, sv.name,
        e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
        COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
                 ARRAY[]::text[])::text[] AS consumer_addresses
@@ -4034,16 +3969,14 @@ JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
 JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
 LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
 LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
-ORDER BY c.node_id, sv.id, e.sandbox_id
+GROUP BY c.node_id, sv.owner_id, sv.name, e.sandbox_id, t.address
+ORDER BY c.node_id, sv.owner_id, sv.name, e.sandbox_id
 `
 
 type ListNodeServicesRow struct {
 	NodeID            uuid.UUID
-	ServiceID         uuid.UUID
 	OwnerID           uuid.UUID
 	Name              string
-	Ports             []int32
 	EndpointID        uuid.UUID
 	Address           string
 	ConsumerAddresses []string
@@ -4053,6 +3986,7 @@ type ListNodeServicesRow struct {
 // Binding whose Sandbox runs on that Node, with every ready Endpoint
 // (node-protocol.md). A Service with no ready Endpoint still has one row,
 // with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+// endpoint_id is only a local dedupe key and is not sent on the wire. The
 // consumer addresses are distinct per (Node, Service): the resolver only
 // answers them, so two Bindings cannot multiply the endpoint rows or the
 // pushed A records (api.md §3).
@@ -4067,10 +4001,8 @@ func (q *Queries) ListNodeServices(ctx context.Context) ([]ListNodeServicesRow, 
 		var i ListNodeServicesRow
 		if err := rows.Scan(
 			&i.NodeID,
-			&i.ServiceID,
 			&i.OwnerID,
 			&i.Name,
-			&i.Ports,
 			&i.EndpointID,
 			&i.Address,
 			&i.ConsumerAddresses,
@@ -4398,6 +4330,52 @@ func (q *Queries) ListSandboxGPUs(ctx context.Context, sandboxID uuid.UUID) ([]s
 	return items, nil
 }
 
+const listSandboxServicePeerNodes = `-- name: ListSandboxServicePeerNodes :many
+WITH target AS (
+    SELECT $1::uuid AS sandbox_id
+), peers AS (
+    SELECT e.sandbox_id AS peer_id
+    FROM target t
+    JOIN sandbox_bindings b ON b.sandbox_id = t.sandbox_id
+    JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+    JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+    UNION ALL
+    SELECT b.sandbox_id AS peer_id
+    FROM target t
+    JOIN service_endpoints e ON e.sandbox_id = t.sandbox_id
+    JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
+    JOIN sandbox_bindings b ON b.service_id = sv.id
+)
+SELECT DISTINCT peer.node_id::uuid AS node_id
+FROM peers
+JOIN sandboxes peer ON peer.id = peers.peer_id
+WHERE peer.deleted_at IS NULL AND peer.state = 'ready' AND peer.node_id IS NOT NULL
+`
+
+// ListSandboxServicePeerNodes is the distinct Nodes of a Sandbox's placed
+// Service peers: the ready Endpoints of the Services it consumes, and the
+// ready consumers of the Services it serves. A peer must be ready and placed;
+// a deleted Service or Sandbox contributes none (api.md §3, runtime.md §15).
+func (q *Queries) ListSandboxServicePeerNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSandboxServicePeerNodes, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxVolumeMounts = `-- name: ListSandboxVolumeMounts :many
 SELECT sv.volume_id, sv.path, v.name, v.head_generation_id, sv.mode, sv.generation_id
 FROM sandbox_volumes sv JOIN volumes v ON v.id = sv.volume_id
@@ -4706,49 +4684,40 @@ func (q *Queries) ListServiceEndpoints(ctx context.Context, serviceID uuid.UUID)
 	return items, nil
 }
 
-const listServiceReadyConsumerNodes = `-- name: ListServiceReadyConsumerNodes :many
-SELECT DISTINCT c.node_id::uuid AS node_id
-FROM sandbox_bindings b
-JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
-WHERE b.service_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL
+const listServicePeerNodes = `-- name: ListServicePeerNodes :many
+WITH service AS (
+    SELECT sv.id AS service_id,
+           $1::boolean AS peers_endpoints
+    FROM services sv
+    WHERE sv.id = $2::uuid AND sv.deleted_at IS NULL
+), peers AS (
+    SELECT e.sandbox_id AS peer_id
+    FROM service s
+    JOIN service_endpoints e ON e.service_id = s.service_id AND e.ready
+    WHERE s.peers_endpoints
+    UNION ALL
+    SELECT b.sandbox_id AS peer_id
+    FROM service s
+    JOIN sandbox_bindings b ON b.service_id = s.service_id
+    WHERE NOT s.peers_endpoints
+)
+SELECT DISTINCT peer.node_id::uuid AS node_id
+FROM peers
+JOIN sandboxes peer ON peer.id = peers.peer_id
+WHERE peer.deleted_at IS NULL AND peer.state = 'ready' AND peer.node_id IS NOT NULL
 `
 
-// ListServiceReadyConsumerNodes is the distinct Nodes of a Service's placed
-// consumers: an Endpoint added while placed needs the same Node or a live
-// Mesh path to each (api.md §3, runtime.md §15).
-func (q *Queries) ListServiceReadyConsumerNodes(ctx context.Context, serviceID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listServiceReadyConsumerNodes, serviceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var node_id uuid.UUID
-		if err := rows.Scan(&node_id); err != nil {
-			return nil, err
-		}
-		items = append(items, node_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type ListServicePeerNodesParams struct {
+	PeersEndpoints bool
+	ServiceID      uuid.UUID
 }
 
-const listServiceReadyEndpointNodes = `-- name: ListServiceReadyEndpointNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM service_endpoints e
-JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-WHERE e.service_id = $1 AND e.ready AND t.state = 'ready' AND t.node_id IS NOT NULL
-`
-
-// ListServiceReadyEndpointNodes is the distinct Nodes of a Service's ready
-// Endpoints that are themselves ready and placed: a Binding added by a placed
-// consumer needs the same Node or a live Mesh path to each (api.md §3,
-// runtime.md §15).
-func (q *Queries) ListServiceReadyEndpointNodes(ctx context.Context, serviceID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listServiceReadyEndpointNodes, serviceID)
+// ListServicePeerNodes is the distinct Nodes of one side of a Service: its
+// ready placed Endpoints when peers_endpoints is true, or its ready placed
+// consumers otherwise. A placed participant on the other side needs the same
+// Node or a live Mesh path to each (api.md §3, runtime.md §15).
+func (q *Queries) ListServicePeerNodes(ctx context.Context, arg ListServicePeerNodesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listServicePeerNodes, arg.PeersEndpoints, arg.ServiceID)
 	if err != nil {
 		return nil, err
 	}
@@ -6219,16 +6188,16 @@ func (q *Queries) ReusableVolumeUpload(ctx context.Context, arg ReusableVolumeUp
 	return i, err
 }
 
-const sandboxNeedsServiceDNS = `-- name: SandboxNeedsServiceDNS :one
+const sandboxNeedsServiceNetwork = `-- name: SandboxNeedsServiceNetwork :one
 SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
     OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1)
 `
 
-// SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
+// SandboxNeedsServiceNetwork reports whether a Sandbox has a Binding or is an
 // Endpoint, which limits its placement to Nodes that enforce both service_dns
 // and sandbox_links (api.md §3).
-func (q *Queries) SandboxNeedsServiceDNS(ctx context.Context, sandboxID uuid.UUID) (*bool, error) {
-	row := q.db.QueryRow(ctx, sandboxNeedsServiceDNS, sandboxID)
+func (q *Queries) SandboxNeedsServiceNetwork(ctx context.Context, sandboxID uuid.UUID) (*bool, error) {
+	row := q.db.QueryRow(ctx, sandboxNeedsServiceNetwork, sandboxID)
 	var column_1 *bool
 	err := row.Scan(&column_1)
 	return column_1, err
