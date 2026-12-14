@@ -23,10 +23,36 @@ const (
 	maxServicePorts     = 16
 	maxServiceEndpoints = 16
 	maxSandboxBindings  = 16
+	maxServiceNameLen   = 63
+	minServicePort      = 1
+	maxServicePort      = 65535
 )
 
-// An RFC 1123 label: lowercase alphanumerics and interior hyphens, at most 63
-// characters, never starting or ending with a hyphen.
+// Audit actions for Service, Endpoint and Binding mutations (api.md §3).
+const (
+	auditServiceCreate         = "service.create"
+	auditServiceDelete         = "service.delete"
+	auditServiceEndpointCreate = "service.endpoint.create"
+	auditServiceEndpointReady  = "service.endpoint.ready"
+	auditServiceEndpointDelete = "service.endpoint.delete"
+	auditSandboxBindingCreate  = "sandbox.binding.create"
+	auditSandboxBindingDelete  = "sandbox.binding.delete"
+)
+
+// serviceAuditActions is the complete set of Audit actions api.md §3 lists
+// for Service, Endpoint and Binding mutations.
+var serviceAuditActions = []string{
+	auditServiceCreate,
+	auditServiceDelete,
+	auditServiceEndpointCreate,
+	auditServiceEndpointReady,
+	auditServiceEndpointDelete,
+	auditSandboxBindingCreate,
+	auditSandboxBindingDelete,
+}
+
+// An RFC 1123 label: lowercase alphanumerics and interior hyphens, at most
+// maxServiceNameLen characters, never starting or ending with a hyphen.
 var serviceNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 type createServiceRequest struct {
@@ -84,7 +110,7 @@ type sandboxBindingList struct {
 }
 
 func validServiceName(name string) bool {
-	return len(name) <= 63 && serviceNamePattern.MatchString(name)
+	return len(name) <= maxServiceNameLen && serviceNamePattern.MatchString(name)
 }
 
 func servicePortsProblem(ports []int32) (code, detail string) {
@@ -92,11 +118,11 @@ func servicePortsProblem(ports []int32) (code, detail string) {
 		return "invalid_request", "ports must list at least one port"
 	}
 	if len(ports) > maxServicePorts {
-		return "invalid_request", "a Service has at most 16 ports"
+		return "invalid_request", fmt.Sprintf("a Service has at most %d ports", maxServicePorts)
 	}
 	for _, port := range ports {
-		if port < 1 || port > 65535 {
-			return "invalid_request", "each port must be between 1 and 65535"
+		if port < minServicePort || port > maxServicePort {
+			return "invalid_request", fmt.Sprintf("each port must be between %d and %d", minServicePort, maxServicePort)
 		}
 	}
 	return "", ""
@@ -125,7 +151,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	if !validServiceName(req.Name) {
-		writeProblem(w, "invalid_request", "name must be an RFC 1123 label of at most 63 characters")
+		writeProblem(w, "invalid_request", fmt.Sprintf("name must be an RFC 1123 label of at most %d characters", maxServiceNameLen))
 		return
 	}
 	if code, detail := servicePortsProblem(req.Ports); code != "" {
@@ -161,7 +187,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	if count >= maxServicesPerOwner {
-		writeProblem(w, "quota_exceeded", "an owner may hold at most 32 Services")
+		writeProblem(w, "quota_exceeded", fmt.Sprintf("an owner may hold at most %d Services", maxServicesPerOwner))
 		return
 	}
 	svc, err := q.CreateService(ctx, store.CreateServiceParams{
@@ -187,7 +213,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request, p *
 		s.internal(w, "commit Service", err)
 		return
 	}
-	s.audit(ctx, p, "service.create", "service", svc.ID.String(), map[string]any{"name": svc.Name})
+	s.audit(ctx, p, auditServiceCreate, "service", svc.ID.String(), map[string]any{"name": svc.Name})
 	writeJSON(w, http.StatusCreated, s.serviceToDTO(ctx, svc))
 }
 
@@ -306,7 +332,7 @@ func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request, p *
 		s.internal(w, "commit Service deletion", err)
 		return
 	}
-	s.audit(ctx, p, "service.delete", "service", svc.ID.String(), nil)
+	s.audit(ctx, p, auditServiceDelete, "service", svc.ID.String(), nil)
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.serviceToDTO(ctx, deleted))
 }
@@ -381,7 +407,7 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if count >= maxServiceEndpoints {
-		writeProblem(w, "invalid_request", "a Service has at most 16 Endpoints")
+		writeProblem(w, "invalid_request", fmt.Sprintf("a Service has at most %d Endpoints", maxServiceEndpoints))
 		return
 	}
 	if _, err := q.CreateServiceEndpoint(ctx, store.CreateServiceEndpointParams{ServiceID: svc.ID, SandboxID: sandboxID}); err != nil {
@@ -392,7 +418,7 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		s.internal(w, "commit Endpoint", err)
 		return
 	}
-	s.audit(ctx, p, "service.endpoint.create", "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
+	s.audit(ctx, p, auditServiceEndpointCreate, "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
 	s.changed(ctx)
 	writeJSON(w, http.StatusCreated, s.serviceToDTO(ctx, svc))
 }
@@ -457,7 +483,7 @@ func (s *Server) handleSetServiceEndpointReady(w http.ResponseWriter, r *http.Re
 		s.internal(w, "set Endpoint ready", err)
 		return
 	}
-	s.audit(ctx, p, "service.endpoint.ready", "service", svc.ID.String(),
+	s.audit(ctx, p, auditServiceEndpointReady, "service", svc.ID.String(),
 		map[string]any{"sandbox_id": sandboxID.String(), "ready": req.Ready})
 	s.changed(ctx)
 	writeJSON(w, http.StatusOK, s.serviceToDTO(ctx, svc))
@@ -483,7 +509,7 @@ func (s *Server) handleDeleteServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		writeProblem(w, "not_found", "no such Endpoint")
 		return
 	}
-	s.audit(ctx, p, "service.endpoint.delete", "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
+	s.audit(ctx, p, auditServiceEndpointDelete, "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.serviceToDTO(ctx, svc))
 }
@@ -570,7 +596,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if count >= maxSandboxBindings {
-		writeProblem(w, "invalid_request", "a Sandbox has at most 16 Bindings")
+		writeProblem(w, "invalid_request", fmt.Sprintf("a Sandbox has at most %d Bindings", maxSandboxBindings))
 		return
 	}
 	if _, err := q.CreateSandboxBinding(ctx, store.CreateSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID}); err != nil {
@@ -593,7 +619,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		s.internal(w, "commit Binding", err)
 		return
 	}
-	s.audit(ctx, p, "sandbox.binding.create", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
+	s.audit(ctx, p, auditSandboxBindingCreate, "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
 	s.changed(ctx)
 	writeJSON(w, http.StatusCreated, bindingToDTO(consumer.ID, svc))
 }
@@ -664,7 +690,7 @@ func (s *Server) handleDeleteSandboxBinding(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, "not_found", "no such Binding")
 		return
 	}
-	s.audit(ctx, p, "sandbox.binding.delete", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
+	s.audit(ctx, p, auditSandboxBindingDelete, "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, bindingToDTO(consumer.ID, svc))
 }
@@ -687,7 +713,7 @@ func (r *reconciler) clearUnreadyEndpoints(ctx context.Context) {
 		return
 	}
 	for _, row := range rows {
-		r.s.auditAs(ctx, nil, nil, "service.endpoint.ready", "service", row.ServiceID.String(),
+		r.s.auditAs(ctx, nil, nil, auditServiceEndpointReady, "service", row.ServiceID.String(),
 			map[string]any{"sandbox_id": row.SandboxID.String(), "ready": false})
 	}
 }

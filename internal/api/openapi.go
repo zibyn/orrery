@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -618,16 +619,16 @@ func schemas() map[string]any {
 			"properties": map[string]any{
 				"id":                map[string]any{"type": "string", "format": "uuid"},
 				"name":              map[string]any{"type": "string", "description": "An RFC 1123 label, unique among the owner's undeleted Services and fixed at creation."},
-				"ports":             map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "description": "Non-empty and fixed at creation; the whole authorisation a Binding grants."},
+				"ports":             map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": minServicePort, "maximum": maxServicePort}, "description": "Non-empty and fixed at creation; the whole authorisation a Binding grants."},
 				"allowed_consumers": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "When non-empty, only these same-owner Sandboxes may Bind; empty allows any same-owner Sandbox."},
-				"endpoints":         map[string]any{"type": "array", "items": schemaRef("ServiceEndpoint")},
+				"endpoints":         map[string]any{"type": "array", "maxItems": maxServiceEndpoints, "items": schemaRef("ServiceEndpoint")},
 			},
 		},
 		"ServiceList": map[string]any{
 			"type":     "object",
 			"required": []string{"items", "next_cursor"},
 			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("Service")},
+				"items":       map[string]any{"type": "array", "maxItems": maxServicesPerOwner, "items": schemaRef("Service")},
 				"next_cursor": nullableString,
 			},
 		},
@@ -635,8 +636,8 @@ func schemas() map[string]any {
 			"type":     "object",
 			"required": []string{"name", "ports"},
 			"properties": map[string]any{
-				"name":              map[string]any{"type": "string", "description": "An RFC 1123 label, at most 63 characters."},
-				"ports":             map[string]any{"type": "array", "maxItems": maxServicePorts, "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}},
+				"name":              map[string]any{"type": "string", "description": fmt.Sprintf("An RFC 1123 label, at most %d characters.", maxServiceNameLen)},
+				"ports":             map[string]any{"type": "array", "maxItems": maxServicePorts, "items": map[string]any{"type": "integer", "minimum": minServicePort, "maximum": maxServicePort}},
 				"allowed_consumers": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "Optional same-owner Sandbox ids; empty allows any same-owner Sandbox."},
 			},
 		},
@@ -661,14 +662,14 @@ func schemas() map[string]any {
 				"sandbox_id":   map[string]any{"type": "string", "format": "uuid"},
 				"service_id":   map[string]any{"type": "string", "format": "uuid"},
 				"service_name": map[string]any{"type": "string"},
-				"ports":        map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "description": "The Service's ports: a Binding stores no ports."},
+				"ports":        map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": minServicePort, "maximum": maxServicePort}, "description": "The Service's ports: a Binding stores no ports."},
 			},
 		},
 		"SandboxBindingList": map[string]any{
 			"type":     "object",
 			"required": []string{"items", "next_cursor"},
 			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("SandboxBinding")},
+				"items":       map[string]any{"type": "array", "maxItems": maxSandboxBindings, "items": schemaRef("SandboxBinding")},
 				"next_cursor": nullableString,
 			},
 		},
