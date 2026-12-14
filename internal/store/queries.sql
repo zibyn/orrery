@@ -215,6 +215,10 @@ WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 UPDATE snapshots SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
+-- name: PurgeServiceIdempotencyKeys :exec
+UPDATE services SET idempotency_key = NULL
+WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
+
 -- Enrollment packets and nodes
 
 -- name: CreateEnrollmentPacket :one
@@ -317,42 +321,63 @@ WHERE used_at IS NOT NULL OR expires_at < now();
 INSERT INTO sandboxes (
     id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
-    idempotency_key, secret_env_ct, egress_mode, egress_allow,
-    links_from, links_ports, disk
-) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17, $18)
+    idempotency_key, secret_env_ct, egress_mode, egress_allow, disk
+) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
 RETURNING *;
 
--- ListSandboxLinkEnds is every Sandbox Link whose target is addressed, with
--- the Node of each end: the rows each Node's SandboxLinks is cut from
--- (node-protocol.md). A source that is not running, or deleted, has an empty
--- address, so the target's inbound chain still ends in a drop (api.md §3).
--- name: ListSandboxLinkEnds :many
-SELECT t.id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
-       src.id::uuid AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
-       t.links_ports
-FROM sandboxes t
-CROSS JOIN LATERAL unnest(t.links_from) AS src(id)
-LEFT JOIN sandboxes s ON s.id = src.id AND s.deleted_at IS NULL
-WHERE t.deleted_at IS NULL AND t.address IS NOT NULL AND t.node_id IS NOT NULL
-ORDER BY t.id, src.id;
-
--- ListLinkSourceNodes is the distinct Nodes of a Sandbox's placed Link
--- sources; a pending source does not constrain placement (api.md §3).
--- name: ListLinkSourceNodes :many
-SELECT DISTINCT s.node_id::uuid AS node_id
-FROM sandboxes t
-JOIN sandboxes s ON s.id = ANY (t.links_from)
-WHERE t.id = $1 AND s.deleted_at IS NULL AND s.node_id IS NOT NULL
-  AND s.state NOT IN ('pending', 'failed', 'deleted');
-
--- ListLinkTargetNodes is the distinct Nodes of the placed Link targets that
--- list a Sandbox as a source: a source placed after its target needs a Mesh
--- path to it as much as the reverse (api.md §3).
--- name: ListLinkTargetNodes :many
+-- ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
+-- the Services a Sandbox consumes: the consumer is placed on the same Node or
+-- a Mesh-reachable one (runtime.md §15).
+-- name: ListBindingEndpointNodes :many
 SELECT DISTINCT t.node_id::uuid AS node_id
-FROM sandboxes t
-WHERE sqlc.arg(source_id)::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AND t.node_id IS NOT NULL
-  AND t.state NOT IN ('pending', 'failed', 'deleted');
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE b.sandbox_id = $1 AND t.state = 'ready' AND t.node_id IS NOT NULL;
+
+-- ListEndpointConsumerNodes is the distinct Nodes of the ready consumers
+-- bound to any Service a Sandbox is an Endpoint of: the Endpoint is placed on
+-- the same Node or a Mesh-reachable one (runtime.md §15).
+-- name: ListEndpointConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
+JOIN sandbox_bindings b ON b.service_id = sv.id
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE e.sandbox_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+
+-- ListServiceAccessEnds compiles every (Binding, ready endpoint) into an
+-- Access Edge: target=endpoint, source=consumer, ports=Service.ports
+-- (api.md §3, runtime.md §13). A consumer that is not running, or deleted,
+-- has an empty source address; the endpoint keeps its inbound drop chain.
+-- name: ListServiceAccessEnds :many
+SELECT e.sandbox_id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
+       b.sandbox_id AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
+       sv.ports
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+LEFT JOIN sandboxes s ON s.id = b.sandbox_id AND s.deleted_at IS NULL
+WHERE t.address IS NOT NULL AND t.node_id IS NOT NULL
+ORDER BY e.sandbox_id, b.sandbox_id;
+
+-- MarkSandboxLinkTargets sets the persistent link_target flag the first time
+-- a Sandbox becomes a Service Endpoint; it is never cleared (schema.md). The
+-- distinct set keeps the sweep off a repeated full scan of service_endpoints.
+-- name: MarkSandboxLinkTargets :execrows
+UPDATE sandboxes s SET link_target = true
+FROM (SELECT DISTINCT sandbox_id FROM service_endpoints) e
+WHERE s.id = e.sandbox_id AND NOT s.link_target;
+
+-- ListSandboxAccessTargets names the running Endpoints an Agent must mark
+-- with SandboxAccessTarget; CreateSandbox.link_target covers the rest
+-- (node-protocol.md).
+-- name: ListSandboxAccessTargets :many
+SELECT id, node_id FROM sandboxes
+WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
+ORDER BY id;
 
 -- CreateBuildSandbox is the internal row that carries a Snapshot build's
 -- Allocation and Exec (schema.md). It has no Volume and no
@@ -1373,6 +1398,181 @@ FOR SHARE OF v;
 
 
 
+
+-- Sandbox Services (api.md §3 "Sandbox Service").
+
+-- name: CreateService :one
+INSERT INTO services (id, owner_id, name, ports, allowed_consumers, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: GetService :one
+SELECT * FROM services WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: GetServiceByIdempotencyKey :one
+SELECT * FROM services
+WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
+
+-- LockService serializes Endpoint creation so two requests cannot both pass
+-- the per-Service Endpoint limit.
+-- name: LockService :one
+SELECT * FROM services WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
+
+-- LockSandbox takes a Sandbox's row lock so concurrent Binding creates for it
+-- serialize their count and insert.
+-- name: LockSandbox :one
+SELECT * FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
+
+-- name: ListServices :many
+SELECT * FROM services
+WHERE owner_id = sqlc.arg('owner_id')
+  AND deleted_at IS NULL
+  AND (sqlc.narg('after')::uuid IS NULL OR id > sqlc.narg('after'))
+ORDER BY id
+LIMIT sqlc.arg('limit');
+
+-- name: CountServices :one
+SELECT count(*)::bigint FROM services WHERE owner_id = $1 AND deleted_at IS NULL;
+
+-- MarkServiceDeleted tombstones the Service and frees its name at once; the
+-- handler removes its Endpoint and Binding rows in the same transaction.
+-- name: MarkServiceDeleted :one
+UPDATE services SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING *;
+
+-- PurgeServiceTombstones removes a Service tombstone a day after deletion.
+-- The handler removed its Endpoint and Binding rows with the deletion, and a
+-- Service owns no external object (api.md §3, schema.md).
+-- name: PurgeServiceTombstones :exec
+DELETE FROM services WHERE deleted_at IS NOT NULL AND deleted_at < now() - interval '24 hours';
+
+-- name: DeleteServiceEndpoints :exec
+DELETE FROM service_endpoints WHERE service_id = $1;
+
+-- name: DeleteServiceBindings :exec
+DELETE FROM sandbox_bindings WHERE service_id = $1;
+
+-- Endpoints.
+
+-- name: CreateServiceEndpoint :one
+INSERT INTO service_endpoints (service_id, sandbox_id)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: GetServiceEndpoint :one
+SELECT * FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2;
+
+-- ListServiceEndpoints carries the Sandbox's current state and address for
+-- the Service response (api.md §3).
+-- name: ListServiceEndpoints :many
+SELECT e.service_id, e.sandbox_id, e.ready, s.state AS state, COALESCE(s.address, '')::text AS address
+FROM service_endpoints e
+JOIN sandboxes s ON s.id = e.sandbox_id
+WHERE e.service_id = $1
+ORDER BY e.sandbox_id;
+
+-- ListServiceReadyEndpointNodes is the distinct Nodes of a Service's ready
+-- Endpoints that are themselves ready and placed: a Binding added by a placed
+-- consumer needs the same Node or a live Mesh path to each (api.md §3,
+-- runtime.md §15).
+-- name: ListServiceReadyEndpointNodes :many
+SELECT DISTINCT t.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE e.service_id = $1 AND e.ready AND t.state = 'ready' AND t.node_id IS NOT NULL;
+
+-- ListServiceReadyConsumerNodes is the distinct Nodes of a Service's placed
+-- consumers: an Endpoint added while placed needs the same Node or a live
+-- Mesh path to each (api.md §3, runtime.md §15).
+-- name: ListServiceReadyConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE b.service_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+
+-- name: CountServiceEndpoints :one
+SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1;
+
+-- name: SetServiceEndpointReady :one
+UPDATE service_endpoints SET ready = $3
+WHERE service_id = $1 AND sandbox_id = $2
+RETURNING *;
+
+-- name: DeleteServiceEndpoint :execrows
+DELETE FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2;
+
+-- ClearUnreadyServiceEndpoints enforces "ready only while the Sandbox is
+-- ready": any Endpoint whose Sandbox left ready loses it, whether stopping,
+-- stopped, failed, deleting or deleted; a Node lost stops its Sandboxes. The
+-- predicate is the whole invariant, not a list of terminal states, so a stop
+-- and restart cannot slip between two ticks. The Reconciler runs it before
+-- re-pushing Services and SandboxLinks, so the Endpoint leaves DNS and the
+-- Access Edges on the same tick (api.md §3).
+-- name: ClearUnreadyServiceEndpoints :many
+UPDATE service_endpoints e
+SET ready = false
+FROM sandboxes s
+WHERE s.id = e.sandbox_id AND e.ready
+  AND s.state <> 'ready'
+RETURNING e.service_id, e.sandbox_id;
+
+-- Bindings.
+
+-- name: CreateSandboxBinding :one
+INSERT INTO sandbox_bindings (sandbox_id, service_id)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: GetSandboxBinding :one
+SELECT * FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
+
+-- ListSandboxBindings joins the Service so the response names what the
+-- Binding authorises.
+-- name: ListSandboxBindings :many
+SELECT b.sandbox_id, b.service_id, s.name, s.ports
+FROM sandbox_bindings b
+JOIN services s ON s.id = b.service_id
+WHERE b.sandbox_id = sqlc.arg('sandbox_id')
+  AND s.deleted_at IS NULL
+  AND (sqlc.narg('after')::uuid IS NULL OR b.service_id > sqlc.narg('after'))
+ORDER BY b.service_id
+LIMIT sqlc.arg('limit');
+
+-- name: CountSandboxBindings :one
+SELECT count(*)::bigint FROM sandbox_bindings WHERE sandbox_id = $1;
+
+-- name: DeleteSandboxBinding :execrows
+DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
+
+-- ListNodeServices is each Node's Services set: a Service with a consumer
+-- Binding whose Sandbox runs on that Node, with every ready Endpoint
+-- (node-protocol.md). A Service with no ready Endpoint still has one row,
+-- with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+-- consumer addresses are distinct per (Node, Service): the resolver only
+-- answers them, so two Bindings cannot multiply the endpoint rows or the
+-- pushed A records (api.md §3).
+-- name: ListNodeServices :many
+SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
+       sv.name, sv.ports,
+       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
+       COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
+                ARRAY[]::text[])::text[] AS consumer_addresses
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+     AND c.state = 'ready' AND c.node_id IS NOT NULL
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
+ORDER BY c.node_id, sv.id, e.sandbox_id;
+
+-- SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
+-- Endpoint, which limits its placement to Nodes that enforce both service_dns
+-- and sandbox_links (api.md §3).
+-- name: SandboxNeedsServiceDNS :one
+SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
+    OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1);
 
 -- Legacy directories (#279, migration 000035): Node-local directories from
 -- before Volumes that their Node merges at the Sandbox's next Create there.

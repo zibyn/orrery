@@ -217,6 +217,109 @@ func waitForSDKUsage(t *testing.T, c *client.Client, id string, ok func(*client.
 	}
 }
 
+// TestSDKParityServiceBinding is the Go SDK half of the Service/Binding parity
+// case: the public client creates a Service, adds a ready Endpoint, binds a
+// consumer, lists the Binding, then unbinds and deletes the Service. The REST
+// view agrees at each step.
+func TestSDKParityServiceBinding(t *testing.T) {
+	if composeArgs() == nil || os.Getenv("ORRERY_CONFIG_DIR") == "" {
+		t.Skip("needs the Compose stack and its config.yaml (scripts/e2e.sh)")
+	}
+	admin := adminToken(t)
+	raiseSandboxQuota(t, admin, 10)
+	suffix := time.Now().UnixNano()
+	node, _ := startAgentNode(t, admin, fmt.Sprintf("e2e-sdk-service-%d", suffix))
+	for _, capability := range []string{"service_dns", "sandbox_links"} {
+		if got := capabilityValues(node)[capability]; got != "enforced" {
+			t.Fatalf("%s = %q, want enforced (capabilities %v)", capability, got, node.Capabilities)
+		}
+	}
+	create := func(name string) string {
+		t.Helper()
+		id := createReadySandboxWith(t, admin, map[string]any{
+			"name": fmt.Sprintf("%s-%d", name, suffix), "cpu": 0.5, "memory": 64 << 20, "idle_stop": 0,
+		})
+		t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/sandboxes/"+id, admin, nil) })
+		return id
+	}
+	app := create("sdk-svc-app")
+	endpoint := create("sdk-svc-endpoint")
+
+	ctx := context.Background()
+	c := sdkClient(t)
+	serviceName := fmt.Sprintf("sdk-svc-%d", suffix)
+	svc, err := c.CreateService(ctx, client.CreateServiceRequest{
+		Name: serviceName, Ports: []int32{28001},
+	}, serviceName)
+	if err != nil {
+		t.Fatalf("sdk CreateService: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteService(context.Background(), svc.ID) })
+	if svc.Name != serviceName || !slices.Equal(svc.Ports, []int32{28001}) {
+		t.Fatalf("created Service = %+v", svc)
+	}
+
+	svc, err = c.AddServiceEndpoint(ctx, svc.ID, endpoint)
+	if err != nil {
+		t.Fatalf("sdk AddServiceEndpoint: %v", err)
+	}
+	if len(svc.Endpoints) != 1 || svc.Endpoints[0].SandboxID != endpoint || svc.Endpoints[0].Ready {
+		t.Fatalf("Endpoints after add = %+v, want one not-ready", svc.Endpoints)
+	}
+	svc, err = c.SetServiceEndpointReady(ctx, svc.ID, endpoint, true)
+	if err != nil {
+		t.Fatalf("sdk SetServiceEndpointReady: %v", err)
+	}
+	if len(svc.Endpoints) != 1 || !svc.Endpoints[0].Ready {
+		t.Fatalf("Endpoints after ready = %+v", svc.Endpoints)
+	}
+
+	binding, err := c.CreateSandboxBinding(ctx, app, svc.ID)
+	if err != nil {
+		t.Fatalf("sdk CreateSandboxBinding: %v", err)
+	}
+	if binding.SandboxID != app || binding.ServiceID != svc.ID ||
+		binding.ServiceName != svc.Name || !slices.Equal(binding.Ports, []int32{28001}) {
+		t.Fatalf("Binding = %+v", binding)
+	}
+	page, err := c.ListSandboxBindings(ctx, app, 0, "")
+	if err != nil {
+		t.Fatalf("sdk ListSandboxBindings: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ServiceID != svc.ID {
+		t.Fatalf("Bindings = %+v, want the created one", page.Items)
+	}
+	direct, err := c.GetService(ctx, svc.ID)
+	if err != nil {
+		t.Fatalf("sdk GetService: %v", err)
+	}
+	if direct.Name != svc.Name || len(direct.Endpoints) != 1 || !direct.Endpoints[0].Ready {
+		t.Fatalf("sdk Service = %+v, want the same ready Endpoint", direct)
+	}
+
+	if _, err := c.DeleteSandboxBinding(ctx, app, svc.ID); err != nil {
+		t.Fatalf("sdk DeleteSandboxBinding: %v", err)
+	}
+	page, err = c.ListSandboxBindings(ctx, app, 0, "")
+	if err != nil {
+		t.Fatalf("sdk ListSandboxBindings after unbind: %v", err)
+	}
+	if len(page.Items) != 0 {
+		t.Fatalf("Bindings after unbind = %+v, want none", page.Items)
+	}
+	if _, err := c.DeleteService(ctx, svc.ID); err != nil {
+		t.Fatalf("sdk DeleteService: %v", err)
+	}
+	if _, err := c.GetService(ctx, svc.ID); err == nil {
+		t.Fatal("the deleted Service is still readable")
+	} else {
+		var problem *client.Error
+		if !errors.As(err, &problem) || problem.Status != http.StatusNotFound {
+			t.Fatalf("GetService after delete = %v, want 404 not_found", err)
+		}
+	}
+}
+
 // TestSDKParityPython is the Python half of the "sdk-parity" acceptance
 // scenario (#110): sdk/python/tests/parity.py drives exec-log-stream and
 // files-api through the Python SDK against this deployment, plus

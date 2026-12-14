@@ -118,13 +118,13 @@ func TestAdmissionExhaustedRequiresSnapshotBuild(t *testing.T) {
 	node := readyNode(t, now)
 	node.Hardware = []byte(`{"cpu_cores":8,"memory_bytes":34359738368,"disk_free":1000,"disk_total":1000}`)
 	build := store.Sandbox{Kind: string(SandboxKindBuild), Cpu: 4, Memory: 8 << 30}
-	if !admissionExhausted([]store.Node{node}, nil, build, nil) {
+	if !admissionExhausted([]store.Node{node}, nil, build, nil, false) {
 		t.Fatal("a Node without snapshot_build must make the build unsatisfiable")
 	}
 	// A Node that has not reported capabilities is not proof either way.
 	unknown := node
 	unknown.Capabilities = nil
-	if admissionExhausted([]store.Node{unknown}, nil, build, nil) {
+	if admissionExhausted([]store.Node{unknown}, nil, build, nil, false) {
 		t.Fatal("an unreported capability must keep the build queued")
 	}
 	// Enforced and large enough: the build is feasible.
@@ -137,10 +137,10 @@ func TestAdmissionExhaustedRequiresSnapshotBuild(t *testing.T) {
 	})
 	capable := node
 	capable.Capabilities, _ = json.Marshal(report)
-	if admissionExhausted([]store.Node{capable}, nil, build, nil) {
+	if admissionExhausted([]store.Node{capable}, nil, build, nil, false) {
 		t.Fatal("a capable Node with room must not be exhausted")
 	}
-	if !admissionExhausted(nil, nil, build, nil) {
+	if !admissionExhausted(nil, nil, build, nil, false) {
 		t.Fatal("no Nodes at all means the build can never be placed")
 	}
 }

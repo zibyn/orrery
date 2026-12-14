@@ -280,6 +280,54 @@ type SnapshotVersionRequest struct {
 	Build  *SnapshotBuild  `json:"build,omitempty"`
 }
 
+// Service is a stable owner-scoped service name and port set. It owns no
+// Sandbox; its ServiceEndpoints are the Sandboxes that serve it (api.md §3).
+type Service struct {
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Ports            []int32           `json:"ports"`
+	AllowedConsumers []string          `json:"allowed_consumers"`
+	Endpoints        []ServiceEndpoint `json:"endpoints"`
+}
+
+// ServiceEndpoint is one member Sandbox of a Service. State and Address are the
+// Sandbox's current values; Address is empty while it is not running. Only a
+// Ready Endpoint enters DNS and the Access Edge.
+type ServiceEndpoint struct {
+	SandboxID string `json:"sandbox_id"`
+	State     string `json:"state"`
+	Address   string `json:"address"`
+	Ready     bool   `json:"ready"`
+}
+
+// ServiceList is one page of Services.
+type ServiceList struct {
+	Items      []Service `json:"items"`
+	NextCursor *string   `json:"next_cursor"`
+}
+
+// CreateServiceRequest is the body of POST /services.
+type CreateServiceRequest struct {
+	Name             string   `json:"name"`
+	Ports            []int32  `json:"ports"`
+	AllowedConsumers []string `json:"allowed_consumers,omitempty"`
+}
+
+// SandboxBinding is a consumer Sandbox's authorisation to use a Service. It
+// stores no ports: Ports is the Service's whole port set.
+type SandboxBinding struct {
+	SandboxID   string  `json:"sandbox_id"`
+	ServiceID   string  `json:"service_id"`
+	ServiceName string  `json:"service_name"`
+	Ports       []int32 `json:"ports"`
+}
+
+// SandboxBindingList is one page of a Sandbox's Bindings.
+type SandboxBindingList struct {
+	Items      []SandboxBinding `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
 // SandboxGPU requests GPUs for a Sandbox.
 type SandboxGPU struct {
 	Count int32   `json:"count"`
@@ -291,13 +339,6 @@ type SandboxGPU struct {
 type SandboxEgress struct {
 	Mode  string   `json:"mode"`
 	Allow []string `json:"allow,omitempty"`
-}
-
-// SandboxLinks are the Sandboxes allowed to connect to this one (the
-// target) on Ports; no Ports means every TCP and UDP port.
-type SandboxLinks struct {
-	From  []string `json:"from"`
-	Ports []int32  `json:"ports,omitempty"`
 }
 
 // CreateSandboxRequest is the body of POST /sandboxes.
@@ -317,7 +358,6 @@ type CreateSandboxRequest struct {
 	GPU      *SandboxGPU    `json:"gpu,omitempty"`
 	IdleStop *int32         `json:"idle_stop,omitempty"`
 	Egress   *SandboxEgress `json:"egress,omitempty"`
-	Links    *SandboxLinks  `json:"links,omitempty"`
 }
 
 // Sandbox is one running or pending Sandbox.
@@ -327,7 +367,6 @@ type Sandbox struct {
 	Labels  map[string]string `json:"labels"`
 	Runtime string            `json:"runtime"`
 	Egress  SandboxEgress     `json:"egress"`
-	Links   *SandboxLinks     `json:"links,omitempty"`
 	Address string            `json:"address"`
 	State   string            `json:"state"`
 	Cause   *string           `json:"cause"`

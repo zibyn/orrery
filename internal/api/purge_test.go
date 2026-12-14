@@ -65,6 +65,66 @@ func TestDeleteObjectsThenRows(t *testing.T) {
 	})
 }
 
+// api.md §3, schema.md: a Service's Idempotency Key expires after 24 hours and
+// its tombstone is purged a day after deletion. A live Service and a fresh
+// tombstone stay.
+func TestPurgeServices(t *testing.T) {
+	s, _ := purgeTestServer(t)
+	ctx := context.Background()
+	owner := uuid.New()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO users (id, name) VALUES ($1, $2)`, owner, "u-"+owner.String()); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(name string, createdAgo time.Duration, deletedAgo *time.Duration, key *string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		var deleted any
+		if deletedAgo != nil {
+			deleted = time.Now().Add(-*deletedAgo)
+		}
+		if _, err := s.pool.Exec(ctx,
+			`INSERT INTO services (id, owner_id, name, ports, idempotency_key, created_at, deleted_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			id, owner, name, []int32{5432}, key, time.Now().Add(-createdAgo), deleted); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	key := "expired-" + uuid.NewString()
+	live := insert("live", 25*time.Hour, nil, &key)
+	fresh := insert("fresh", time.Hour, nil, nil)
+	oldTombstone := insert("old-tombstone", 25*time.Hour, ptr(25*time.Hour), nil)
+	freshTombstone := insert("fresh-tombstone", 25*time.Hour, ptr(time.Hour), nil)
+
+	s.purgeExpiredRows(ctx)
+
+	var cleared bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT idempotency_key IS NULL FROM services WHERE id = $1`, live).Scan(&cleared); err != nil {
+		t.Fatal(err)
+	}
+	if !cleared {
+		t.Fatal("the expired Service Idempotency Key survived")
+	}
+	exists := func(id uuid.UUID) bool {
+		t.Helper()
+		var found bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = $1)`, id).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if !exists(fresh) {
+		t.Fatal("a live Service was purged")
+	}
+	if exists(oldTombstone) {
+		t.Fatal("the old Service tombstone survived")
+	}
+	if !exists(freshTombstone) {
+		t.Fatal("a fresh Service tombstone was purged")
+	}
+}
+
 func TestSnapshotVersionCleanable(t *testing.T) {
 	// A Snapshot deleted mid-build keeps its building version so the build
 	// sweep can still release the Sandbox and Allocation; terminal

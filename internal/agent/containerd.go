@@ -68,6 +68,11 @@ type containerdDriver struct {
 	// probeLink is the sandbox_links self-check's Link, rendered beside links
 	// while it runs. Guarded by networkMu.
 	probeLink *nodev1.SandboxLink
+	// dns answers Service names on the bridge gateway; dnsMu serialises its
+	// one-time start.
+	dns   *dnsServer
+	dnsMu sync.Mutex
+	dnsUp bool
 	// addrs is every address this Agent handed out and has not released, and
 	// lastAddr the latest; see allocateAddress. Guarded by networkMu.
 	addrs    map[netip.Addr]uuid.UUID
@@ -92,7 +97,7 @@ func newContainerdRuntime(socket, subnet, isolation, dataRoot, nodeID string) (*
 		return nil, fmt.Errorf("configure CDI: %w", err)
 	}
 	rt := newRuntime(ProviderContainerd, dataRoot, nodeID)
-	driver := &containerdDriver{r: rt, client: client, subnet: subnet}
+	driver := &containerdDriver{r: rt, client: client, subnet: subnet, dns: newDNSServer()}
 	if isolation == IsolationRunsc {
 		// The guest has no OOM counter; the Agent reads the host's (§9).
 		rt.hostCgroup = "/sys/fs/cgroup"
@@ -134,7 +139,12 @@ func (d *containerdDriver) storagePaths(ctx context.Context) []storagePath {
 	return paths
 }
 
-func (d *containerdDriver) close() { d.client.Close() } //nolint:errcheck // shutdown
+func (d *containerdDriver) close() {
+	if d.dns != nil {
+		d.dns.Close() //nolint:errcheck // shutdown
+	}
+	d.client.Close() //nolint:errcheck // shutdown
+}
 
 func (d *containerdDriver) resolver() remotes.Resolver {
 	d.r.registryMu.Lock()
@@ -304,7 +314,7 @@ func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandbox
 			return "runtime_create_failed", err
 		}
 	}
-	if _, err = d.setupNetwork(id, sandboxPath(d.r.dataRoot, id), policy, cmd.linkTarget); err == nil {
+	if _, err = d.setupNetwork(id, sandboxPath(d.r.dataRoot, id), policy, cmd.linkTarget, cmd.dnsZone); err == nil {
 		err = d.applyNetwork(ctx)
 	}
 	if err != nil {
@@ -806,7 +816,7 @@ func (d *containerdDriver) probeOnce(ctx context.Context, img containerd.Image, 
 	// The egress self-check starts at Mode none, without the operator's Rules
 	// (runtime.md §13).
 	none, _ := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressNone})
-	network, err := d.setupNetwork(id, dir, none, false)
+	network, err := d.setupNetwork(id, dir, none, false, "")
 	defer d.teardownNetwork(context.WithoutCancel(ctx), id, dir) //nolint:errcheck // disposable
 	if err == nil {
 		d.setProbe(id, &network)
@@ -841,6 +851,9 @@ func (d *containerdDriver) probeOnce(ctx context.Context, img containerd.Image, 
 	}
 	checks.egress = d.egressEnforced(ctx, c, id, network)
 	checks.links = d.linksEnforced(ctx, img, dir, name, c, id, network)
+	// The resolver is a host listener, so the self-check queries the gateway
+	// from the host; the runsc caveat is about querying into a Sandbox.
+	checks.serviceDNS = d.dnsEnforced()
 	return result, checks, nil
 }
 
@@ -855,7 +868,7 @@ func (d *containerdDriver) linksEnforced(ctx context.Context, img containerd.Ima
 	}
 	id := uuid.New()
 	none, _ := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressNone})
-	network, err := d.setupNetwork(id, targetDir, none, true)
+	network, err := d.setupNetwork(id, targetDir, none, true, "")
 	defer d.teardownNetwork(context.WithoutCancel(ctx), id, targetDir) //nolint:errcheck // disposable
 	if err != nil {
 		slog.Warn("link self-check: target network", "error", err)

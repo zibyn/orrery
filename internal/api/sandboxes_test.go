@@ -1,16 +1,15 @@
 package api
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/orrery/internal/store"
 )
@@ -160,90 +159,43 @@ func TestSandboxEgressRequest(t *testing.T) {
 	}
 }
 
-// api.md §3 links: from is non-empty and names the caller's own undeleted
-// Sandboxes, else 400 (a foreign one is the same as a missing one); a Local
-// source or a Local target is 422; ports are 1-65535; both lists at most 16
-// entries (defaults.md).
-func TestSandboxLinksRequest(t *testing.T) {
-	owner := uuid.New()
-	mine, local, foreign, deleted := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	rows := map[uuid.UUID]store.Sandbox{
-		mine:    {ID: mine, OwnerID: owner, Runtime: "container"},
-		local:   {ID: local, OwnerID: owner, Runtime: "local"},
-		foreign: {ID: foreign, OwnerID: uuid.New(), Runtime: "container"},
-		deleted: {ID: deleted, OwnerID: owner, Runtime: "container", DeletedAt: pgtype.Timestamptz{Valid: true}},
+// api.md §3: raw Link is gone from the public API. A request naming `links`
+// is an unknown field (`400 invalid_request`), even when everything a raw
+// Link would have needed is in place, and the Sandbox response never carries
+// `links`.
+func TestCreateSandboxRejectsLinks(t *testing.T) {
+	a := newVolumeAPI(t)
+	node := uuid.New()
+	if _, err := a.s.pool.Exec(a.ctx,
+		`INSERT INTO nodes (id, name, token_hash, proto_minor, capabilities)
+		 VALUES ($1, $2, '', 10, $3)`, node, "n-"+node.String(),
+		`{"runtime_provider":"containerd","entries":[{"name":"sandbox_links","value":"enforced"}]}`); err != nil {
+		t.Fatal(err)
 	}
-	get := func(_ context.Context, id uuid.UUID) (store.Sandbox, error) {
-		if sb, ok := rows[id]; ok {
-			return sb, nil
-		}
-		return store.Sandbox{}, pgx.ErrNoRows
+	source := a.containerSandbox()
+	rejected := a.do(http.MethodPost, "/sandboxes", map[string]any{
+		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(a.user),
+		"links": map[string]any{"from": []string{source.ID}},
+	})
+	if rejected.code != http.StatusBadRequest {
+		t.Fatalf("create with links: %d %s, want 400", rejected.code, rejected.body)
 	}
-	ids := func(n int) string {
-		out := make([]string, n)
-		for i := range out {
-			out[i] = `"` + mine.String() + `"`
-		}
-		return "[" + strings.Join(out, ",") + "]"
+	var problem struct {
+		Code string `json:"code"`
 	}
-	ports := func(n int) string {
-		out := make([]string, n)
-		for i := range out {
-			out[i] = fmt.Sprint(8000 + i)
-		}
-		return "[" + strings.Join(out, ",") + "]"
+	if err := json.Unmarshal(rejected.body, &problem); err != nil {
+		t.Fatal(err)
 	}
-	tests := []struct {
-		name    string
-		body    string
-		runtime string
-		from    []uuid.UUID
-		ports   []int32
-		code    string
-	}{
-		{name: "omitted", body: `{}`, from: []uuid.UUID{}, ports: []int32{}},
-		{name: "every port", body: `{"links":{"from":["` + mine.String() + `"]}}`, from: []uuid.UUID{mine}, ports: []int32{}},
-		{name: "some ports", body: `{"links":{"from":["` + mine.String() + `"],"ports":[1,65535]}}`, from: []uuid.UUID{mine}, ports: []int32{1, 65535}},
-		{name: "at the limits", body: `{"links":{"from":` + ids(16) + `,"ports":` + ports(16) + `}}`, from: slices.Repeat([]uuid.UUID{mine}, 16)},
-		{name: "empty from", body: `{"links":{"from":[]}}`, code: "invalid_request"},
-		{name: "no from", body: `{"links":{}}`, code: "invalid_request"},
-		{name: "too many from", body: `{"links":{"from":` + ids(17) + `}}`, code: "invalid_request"},
-		{name: "too many ports", body: `{"links":{"from":` + ids(1) + `,"ports":` + ports(17) + `}}`, code: "invalid_request"},
-		{name: "port zero", body: `{"links":{"from":` + ids(1) + `,"ports":[0]}}`, code: "invalid_request"},
-		{name: "port too high", body: `{"links":{"from":` + ids(1) + `,"ports":[65536]}}`, code: "invalid_request"},
-		{name: "not a uuid", body: `{"links":{"from":["x"]}}`, code: "invalid_request"},
-		{name: "missing source", body: `{"links":{"from":["` + uuid.NewString() + `"]}}`, code: "invalid_request"},
-		{name: "foreign source", body: `{"links":{"from":["` + foreign.String() + `"]}}`, code: "invalid_request"},
-		{name: "deleted source", body: `{"links":{"from":["` + deleted.String() + `"]}}`, code: "invalid_request"},
-		{name: "Local source", body: `{"links":{"from":["` + local.String() + `"]}}`, code: "unsupported"},
-		{name: "Local target", body: `{"links":{"from":["` + mine.String() + `"]}}`, runtime: "local", code: "unsupported"},
+	if problem.Code != "invalid_request" {
+		t.Fatalf("create with links code = %q, want invalid_request", problem.Code)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var req createSandboxRequest
-			dec := json.NewDecoder(strings.NewReader(tt.body))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&req); err != nil {
-				t.Fatal(err)
-			}
-			runtime := tt.runtime
-			if runtime == "" {
-				runtime = "container"
-			}
-			from, ports, code, detail, err := sandboxLinksRequest(context.Background(), req, runtime, owner, get)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if code != tt.code {
-				t.Fatalf("problem = %q (%s), want %q", code, detail, tt.code)
-			}
-			if code != "" {
-				return
-			}
-			if !slices.Equal(from, tt.from) || (tt.ports != nil && !slices.Equal(ports, tt.ports)) {
-				t.Fatalf("links = %v %v, want %v %v", from, ports, tt.from, tt.ports)
-			}
-		})
+
+	created := a.do(http.MethodPost, "/sandboxes", map[string]any{
+		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(a.user),
+	})
+	created.want(t, http.StatusCreated)
+	if bytes.Contains(created.body, []byte(`"links"`)) {
+		t.Fatalf("Sandbox response carries links: %s", created.body)
 	}
 }
 

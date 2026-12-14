@@ -102,6 +102,16 @@ func (s *Server) routes() []route {
 		{http.MethodPut, "/sandboxes/{id}/files/archive", "user", "uploadSandboxArchive", "Unpack a tar into the Sandbox", "", "", []string{"path"}, http.StatusNoContent, s.fileHandler("/archive")},
 		{http.MethodPost, "/sandboxes/{id}/ports/{port}/ticket", "user", "createSandboxPortTicket", "Issue a port-forward ticket", "", "PortTicket", nil, http.StatusOK, s.handlePortTicket},
 		{http.MethodGet, "/sandboxes/{id}/ports/{port}/tunnel", "user", "openSandboxPortTunnel", "Forward a Sandbox port over a WebSocket", "", "", nil, http.StatusSwitchingProtocols, s.handlePortTunnel},
+		{http.MethodPost, "/services", "user", "createService", "Create a Sandbox Service", "CreateServiceRequest", "Service", nil, http.StatusCreated, s.handleCreateService},
+		{http.MethodGet, "/services", "user", "listServices", "List Sandbox Services", "", "ServiceList", []string{"limit", "cursor"}, http.StatusOK, s.handleListServices},
+		{http.MethodGet, "/services/{id}", "user", "getService", "Get a Sandbox Service", "", "Service", nil, http.StatusOK, s.handleGetService},
+		{http.MethodDelete, "/services/{id}", "user", "deleteService", "Delete a Sandbox Service", "", "Service", nil, http.StatusAccepted, s.handleDeleteService},
+		{http.MethodPost, "/services/{id}/endpoints", "user", "createServiceEndpoint", "Add a Service Endpoint", "CreateServiceEndpointRequest", "Service", nil, http.StatusCreated, s.handleCreateServiceEndpoint},
+		{http.MethodPatch, "/services/{id}/endpoints/{sandbox_id}", "user", "setServiceEndpointReady", "Set a Service Endpoint ready", "UpdateServiceEndpointRequest", "Service", nil, http.StatusOK, s.handleSetServiceEndpointReady},
+		{http.MethodDelete, "/services/{id}/endpoints/{sandbox_id}", "user", "deleteServiceEndpoint", "Remove a Service Endpoint", "", "Service", nil, http.StatusAccepted, s.handleDeleteServiceEndpoint},
+		{http.MethodPost, "/sandboxes/{id}/bindings", "user", "createSandboxBinding", "Bind a Sandbox to a Service", "CreateSandboxBindingRequest", "SandboxBinding", nil, http.StatusCreated, s.handleCreateSandboxBinding},
+		{http.MethodGet, "/sandboxes/{id}/bindings", "user", "listSandboxBindings", "List a Sandbox's Bindings", "", "SandboxBindingList", []string{"limit", "cursor"}, http.StatusOK, s.handleListSandboxBindings},
+		{http.MethodDelete, "/sandboxes/{id}/bindings/{service}", "user", "deleteSandboxBinding", "Delete a Sandbox Binding", "", "SandboxBinding", nil, http.StatusAccepted, s.handleDeleteSandboxBinding},
 	}
 }
 

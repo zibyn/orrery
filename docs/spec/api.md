@@ -186,11 +186,11 @@ Access Edge 与放置：
 - 删除 Binding、移除或失活 endpoint、删除 Service 时，Control Plane 重算并下发 Access Edge，同时按 (source, target) flush conntrack，使已建立的连接也立即断开。DNS 和 Access Edge 都是 fail-closed。
 - 放置：consumer 的 Binding 要求它的 Node 与每个 ready endpoint 的 Node 相同或有 Node Mesh 通路；endpoint 加入 Service 时要求它与每个已放置 consumer 满足同一条件。`pending` 的一端不约束；候选 Node 优先同一 Node。违反返回 `409 conflict`。已建立的 Access Edge 不因 Mesh 通路消失而拆除，只是连不上。
 
-**Service 与 #183；raw Link 的移除**
+**Service 与 #183**
 
 本设计修订 #183 对“独立 Service 资源”的否决：那个 Service 会复制 Sandbox 的生命周期、配额、状态机和日志；这里的 Sandbox Service 只提供名字、端口和 endpoint 集合，不拥有 Sandbox，也不复制生命周期、配额、日志或状态机，授权仍由编译后的 Access Edge 执行。
 
-它取代此前“Link 创建后不可改、地址不做 DNS”的契约；那两条已删除。用户面的 raw Link 按 expand → migrate → contract 移除：先让 Service/Binding 可用，再迁移 client、e2e 和文档，最后删除创建请求的 `links` 字段、Sandbox 响应的 `links`、`links_from`/`links_ports` 列、相关查询和 client 类型。`SandboxLinks` 消息、nft 渲染和 `sandbox_links` 能力保留，只作为 Access Edge 的执行机制，不是用户概念。现有 raw Link 数据不回填；这是破坏性变更，没有迁移。若升级窗口发现真实的外部依赖，暂停 contract，先补迁移或兼容层。
+它取代此前“Link 创建后不可改、地址不做 DNS”的契约；那两条已删除。用户面的 Link 已移除：`POST /sandboxes` 不接受 `links`，Sandbox 响应不返回 `links`，数据库没有 raw Link 列，client、CLI、MCP 和 SDK 都没有 raw Link 入口。`SandboxLinks` 消息、nft 渲染和 `sandbox_links` 能力只作为 Access Edge 的执行机制保留，不是用户概念。现有 raw Link 数据不回填；这是破坏性变更。
 
 **Exec**：`GET /execs/{id}` · `POST /execs/{id}/cancel` · `GET /execs/{id}/output` · `GET /execs/{id}/pty`，见 §4。
 
@@ -439,7 +439,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - 放在 `sdk/python/`，用 httpx 手写，只提供同步接口。
   - Python ≥ 3.10，唯一依赖是 httpx，模型用 `dataclasses`。
   - 错误类型 `OrreryError(status, code, detail)`。
-  - 覆盖范围：Sandbox 生命周期（含 `wait_for`）、Exec（create、wait、按 `after` 跟随输出、cancel）、文件（§5 全部，包括 tar 上传和下载）、Secret。
+  - 覆盖范围：Sandbox 生命周期（含 `wait_for`）、Exec（create、wait、按 `after` 跟随输出、cancel）、文件（§5 全部，包括 tar 上传和下载）、Secret、Service/Endpoint/Binding（§3，Service 是连接依赖的推荐入口）。
   - 不覆盖卷上传、端口转发和 PTY。
 - **发布**：
   - 不发布到 PyPI，用 `pip install "git+…#subdirectory=sdk/python"` 安装。

@@ -46,6 +46,17 @@ with Orrery("http://127.0.0.1:8080", token) as client:
     client.list_secrets()
     client.delete_secret("API_TOKEN")
 
+    # Service is the recommended way to connect a dependency. The application
+    # can run before the Service exists and connect by name once the Endpoint
+    # is ready.
+    service = client.create_service("postgres", [5432])
+    service = client.add_service_endpoint(service.id, db.id)
+    service = client.set_service_endpoint_ready(service.id, db.id, True)
+    binding = client.create_sandbox_binding(app.id, service.id)
+    client.list_sandbox_bindings(app.id)
+    client.delete_sandbox_binding(app.id, service.id)
+    client.delete_service(service.id)
+
     client.delete_sandbox(sandbox.id)
 ```
 
@@ -65,6 +76,7 @@ except OrreryError as err:
 - Exec：create、get、list、wait、按 `after` 跟随输出、cancel
 - 文件（§5 全部）：list、stat、读（Range）、写、mkdir、move、delete、tar 下载与上传
 - Secret：put、list、delete
+- Service/Endpoint/Binding：create、list、get、delete；endpoint add/ready/remove；Sandbox binding create/list/delete。Service 是连接依赖的推荐入口。
 
 不覆盖端口转发和 PTY。
 

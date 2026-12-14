@@ -255,6 +255,7 @@ func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, device
 			// No netns, so Egress Rules do not apply.
 			{Name: nodeproto.CapEgressPolicy, Value: nodeproto.ValueUnsupported},
 			{Name: nodeproto.CapSandboxLinks, Value: nodeproto.ValueUnsupported},
+			{Name: nodeproto.CapServiceDNS, Value: nodeproto.ValueUnsupported},
 		},
 	}
 }
@@ -793,7 +794,14 @@ func (d *localDriver) startForward(context.Context, uuid.UUID, ...string) error 
 // setLinks is a no-op: Local has no netns and no Links (runtime.md §15).
 func (d *localDriver) setLinks(context.Context, []*nodev1.SandboxLink) error { return nil }
 
+// markAccessTarget is a no-op: Local has no netns to mark (runtime.md §15).
+func (d *localDriver) markAccessTarget(context.Context, uuid.UUID) error { return nil }
+
 func (d *localDriver) close() {}
+
+// setServices is a no-op: Local reports service_dns unsupported and the
+// Control Plane places no Service consumer or endpoint here (api.md §3).
+func (d *localDriver) setServices([]*nodev1.SandboxService) error { return nil }
 
 func (d *localDriver) runtimeAlive(ctx context.Context, sandboxID uuid.UUID) (bool, bool) {
 	active, known, _ := localUnitState(ctx, localPlaceholderService(sandboxID))

@@ -31,6 +31,8 @@ type reconciler struct {
 	wake chan struct{}
 	// linksSent is each Node's last SandboxLinks command id (links.go).
 	linksSent map[uuid.UUID]string
+	// servicesSent is each Node's last Services command id (services_dns.go).
+	servicesSent map[uuid.UUID]string
 	// meshSent is each Node's last MeshPeers command id (mesh.go).
 	meshSent map[uuid.UUID]string
 }
@@ -126,6 +128,7 @@ func (r *reconciler) once(ctx context.Context) {
 			r.commitSandbox(ctx, sb)
 		}
 	}
+	r.clearUnreadyEndpoints(ctx)
 	r.builds(ctx)
 	r.execs(ctx)
 	r.idle(ctx)
@@ -315,9 +318,19 @@ func createSandboxCommand(id string, sb store.Sandbox, gpus []string) *nodev1.Cr
 		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk},
 		GpuUuids:    gpus,
 		Egress:      &nodev1.EgressMode{Mode: sandboxEgressValue(sb.EgressMode), Allow: sb.EgressAllow},
-		LinkTarget:  len(sb.LinksFrom) > 0,
+		LinkTarget:  sb.LinkTarget,
+		DnsZone:     sandboxDNSZone(sb),
 		Restore:     restoreOf(sb.HeadGenerationID),
 	}
+}
+
+// sandboxDNSZone is the owner zone the Agent answers and searches for a
+// container Sandbox; the Local Runtime has no DNS (node-protocol.md).
+func sandboxDNSZone(sb store.Sandbox) string {
+	if sandboxRuntimeValue(sb.Runtime) == "local" {
+		return ""
+	}
+	return serviceZone(sb.OwnerID)
 }
 
 func restoreOf(head *uuid.UUID) *nodev1.RestoreGeneration {

@@ -198,7 +198,7 @@ _Avoid_: preview URL, public link, ingress
 
 **Sandbox Service**:
 An owner-scoped stable DNS name and set of ports that consumers reach through Bindings. It is a discovery and authorization surface, not a workload: it owns no Sandbox and has no image, resources, lifecycle, quota, state machine, or logs.
-_Avoid_: service (unqualified), sidecar, workload, Sandbox Link
+_Avoid_: service (unqualified), sidecar, workload
 
 **Endpoint**:
 A Sandbox that is an explicit member of a Sandbox Service. Only a ready Endpoint appears in that Service's DNS answers and Access Edges; readiness is set by the caller after its own health check.
@@ -210,11 +210,7 @@ _Avoid_: link, connection, allowlist, Service membership
 
 **Access Edge**:
 The internal policy edge compiled from one Binding and one ready Endpoint: the consumer may reach the endpoint on the Service's ports. It is pushed to Node Agents as `SandboxLinks` and enforced with nftables; removing it flushes matching conntrack entries. It is an execution mechanism, never a user-facing resource or a wire name users should reason about.
-_Avoid_: Sandbox Link, Service, network policy
-
-**Sandbox Link**:
-A removed user-facing concept: an owner's fixed declaration that one Sandbox may connect to another, carrying identity, membership and authorization in one object. It is replaced by Sandbox Service, Endpoint, and Binding, and existing raw Link data is not migrated. The internal `SandboxLinks` message and `sandbox_links` capability keep that wire name for compiled Access Edges; the wire name is not a user concept.
-_Avoid_: using Link for a Service, Endpoint, Binding, or Access Edge
+_Avoid_: Service, network policy
 
 **Node Mesh**:
 The direct encrypted network between Nodes that carries Access Edge traffic across Nodes. The Control Plane coordinates it but never relays it; two Nodes that cannot reach each other directly have no path.

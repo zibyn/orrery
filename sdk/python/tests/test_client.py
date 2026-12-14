@@ -19,7 +19,10 @@ from orrery import (  # noqa: E402
     GPUUsage,
     Orrery,
     OrreryError,
+    SandboxBinding,
     SandboxUsage,
+    Service,
+    ServiceEndpoint,
     VolumeMount,
 )
 
@@ -269,6 +272,95 @@ class SecretTest(unittest.TestCase):
         client(handler).put_secret("A B", "value")
         client(handler).delete_secret("A B")
         self.assertEqual(paths, ["/api/v1/secrets/A%20B", "/api/v1/secrets/A%20B"])
+
+
+class ServiceTest(unittest.TestCase):
+    def test_create_sends_fields_and_decodes_endpoints(self) -> None:
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["path"] = request.url.path
+            seen["key"] = request.headers.get("Idempotency-Key")
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(201, json={
+                "id": "svc-1", "name": "postgres", "ports": [5432],
+                "allowed_consumers": ["sb-2"],
+                "endpoints": [{"sandbox_id": "sb-1", "state": "ready",
+                               "address": "10.0.0.5", "ready": True}],
+            })
+
+        service = client(handler).create_service(
+            "postgres", [5432], allowed_consumers=["sb-2"], idempotency_key="k1")
+
+        self.assertEqual(seen["path"], "/api/v1/services")
+        self.assertEqual(seen["key"], "k1")
+        self.assertEqual(seen["body"], {
+            "name": "postgres", "ports": [5432], "allowed_consumers": ["sb-2"]})
+        self.assertEqual(service, Service(
+            id="svc-1", name="postgres", ports=[5432], allowed_consumers=["sb-2"],
+            endpoints=[ServiceEndpoint(sandbox_id="sb-1", state="ready",
+                                       address="10.0.0.5", ready=True)],
+        ))
+
+    def test_list_services_pages(self) -> None:
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["params"] = dict(request.url.params)
+            return httpx.Response(200, json={"items": [
+                {"id": "svc-1", "name": "postgres", "ports": [5432],
+                 "allowed_consumers": [], "endpoints": []},
+            ], "next_cursor": "next"})
+
+        page = client(handler).list_services(limit=20, cursor="abc")
+
+        self.assertEqual(seen["params"], {"limit": "20", "cursor": "abc"})
+        self.assertEqual([item.name for item in page.items], ["postgres"])
+        self.assertEqual(page.next_cursor, "next")
+
+    def test_endpoint_and_binding_paths(self) -> None:
+        seen = []
+        service = {"id": "svc-1", "name": "postgres", "ports": [5432],
+                   "allowed_consumers": [], "endpoints": []}
+        binding = {"sandbox_id": "sb-1", "service_id": "svc-1",
+                   "service_name": "postgres", "ports": [5432]}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, request.url.path, request.content))
+            if request.method == "GET" and "/bindings" in request.url.path:
+                return httpx.Response(200, json={"items": [binding], "next_cursor": None})
+            if "/bindings" in request.url.path:
+                return httpx.Response(201, json=binding)
+            return httpx.Response(200, json=service)
+
+        c = client(handler)
+        c.add_service_endpoint("svc-1", "sb-1")
+        c.set_service_endpoint_ready("svc-1", "sb-1", True)
+        c.remove_service_endpoint("svc-1", "sb-1")
+        created = c.create_sandbox_binding("sb-1", "svc-1")
+        c.list_sandbox_bindings("sb-1")
+        c.delete_sandbox_binding("sb-1", "svc-1")
+
+        self.assertEqual(seen[0], ("POST", "/api/v1/services/svc-1/endpoints",
+                                   b'{"sandbox_id":"sb-1"}'))
+        self.assertEqual(seen[1], ("PATCH", "/api/v1/services/svc-1/endpoints/sb-1",
+                                   b'{"ready":true}'))
+        self.assertEqual(seen[2], ("DELETE", "/api/v1/services/svc-1/endpoints/sb-1", b""))
+        self.assertEqual(seen[3], ("POST", "/api/v1/sandboxes/sb-1/bindings",
+                                   b'{"service":"svc-1"}'))
+        self.assertEqual(seen[4][:2], ("GET", "/api/v1/sandboxes/sb-1/bindings"))
+        self.assertEqual(seen[5], ("DELETE", "/api/v1/sandboxes/sb-1/bindings/svc-1", b""))
+        self.assertEqual(created, SandboxBinding(
+            sandbox_id="sb-1", service_id="svc-1", service_name="postgres", ports=[5432]))
+
+    def test_service_errors_map_to_orrery_error(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, json={"code": "not_found", "detail": "no such Service"})
+
+        with self.assertRaises(OrreryError) as caught:
+            client(handler).get_service("missing")
+        self.assertEqual((caught.exception.status, caught.exception.code),
+                         (404, "not_found"))
 
 
 if __name__ == "__main__":

@@ -99,6 +99,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runFiles(c, rest[1:], stderr)
 	case "volume":
 		err = runVolume(c, rest[1:], stderr)
+	case "service":
+		err = runService(c, rest[1:], stderr)
 	case "node":
 		err = runNode(c, rest[1:], stderr)
 	case "port-forward":
@@ -137,6 +139,18 @@ commands:
                                     show or move the current version
   audit list
   sandbox commit <sandbox-id>      commit the filesystem and Volumes off the Node, and wait
+  sandbox bindings [--limit N] [--cursor C] <sandbox-id>
+                                    list a Sandbox's Service Bindings
+  sandbox bind <sandbox-id> <service-id>
+                                    bind a Service to a Sandbox
+  sandbox unbind <sandbox-id> <service-id>
+                                    remove a Sandbox's Service Binding
+  service create [--ports PORT[,PORT...]] <name> [--allowed-consumers ID[,ID...]]
+                                    create a Service
+  service ls [--limit N] [--cursor C]
+  service get|rm <service-id>
+  service endpoint add|ready|rm <service-id> <sandbox-id>
+                                    add, mark ready, or remove a Service Endpoint
   exec run|cancel
   shell <sandbox-id> [-- argv...]   open an interactive terminal
   files ls <sandbox-id> [path]      list a Sandbox directory
@@ -168,6 +182,12 @@ examples:
   orrery secret rm NPM_TOKEN
   orrery audit list --action token.create --limit 20
   orrery sandbox commit <sandbox-id>
+  orrery service create --ports 5432 postgres
+  orrery service endpoint add <service-id> <sandbox-id>
+  orrery service endpoint ready <service-id> <sandbox-id>
+  orrery sandbox bind <sandbox-id> <service-id>
+  orrery sandbox bindings <sandbox-id>
+  orrery sandbox unbind <sandbox-id> <service-id>
   orrery exec run <sandbox-id> -- uname -a
   orrery exec cancel <exec-id>
   orrery shell <sandbox-id> -- /bin/bash
@@ -175,6 +195,9 @@ examples:
   orrery files cp ./config.toml <sandbox-id>:src/config.toml
   orrery files cp <sandbox-id>:out/report.txt .
   orrery port-forward <sandbox-id> 8080:3000
+
+note:
+  Service is the recommended way to connect a Sandbox to a dependency.
 `)
 }
 

@@ -5,9 +5,10 @@
     ORRERY_SANDBOX_TOKEN=<token> \
     python sdk/python/tests/parity.py
 
-Scenarios: exec-log-stream (#6) and files-api (#15). On a GPU host, set
-ORRERY_PARITY_GPU=1 to also run gpu-sandbox-ready (#3); ORRERY_E2E_GPU_SNAPSHOT
-names the platform Snapshot (default `cuda`).
+Scenarios: exec-log-stream, files-api, usage-and-diagnostics, secrets and the
+Service/Binding flow (app first, add Service, connect by name, unbind, delete
+Service). On a GPU host, set ORRERY_PARITY_GPU=1 to also run gpu-sandbox-ready
+(#3); ORRERY_E2E_GPU_SNAPSHOT names the platform Snapshot (default `cuda`).
 
 Plain script with checks; no test framework.
 """
@@ -200,6 +201,84 @@ def secrets(client: Orrery) -> None:
     check(not any(item.name == name for item in client.list_secrets().items), "the Secret is still listed")
 
 
+def services(client: Orrery) -> None:
+    """The recommended flow: the app runs first, the Service and Endpoint are
+    added later, the app connects by name, then unbind and delete the Service."""
+    app = create_ready(client, cpu=0.5, memory=64 << 20, idle_stop=0,
+                       egress={"mode": "none"})
+    endpoint = create_ready(client, cpu=0.5, memory=64 << 20, idle_stop=0)
+    service = None
+    try:
+        # The dependency listens on 28001 before the Service exists.
+        client.create_exec(endpoint.id, ["sh", "-c",
+            "while true; do nc -l -p 28001 </dev/null; done"])
+        listening, _ = run(client, endpoint.id, ["sh", "-c",
+            "for i in $(seq 1 50); do nc -z 127.0.0.1 28001 && exit 0; sleep 0.1; done; exit 1"])
+        check(listening.result is not None and listening.result.exit_code == 0,
+              "the Endpoint listener never came up")
+
+        name = f"parity-{os.getpid()}-{int(time.time())}"
+        service = client.create_service(
+            name, [28001],
+            idempotency_key=f"parity-service-{os.getpid()}-{int(time.time())}")
+        check(service.name == name and service.ports == [28001], f"Service = {service}")
+
+        service = client.add_service_endpoint(service.id, endpoint.id)
+        check(any(ep.sandbox_id == endpoint.id and not ep.ready for ep in service.endpoints),
+              f"the Endpoint joined ready: {service.endpoints}")
+        service = client.set_service_endpoint_ready(service.id, endpoint.id, True)
+        check(any(ep.sandbox_id == endpoint.id and ep.ready for ep in service.endpoints),
+              f"the Endpoint is not ready: {service.endpoints}")
+
+        binding = client.create_sandbox_binding(app.id, service.id)
+        check(binding.service_id == service.id and binding.service_name == name
+              and binding.ports == [28001], f"Binding = {binding}")
+        listed = client.list_sandbox_bindings(app.id).items
+        check(any(item.service_id == service.id for item in listed),
+              f"the Binding is not listed: {listed}")
+
+        def resolves() -> bool:
+            finished, frames = run(client, app.id, ["getent", "hosts", name])
+            return (finished.result is not None and finished.result.exit_code == 0
+                    and bool(stream_text(frames, "stdout").strip()))
+
+        deadline = time.monotonic() + 60
+        while not resolves():
+            check(time.monotonic() < deadline, f"the app never resolved {name}")
+            time.sleep(0.25)
+        connected, _ = run(client, app.id, ["nc", "-z", "-w", "3", name, "28001"])
+        check(connected.result is not None and connected.result.exit_code == 0,
+              "the app could not connect to the Service by name")
+
+        # Unbinding cuts new connections; deleting the Service removes the name.
+        client.delete_sandbox_binding(app.id, service.id)
+        deadline = time.monotonic() + 60
+        while True:
+            blocked, _ = run(client, app.id, ["nc", "-z", "-w", "1", name, "28001"])
+            if blocked.result is None or blocked.result.exit_code != 0:
+                break
+            check(time.monotonic() < deadline, "the app still connected after unbinding")
+            time.sleep(0.25)
+
+        client.delete_service(service.id)
+        service = None
+        deadline = time.monotonic() + 60
+        while resolves():
+            check(time.monotonic() < deadline, f"{name} still resolves after its Service was deleted")
+            time.sleep(0.25)
+    finally:
+        if service is not None:
+            try:
+                client.delete_service(service.id)
+            except OrreryError:
+                pass
+        client.delete_sandbox(app.id)
+        wait_deleted(client, app.id)
+        client.delete_sandbox(endpoint.id)
+        wait_deleted(client, endpoint.id)
+
+
+
 def usage_and_diagnostics(client: Orrery) -> None:
     sandbox = create_ready(client, cpu=0.5, memory=128 << 20, disk=0, idle_stop=0)
     try:
@@ -281,6 +360,7 @@ def main() -> int:
             ("files-api", files_api),
             ("usage-and-diagnostics", usage_and_diagnostics),
             ("secrets", secrets),
+            ("services", services),
         ):
             scenario(client)
             print(f"ok {name}")

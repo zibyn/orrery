@@ -23,8 +23,11 @@ __all__ = [
     "GPUUsage",
     "Page",
     "Sandbox",
+    "SandboxBinding",
     "SandboxUsage",
     "Secret",
+    "Service",
+    "ServiceEndpoint",
     "Orrery",
     "OrreryError",
     "VolumeMount",
@@ -235,6 +238,59 @@ class FileEntry:
 class Secret:
     name: str = ""
     updated_at: str | None = None
+
+
+@dataclass
+class ServiceEndpoint:
+    """One member Sandbox of a Service; only a ready Endpoint enters DNS."""
+
+    sandbox_id: str = ""
+    state: str = ""
+    address: str = ""
+    ready: bool = False
+
+
+@dataclass
+class Service:
+    """A stable owner-scoped service name and port set (api.md §3)."""
+
+    id: str = ""
+    name: str = ""
+    ports: list[int] = field(default_factory=list)
+    allowed_consumers: list[str] = field(default_factory=list)
+    endpoints: list[ServiceEndpoint] = field(default_factory=list)
+
+    @classmethod
+    def from_data(cls, data: dict[str, Any]) -> "Service":
+        data = dict(data)
+        data["ports"] = data.get("ports") or []
+        data["allowed_consumers"] = data.get("allowed_consumers") or []
+        endpoints = data.get("endpoints")
+        data["endpoints"] = (
+            [_fit(ServiceEndpoint, item) for item in endpoints]
+            if isinstance(endpoints, list)
+            else []
+        )
+        return _fit(cls, data)
+
+
+@dataclass
+class SandboxBinding:
+    """A consumer Sandbox's authorisation to use a Service.
+
+    A Binding stores no ports: `ports` is the Service's whole port set.
+    """
+
+    sandbox_id: str = ""
+    service_id: str = ""
+    service_name: str = ""
+    ports: list[int] = field(default_factory=list)
+
+    @classmethod
+    def from_data(cls, data: dict[str, Any]) -> "SandboxBinding":
+        data = dict(data)
+        data["ports"] = data.get("ports") or []
+        return _fit(cls, data)
 
 
 class Orrery:
@@ -538,3 +594,99 @@ class Orrery:
 
     def delete_secret(self, name: str) -> Secret:
         return _fit(Secret, self._request("DELETE", f"/secrets/{_q(name)}"))
+
+    # -- Services and Bindings --------------------------------------------
+
+    def create_service(
+        self,
+        name: str,
+        ports: list[int],
+        *,
+        allowed_consumers: list[str] | None = None,
+        idempotency_key: str | None = None,
+    ) -> Service:
+        """POST /services. Service is the recommended way to connect a dependency."""
+        body: dict[str, Any] = {"name": name, "ports": list(ports)}
+        if allowed_consumers is not None:
+            body["allowed_consumers"] = list(allowed_consumers)
+        kwargs: dict[str, Any] = {"json": body}
+        if idempotency_key:
+            kwargs["headers"] = {"Idempotency-Key": idempotency_key}
+        return Service.from_data(self._request("POST", "/services", **kwargs))
+
+    def list_services(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> Page:
+        data = self._request(
+            "GET", "/services", params=_clean({"limit": limit, "cursor": cursor})
+        )
+        return Page([Service.from_data(item) for item in data["items"]], data.get("next_cursor"))
+
+    def get_service(self, service_id: str) -> Service:
+        return Service.from_data(self._request("GET", f"/services/{_q(service_id)}"))
+
+    def delete_service(self, service_id: str) -> Service:
+        return Service.from_data(self._request("DELETE", f"/services/{_q(service_id)}"))
+
+    def add_service_endpoint(self, service_id: str, sandbox_id: str) -> Service:
+        """Join a same-owner Sandbox; it starts not ready."""
+        return Service.from_data(
+            self._request(
+                "POST",
+                f"/services/{_q(service_id)}/endpoints",
+                json={"sandbox_id": sandbox_id},
+            )
+        )
+
+    def set_service_endpoint_ready(
+        self, service_id: str, sandbox_id: str, ready: bool = True
+    ) -> Service:
+        """PATCH ready; setting true requires the Sandbox itself to be ready."""
+        return Service.from_data(
+            self._request(
+                "PATCH",
+                f"/services/{_q(service_id)}/endpoints/{_q(sandbox_id)}",
+                json={"ready": ready},
+            )
+        )
+
+    def remove_service_endpoint(self, service_id: str, sandbox_id: str) -> Service:
+        return Service.from_data(
+            self._request(
+                "DELETE", f"/services/{_q(service_id)}/endpoints/{_q(sandbox_id)}"
+            )
+        )
+
+    def create_sandbox_binding(self, sandbox_id: str, service_id: str) -> SandboxBinding:
+        """POST /sandboxes/{id}/bindings; a repeat is idempotent."""
+        return SandboxBinding.from_data(
+            self._request(
+                "POST",
+                f"/sandboxes/{_q(sandbox_id)}/bindings",
+                json={"service": service_id},
+            )
+        )
+
+    def list_sandbox_bindings(
+        self,
+        sandbox_id: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Page:
+        data = self._request(
+            "GET",
+            f"/sandboxes/{_q(sandbox_id)}/bindings",
+            params=_clean({"limit": limit, "cursor": cursor}),
+        )
+        return Page(
+            [SandboxBinding.from_data(item) for item in data["items"]],
+            data.get("next_cursor"),
+        )
+
+    def delete_sandbox_binding(self, sandbox_id: str, service_id: str) -> SandboxBinding:
+        return SandboxBinding.from_data(
+            self._request(
+                "DELETE", f"/sandboxes/{_q(sandbox_id)}/bindings/{_q(service_id)}"
+            )
+        )

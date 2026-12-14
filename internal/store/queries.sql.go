@@ -294,6 +294,47 @@ func (q *Queries) ClearSnapshotCurrent(ctx context.Context, id uuid.UUID) error 
 	return err
 }
 
+const clearUnreadyServiceEndpoints = `-- name: ClearUnreadyServiceEndpoints :many
+UPDATE service_endpoints e
+SET ready = false
+FROM sandboxes s
+WHERE s.id = e.sandbox_id AND e.ready
+  AND s.state <> 'ready'
+RETURNING e.service_id, e.sandbox_id
+`
+
+type ClearUnreadyServiceEndpointsRow struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+// ClearUnreadyServiceEndpoints enforces "ready only while the Sandbox is
+// ready": any Endpoint whose Sandbox left ready loses it, whether stopping,
+// stopped, failed, deleting or deleted; a Node lost stops its Sandboxes. The
+// predicate is the whole invariant, not a list of terminal states, so a stop
+// and restart cannot slip between two ticks. The Reconciler runs it before
+// re-pushing Services and SandboxLinks, so the Endpoint leaves DNS and the
+// Access Edges on the same tick (api.md §3).
+func (q *Queries) ClearUnreadyServiceEndpoints(ctx context.Context) ([]ClearUnreadyServiceEndpointsRow, error) {
+	rows, err := q.db.Query(ctx, clearUnreadyServiceEndpoints)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClearUnreadyServiceEndpointsRow{}
+	for rows.Next() {
+		var i ClearUnreadyServiceEndpointsRow
+		if err := rows.Scan(&i.ServiceID, &i.SandboxID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const collectCLILogin = `-- name: CollectCLILogin :one
 DELETE FROM cli_logins
 WHERE device_hash = $1 AND user_id IS NOT NULL AND expires_at > now()
@@ -409,6 +450,17 @@ func (q *Queries) CountRunningExecs(ctx context.Context, sandboxID uuid.UUID) (i
 	return count, err
 }
 
+const countSandboxBindings = `-- name: CountSandboxBindings :one
+SELECT count(*)::bigint FROM sandbox_bindings WHERE sandbox_id = $1
+`
+
+func (q *Queries) CountSandboxBindings(ctx context.Context, sandboxID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSandboxBindings, sandboxID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxSnapshotReferences = `-- name: CountSandboxSnapshotReferences :one
 SELECT count(*)::bigint FROM sandboxes
 WHERE state <> 'deleted' AND (kind = 'user' OR state <> 'stopped')
@@ -431,6 +483,28 @@ SELECT count(*)::bigint FROM secrets WHERE owner_id = $1
 
 func (q *Queries) CountSecrets(ctx context.Context, ownerID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSecrets, ownerID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countServiceEndpoints = `-- name: CountServiceEndpoints :one
+SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1
+`
+
+func (q *Queries) CountServiceEndpoints(ctx context.Context, serviceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countServiceEndpoints, serviceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countServices = `-- name: CountServices :one
+SELECT count(*)::bigint FROM services WHERE owner_id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) CountServices(ctx context.Context, ownerID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countServices, ownerID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -534,7 +608,7 @@ INSERT INTO sandboxes (
     id, owner_id, kind, name, labels, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, idle_stop_seconds, generation, secret_env_ct
 ) VALUES ($1, $2, 'build', $3, '{}', 'running', 'pending', $4, $5, $6, 0, 0, 1, $7)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type CreateBuildSandboxParams struct {
@@ -589,8 +663,6 @@ func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandbox
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -598,6 +670,7 @@ func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandbox
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
@@ -942,10 +1015,9 @@ const createSandbox = `-- name: CreateSandbox :one
 INSERT INTO sandboxes (
     id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
-    idempotency_key, secret_env_ct, egress_mode, egress_allow,
-    links_from, links_ports, disk
-) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17, $18)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+    idempotency_key, secret_env_ct, egress_mode, egress_allow, disk
+) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type CreateSandboxParams struct {
@@ -964,8 +1036,6 @@ type CreateSandboxParams struct {
 	SecretEnvCt     []byte
 	EgressMode      string
 	EgressAllow     []string
-	LinksFrom       []uuid.UUID
-	LinksPorts      []int32
 	Disk            int64
 }
 
@@ -987,8 +1057,6 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		arg.SecretEnvCt,
 		arg.EgressMode,
 		arg.EgressAllow,
-		arg.LinksFrom,
-		arg.LinksPorts,
 		arg.Disk,
 	)
 	var i Sandbox
@@ -1020,8 +1088,6 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -1029,7 +1095,28 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
+	return i, err
+}
+
+const createSandboxBinding = `-- name: CreateSandboxBinding :one
+
+INSERT INTO sandbox_bindings (sandbox_id, service_id)
+VALUES ($1, $2)
+RETURNING sandbox_id, service_id
+`
+
+type CreateSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+// Bindings.
+func (q *Queries) CreateSandboxBinding(ctx context.Context, arg CreateSandboxBindingParams) (SandboxBinding, error) {
+	row := q.db.QueryRow(ctx, createSandboxBinding, arg.SandboxID, arg.ServiceID)
+	var i SandboxBinding
+	err := row.Scan(&i.SandboxID, &i.ServiceID)
 	return i, err
 }
 
@@ -1055,6 +1142,67 @@ func (q *Queries) CreateSandboxVolume(ctx context.Context, arg CreateSandboxVolu
 		arg.GenerationID,
 	)
 	return err
+}
+
+const createService = `-- name: CreateService :one
+
+INSERT INTO services (id, owner_id, name, ports, allowed_consumers, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at
+`
+
+type CreateServiceParams struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	Name             string
+	Ports            []int32
+	AllowedConsumers []uuid.UUID
+	IdempotencyKey   *string
+}
+
+// Sandbox Services (api.md §3 "Sandbox Service").
+func (q *Queries) CreateService(ctx context.Context, arg CreateServiceParams) (Service, error) {
+	row := q.db.QueryRow(ctx, createService,
+		arg.ID,
+		arg.OwnerID,
+		arg.Name,
+		arg.Ports,
+		arg.AllowedConsumers,
+		arg.IdempotencyKey,
+	)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const createServiceEndpoint = `-- name: CreateServiceEndpoint :one
+
+INSERT INTO service_endpoints (service_id, sandbox_id)
+VALUES ($1, $2)
+RETURNING service_id, sandbox_id, ready
+`
+
+type CreateServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+// Endpoints.
+func (q *Queries) CreateServiceEndpoint(ctx context.Context, arg CreateServiceEndpointParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, createServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
+	return i, err
 }
 
 const createSnapshot = `-- name: CreateSnapshot :one
@@ -1412,7 +1560,7 @@ UPDATE sandboxes
 SET desired_state = 'deleted', state = 'deleting', deleted_at = now(),
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state <> 'deleted'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -1446,8 +1594,6 @@ func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, err
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -1455,8 +1601,26 @@ func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, err
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
+}
+
+const deleteSandboxBinding = `-- name: DeleteSandboxBinding :execrows
+DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2
+`
+
+type DeleteSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+func (q *Queries) DeleteSandboxBinding(ctx context.Context, arg DeleteSandboxBindingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSandboxBinding, arg.SandboxID, arg.ServiceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSecret = `-- name: DeleteSecret :one
@@ -1482,6 +1646,41 @@ func (q *Queries) DeleteSecret(ctx context.Context, arg DeleteSecretParams) (Sec
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteServiceBindings = `-- name: DeleteServiceBindings :exec
+DELETE FROM sandbox_bindings WHERE service_id = $1
+`
+
+func (q *Queries) DeleteServiceBindings(ctx context.Context, serviceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteServiceBindings, serviceID)
+	return err
+}
+
+const deleteServiceEndpoint = `-- name: DeleteServiceEndpoint :execrows
+DELETE FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2
+`
+
+type DeleteServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+func (q *Queries) DeleteServiceEndpoint(ctx context.Context, arg DeleteServiceEndpointParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteServiceEndpoints = `-- name: DeleteServiceEndpoints :exec
+DELETE FROM service_endpoints WHERE service_id = $1
+`
+
+func (q *Queries) DeleteServiceEndpoints(ctx context.Context, serviceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteServiceEndpoints, serviceID)
+	return err
 }
 
 const deleteSessionsBySid = `-- name: DeleteSessionsBySid :many
@@ -2215,7 +2414,7 @@ func (q *Queries) GetPlatformSnapshotByName(ctx context.Context, name string) (S
 }
 
 const getSandbox = `-- name: GetSandbox :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
 `
 
 func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -2249,8 +2448,6 @@ func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error)
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -2258,12 +2455,29 @@ func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error)
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
 
+const getSandboxBinding = `-- name: GetSandboxBinding :one
+SELECT sandbox_id, service_id FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2
+`
+
+type GetSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+func (q *Queries) GetSandboxBinding(ctx context.Context, arg GetSandboxBindingParams) (SandboxBinding, error) {
+	row := q.db.QueryRow(ctx, getSandboxBinding, arg.SandboxID, arg.ServiceID)
+	var i SandboxBinding
+	err := row.Scan(&i.SandboxID, &i.ServiceID)
+	return i, err
+}
+
 const getSandboxByIdempotencyKey = `-- name: GetSandboxByIdempotencyKey :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE owner_id = $1 AND kind = 'user' AND idempotency_key = $2 AND state <> 'deleted'
 `
 
@@ -2303,8 +2517,6 @@ func (q *Queries) GetSandboxByIdempotencyKey(ctx context.Context, arg GetSandbox
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -2312,12 +2524,13 @@ func (q *Queries) GetSandboxByIdempotencyKey(ctx context.Context, arg GetSandbox
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
 
 const getSandboxIncludingDeleted = `-- name: GetSandboxIncludingDeleted :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1
 `
 
 // GetSandboxIncludingDeleted does not filter kind: a build Exec's log is
@@ -2353,8 +2566,6 @@ func (q *Queries) GetSandboxIncludingDeleted(ctx context.Context, id uuid.UUID) 
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -2362,6 +2573,7 @@ func (q *Queries) GetSandboxIncludingDeleted(ctx context.Context, id uuid.UUID) 
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
@@ -2390,6 +2602,70 @@ func (q *Queries) GetSecretByName(ctx context.Context, arg GetSecretByNameParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getService = `-- name: GetService :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) GetService(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, getService, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getServiceByIdempotencyKey = `-- name: GetServiceByIdempotencyKey :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services
+WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
+`
+
+type GetServiceByIdempotencyKeyParams struct {
+	OwnerID        uuid.UUID
+	IdempotencyKey *string
+}
+
+func (q *Queries) GetServiceByIdempotencyKey(ctx context.Context, arg GetServiceByIdempotencyKeyParams) (Service, error) {
+	row := q.db.QueryRow(ctx, getServiceByIdempotencyKey, arg.OwnerID, arg.IdempotencyKey)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getServiceEndpoint = `-- name: GetServiceEndpoint :one
+SELECT service_id, sandbox_id, ready FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2
+`
+
+type GetServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+func (q *Queries) GetServiceEndpoint(ctx context.Context, arg GetServiceEndpointParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, getServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
 	return i, err
 }
 
@@ -3120,8 +3396,40 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 	return items, nil
 }
 
+const listBindingEndpointNodes = `-- name: ListBindingEndpointNodes :many
+SELECT DISTINCT t.node_id::uuid AS node_id
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE b.sandbox_id = $1 AND t.state = 'ready' AND t.node_id IS NOT NULL
+`
+
+// ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
+// the Services a Sandbox consumes: the consumer is placed on the same Node or
+// a Mesh-reachable one (runtime.md §15).
+func (q *Queries) ListBindingEndpointNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listBindingEndpointNodes, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBuildRuns = `-- name: ListBuildRuns :many
-SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk,
+SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target,
        e.id AS exec_id, e.accepted_at AS exec_accepted_at,
        e.started_at AS exec_started_at, e.deadline_at AS exec_deadline_at,
        e.cancel_requested_at AS exec_cancel_requested_at,
@@ -3203,8 +3511,6 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 			&i.Sandbox.EgressMode,
 			&i.Sandbox.EgressAllow,
 			&i.Sandbox.Address,
-			&i.Sandbox.LinksFrom,
-			&i.Sandbox.LinksPorts,
 			&i.Sandbox.HeadGenerationID,
 			&i.Sandbox.CommitRequested,
 			&i.Sandbox.CommitDone,
@@ -3212,6 +3518,7 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 			&i.Sandbox.Stage,
 			&i.Sandbox.Reason,
 			&i.Sandbox.Disk,
+			&i.Sandbox.LinkTarget,
 			&i.ExecID,
 			&i.ExecAcceptedAt,
 			&i.ExecStartedAt,
@@ -3304,6 +3611,38 @@ func (q *Queries) ListDeletedSnapshots(ctx context.Context, limit int32) ([]Snap
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEndpointConsumerNodes = `-- name: ListEndpointConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
+JOIN sandbox_bindings b ON b.service_id = sv.id
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE e.sandbox_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL
+`
+
+// ListEndpointConsumerNodes is the distinct Nodes of the ready consumers
+// bound to any Service a Sandbox is an Endpoint of: the Endpoint is placed on
+// the same Node or a Mesh-reachable one (runtime.md §15).
+func (q *Queries) ListEndpointConsumerNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEndpointConsumerNodes, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -3497,7 +3836,7 @@ func (q *Queries) ListGarbageGenerations(ctx context.Context, limit int32) ([]Ge
 }
 
 const listIdleSandboxes = `-- name: ListIdleSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE kind = 'user' AND state = 'ready' AND desired_state = 'running' AND idle_stop_seconds > 0
 ORDER BY id
 `
@@ -3541,8 +3880,6 @@ func (q *Queries) ListIdleSandboxes(ctx context.Context) ([]Sandbox, error) {
 			&i.EgressMode,
 			&i.EgressAllow,
 			&i.Address,
-			&i.LinksFrom,
-			&i.LinksPorts,
 			&i.HeadGenerationID,
 			&i.CommitRequested,
 			&i.CommitDone,
@@ -3550,6 +3887,7 @@ func (q *Queries) ListIdleSandboxes(ctx context.Context) ([]Sandbox, error) {
 			&i.Stage,
 			&i.Reason,
 			&i.Disk,
+			&i.LinkTarget,
 		); err != nil {
 			return nil, err
 		}
@@ -3574,66 +3912,6 @@ WHERE sandbox_id = $1::uuid
 // one of its Volumes' is still on a Node.
 func (q *Queries) ListLegacyDirNodes(ctx context.Context, sandboxID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listLegacyDirNodes, sandboxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var node_id uuid.UUID
-		if err := rows.Scan(&node_id); err != nil {
-			return nil, err
-		}
-		items = append(items, node_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLinkSourceNodes = `-- name: ListLinkSourceNodes :many
-SELECT DISTINCT s.node_id::uuid AS node_id
-FROM sandboxes t
-JOIN sandboxes s ON s.id = ANY (t.links_from)
-WHERE t.id = $1 AND s.deleted_at IS NULL AND s.node_id IS NOT NULL
-  AND s.state NOT IN ('pending', 'failed', 'deleted')
-`
-
-// ListLinkSourceNodes is the distinct Nodes of a Sandbox's placed Link
-// sources; a pending source does not constrain placement (api.md §3).
-func (q *Queries) ListLinkSourceNodes(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listLinkSourceNodes, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var node_id uuid.UUID
-		if err := rows.Scan(&node_id); err != nil {
-			return nil, err
-		}
-		items = append(items, node_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLinkTargetNodes = `-- name: ListLinkTargetNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM sandboxes t
-WHERE $1::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AND t.node_id IS NOT NULL
-  AND t.state NOT IN ('pending', 'failed', 'deleted')
-`
-
-// ListLinkTargetNodes is the distinct Nodes of the placed Link targets that
-// list a Sandbox as a source: a source placed after its target needs a Mesh
-// path to it as much as the reverse (api.md §3).
-func (q *Queries) ListLinkTargetNodes(ctx context.Context, sourceID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listLinkTargetNodes, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -3744,6 +4022,69 @@ func (q *Queries) ListNodeGPUs(ctx context.Context, nodeID uuid.UUID) ([]Gpu, er
 	return items, nil
 }
 
+const listNodeServices = `-- name: ListNodeServices :many
+SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
+       sv.name, sv.ports,
+       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
+       COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
+                ARRAY[]::text[])::text[] AS consumer_addresses
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+     AND c.state = 'ready' AND c.node_id IS NOT NULL
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
+ORDER BY c.node_id, sv.id, e.sandbox_id
+`
+
+type ListNodeServicesRow struct {
+	NodeID            uuid.UUID
+	ServiceID         uuid.UUID
+	OwnerID           uuid.UUID
+	Name              string
+	Ports             []int32
+	EndpointID        uuid.UUID
+	Address           string
+	ConsumerAddresses []string
+}
+
+// ListNodeServices is each Node's Services set: a Service with a consumer
+// Binding whose Sandbox runs on that Node, with every ready Endpoint
+// (node-protocol.md). A Service with no ready Endpoint still has one row,
+// with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+// consumer addresses are distinct per (Node, Service): the resolver only
+// answers them, so two Bindings cannot multiply the endpoint rows or the
+// pushed A records (api.md §3).
+func (q *Queries) ListNodeServices(ctx context.Context) ([]ListNodeServicesRow, error) {
+	rows, err := q.db.Query(ctx, listNodeServices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNodeServicesRow{}
+	for rows.Next() {
+		var i ListNodeServicesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ServiceID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Ports,
+			&i.EndpointID,
+			&i.Address,
+			&i.ConsumerAddresses,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodes = `-- name: ListNodes :many
 SELECT id, name, token_hash, paused, lost_at, agent_version, proto_major, proto_minor, last_seen_at, runtime_health, capabilities, hardware, created_at, reserved_cpu, reserved_memory, cpu_per_gpu, memory_per_gpu, deleted_at, mesh_public_key, mesh_endpoint, sandbox_subnet FROM nodes
 WHERE deleted_at IS NULL
@@ -3800,7 +4141,7 @@ func (q *Queries) ListNodes(ctx context.Context, arg ListNodesParams) ([]Node, e
 }
 
 const listOpenAdmissionRequests = `-- name: ListOpenAdmissionRequests :many
-SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.links_from, s.links_ports, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk
+SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target
 FROM admission_requests a
 JOIN sandboxes s ON s.id = a.sandbox_id
 WHERE a.ended_at IS NULL
@@ -3858,8 +4199,6 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 			&i.Sandbox.EgressMode,
 			&i.Sandbox.EgressAllow,
 			&i.Sandbox.Address,
-			&i.Sandbox.LinksFrom,
-			&i.Sandbox.LinksPorts,
 			&i.Sandbox.HeadGenerationID,
 			&i.Sandbox.CommitRequested,
 			&i.Sandbox.CommitDone,
@@ -3867,6 +4206,7 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 			&i.Sandbox.Stage,
 			&i.Sandbox.Reason,
 			&i.Sandbox.Disk,
+			&i.Sandbox.LinkTarget,
 		); err != nil {
 			return nil, err
 		}
@@ -3880,7 +4220,7 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 
 const listReconcilableSandboxes = `-- name: ListReconcilableSandboxes :many
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE kind = 'user'
   AND (state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
        -- A failed Sandbox can still hold a Runtime; the stop
@@ -3930,8 +4270,6 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 			&i.EgressMode,
 			&i.EgressAllow,
 			&i.Address,
-			&i.LinksFrom,
-			&i.LinksPorts,
 			&i.HeadGenerationID,
 			&i.CommitRequested,
 			&i.CommitDone,
@@ -3939,6 +4277,92 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 			&i.Stage,
 			&i.Reason,
 			&i.Disk,
+			&i.LinkTarget,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxAccessTargets = `-- name: ListSandboxAccessTargets :many
+SELECT id, node_id FROM sandboxes
+WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
+ORDER BY id
+`
+
+type ListSandboxAccessTargetsRow struct {
+	ID     uuid.UUID
+	NodeID *uuid.UUID
+}
+
+// ListSandboxAccessTargets names the running Endpoints an Agent must mark
+// with SandboxAccessTarget; CreateSandbox.link_target covers the rest
+// (node-protocol.md).
+func (q *Queries) ListSandboxAccessTargets(ctx context.Context) ([]ListSandboxAccessTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listSandboxAccessTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxAccessTargetsRow{}
+	for rows.Next() {
+		var i ListSandboxAccessTargetsRow
+		if err := rows.Scan(&i.ID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxBindings = `-- name: ListSandboxBindings :many
+SELECT b.sandbox_id, b.service_id, s.name, s.ports
+FROM sandbox_bindings b
+JOIN services s ON s.id = b.service_id
+WHERE b.sandbox_id = $1
+  AND s.deleted_at IS NULL
+  AND ($2::uuid IS NULL OR b.service_id > $2)
+ORDER BY b.service_id
+LIMIT $3
+`
+
+type ListSandboxBindingsParams struct {
+	SandboxID uuid.UUID
+	After     *uuid.UUID
+	Limit     int32
+}
+
+type ListSandboxBindingsRow struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+	Name      string
+	Ports     []int32
+}
+
+// ListSandboxBindings joins the Service so the response names what the
+// Binding authorises.
+func (q *Queries) ListSandboxBindings(ctx context.Context, arg ListSandboxBindingsParams) ([]ListSandboxBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSandboxBindings, arg.SandboxID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBindingsRow{}
+	for rows.Next() {
+		var i ListSandboxBindingsRow
+		if err := rows.Scan(
+			&i.SandboxID,
+			&i.ServiceID,
+			&i.Name,
+			&i.Ports,
 		); err != nil {
 			return nil, err
 		}
@@ -3967,59 +4391,6 @@ func (q *Queries) ListSandboxGPUs(ctx context.Context, sandboxID uuid.UUID) ([]s
 			return nil, err
 		}
 		items = append(items, gpu_uuid)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSandboxLinkEnds = `-- name: ListSandboxLinkEnds :many
-SELECT t.id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
-       src.id::uuid AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
-       t.links_ports
-FROM sandboxes t
-CROSS JOIN LATERAL unnest(t.links_from) AS src(id)
-LEFT JOIN sandboxes s ON s.id = src.id AND s.deleted_at IS NULL
-WHERE t.deleted_at IS NULL AND t.address IS NOT NULL AND t.node_id IS NOT NULL
-ORDER BY t.id, src.id
-`
-
-type ListSandboxLinkEndsRow struct {
-	TargetID      uuid.UUID
-	TargetNodeID  uuid.UUID
-	TargetAddress string
-	SourceID      uuid.UUID
-	SourceNodeID  *uuid.UUID
-	SourceAddress string
-	LinksPorts    []int32
-}
-
-// ListSandboxLinkEnds is every Sandbox Link whose target is addressed, with
-// the Node of each end: the rows each Node's SandboxLinks is cut from
-// (node-protocol.md). A source that is not running, or deleted, has an empty
-// address, so the target's inbound chain still ends in a drop (api.md §3).
-func (q *Queries) ListSandboxLinkEnds(ctx context.Context) ([]ListSandboxLinkEndsRow, error) {
-	rows, err := q.db.Query(ctx, listSandboxLinkEnds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSandboxLinkEndsRow{}
-	for rows.Next() {
-		var i ListSandboxLinkEndsRow
-		if err := rows.Scan(
-			&i.TargetID,
-			&i.TargetNodeID,
-			&i.TargetAddress,
-			&i.SourceID,
-			&i.SourceNodeID,
-			&i.SourceAddress,
-			&i.LinksPorts,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -4102,7 +4473,7 @@ func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 }
 
 const listSandboxes = `-- name: ListSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE owner_id = $1
   AND kind = 'user'
   AND state <> 'deleted'
@@ -4174,8 +4545,6 @@ func (q *Queries) ListSandboxes(ctx context.Context, arg ListSandboxesParams) ([
 			&i.EgressMode,
 			&i.EgressAllow,
 			&i.Address,
-			&i.LinksFrom,
-			&i.LinksPorts,
 			&i.HeadGenerationID,
 			&i.CommitRequested,
 			&i.CommitDone,
@@ -4183,6 +4552,7 @@ func (q *Queries) ListSandboxes(ctx context.Context, arg ListSandboxesParams) ([
 			&i.Stage,
 			&i.Reason,
 			&i.Disk,
+			&i.LinkTarget,
 		); err != nil {
 			return nil, err
 		}
@@ -4226,6 +4596,211 @@ func (q *Queries) ListSecrets(ctx context.Context, arg ListSecretsParams) ([]Sec
 			&i.Size,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceAccessEnds = `-- name: ListServiceAccessEnds :many
+SELECT e.sandbox_id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
+       b.sandbox_id AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
+       sv.ports
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+LEFT JOIN sandboxes s ON s.id = b.sandbox_id AND s.deleted_at IS NULL
+WHERE t.address IS NOT NULL AND t.node_id IS NOT NULL
+ORDER BY e.sandbox_id, b.sandbox_id
+`
+
+type ListServiceAccessEndsRow struct {
+	TargetID      uuid.UUID
+	TargetNodeID  uuid.UUID
+	TargetAddress string
+	SourceID      uuid.UUID
+	SourceNodeID  *uuid.UUID
+	SourceAddress string
+	Ports         []int32
+}
+
+// ListServiceAccessEnds compiles every (Binding, ready endpoint) into an
+// Access Edge: target=endpoint, source=consumer, ports=Service.ports
+// (api.md §3, runtime.md §13). A consumer that is not running, or deleted,
+// has an empty source address; the endpoint keeps its inbound drop chain.
+func (q *Queries) ListServiceAccessEnds(ctx context.Context) ([]ListServiceAccessEndsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceAccessEnds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServiceAccessEndsRow{}
+	for rows.Next() {
+		var i ListServiceAccessEndsRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TargetNodeID,
+			&i.TargetAddress,
+			&i.SourceID,
+			&i.SourceNodeID,
+			&i.SourceAddress,
+			&i.Ports,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceEndpoints = `-- name: ListServiceEndpoints :many
+SELECT e.service_id, e.sandbox_id, e.ready, s.state AS state, COALESCE(s.address, '')::text AS address
+FROM service_endpoints e
+JOIN sandboxes s ON s.id = e.sandbox_id
+WHERE e.service_id = $1
+ORDER BY e.sandbox_id
+`
+
+type ListServiceEndpointsRow struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+	Ready     bool
+	State     string
+	Address   string
+}
+
+// ListServiceEndpoints carries the Sandbox's current state and address for
+// the Service response (api.md §3).
+func (q *Queries) ListServiceEndpoints(ctx context.Context, serviceID uuid.UUID) ([]ListServiceEndpointsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceEndpoints, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServiceEndpointsRow{}
+	for rows.Next() {
+		var i ListServiceEndpointsRow
+		if err := rows.Scan(
+			&i.ServiceID,
+			&i.SandboxID,
+			&i.Ready,
+			&i.State,
+			&i.Address,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceReadyConsumerNodes = `-- name: ListServiceReadyConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE b.service_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL
+`
+
+// ListServiceReadyConsumerNodes is the distinct Nodes of a Service's placed
+// consumers: an Endpoint added while placed needs the same Node or a live
+// Mesh path to each (api.md §3, runtime.md §15).
+func (q *Queries) ListServiceReadyConsumerNodes(ctx context.Context, serviceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listServiceReadyConsumerNodes, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceReadyEndpointNodes = `-- name: ListServiceReadyEndpointNodes :many
+SELECT DISTINCT t.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE e.service_id = $1 AND e.ready AND t.state = 'ready' AND t.node_id IS NOT NULL
+`
+
+// ListServiceReadyEndpointNodes is the distinct Nodes of a Service's ready
+// Endpoints that are themselves ready and placed: a Binding added by a placed
+// consumer needs the same Node or a live Mesh path to each (api.md §3,
+// runtime.md §15).
+func (q *Queries) ListServiceReadyEndpointNodes(ctx context.Context, serviceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listServiceReadyEndpointNodes, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServices = `-- name: ListServices :many
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services
+WHERE owner_id = $1
+  AND deleted_at IS NULL
+  AND ($2::uuid IS NULL OR id > $2)
+ORDER BY id
+LIMIT $3
+`
+
+type ListServicesParams struct {
+	OwnerID uuid.UUID
+	After   *uuid.UUID
+	Limit   int32
+}
+
+func (q *Queries) ListServices(ctx context.Context, arg ListServicesParams) ([]Service, error) {
+	rows, err := q.db.Query(ctx, listServices, arg.OwnerID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Service{}
+	for rows.Next() {
+		var i Service
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Ports,
+			&i.AllowedConsumers,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -4583,7 +5158,7 @@ func (q *Queries) LockExecStoredSeq(ctx context.Context, id uuid.UUID) (int64, e
 
 const lockGenerationSandbox = `-- name: LockGenerationSandbox :one
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 FOR UPDATE
 `
 
 // Generations (Volumes, node-protocol.md "Generation 提交").
@@ -4620,8 +5195,6 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -4629,6 +5202,7 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
@@ -4679,6 +5253,55 @@ func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume
 	return i, err
 }
 
+const lockSandbox = `-- name: LockSandbox :one
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+// LockSandbox takes a Sandbox's row lock so concurrent Binding creates for it
+// serialize their count and insert.
+func (q *Queries) LockSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
+	row := q.db.QueryRow(ctx, lockSandbox, id)
+	var i Sandbox
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Labels,
+		&i.DesiredState,
+		&i.State,
+		&i.Cause,
+		&i.NodeID,
+		&i.SnapshotDigest,
+		&i.Cpu,
+		&i.Memory,
+		&i.GpuCount,
+		&i.IdleStopSeconds,
+		&i.LastActivityAt,
+		&i.SecretEnvCt,
+		&i.Generation,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.GpuModel,
+		&i.Conditions,
+		&i.Kind,
+		&i.Runtime,
+		&i.EgressMode,
+		&i.EgressAllow,
+		&i.Address,
+		&i.HeadGenerationID,
+		&i.CommitRequested,
+		&i.CommitDone,
+		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
+		&i.LinkTarget,
+	)
+	return i, err
+}
+
 const lockSandboxVolumes = `-- name: LockSandboxVolumes :many
 SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at, v.mode FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id
@@ -4718,6 +5341,29 @@ func (q *Queries) LockSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockService = `-- name: LockService :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+// LockService serializes Endpoint creation so two requests cannot both pass
+// the per-Service Endpoint limit.
+func (q *Queries) LockService(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, lockService, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const lockSnapshot = `-- name: LockSnapshot :one
@@ -4876,6 +5522,23 @@ func (q *Queries) MarkSandboxFailed(ctx context.Context, arg MarkSandboxFailedPa
 	return result.RowsAffected(), nil
 }
 
+const markSandboxLinkTargets = `-- name: MarkSandboxLinkTargets :execrows
+UPDATE sandboxes s SET link_target = true
+FROM (SELECT DISTINCT sandbox_id FROM service_endpoints) e
+WHERE s.id = e.sandbox_id AND NOT s.link_target
+`
+
+// MarkSandboxLinkTargets sets the persistent link_target flag the first time
+// a Sandbox becomes a Service Endpoint; it is never cleared (schema.md). The
+// distinct set keeps the sweep off a repeated full scan of service_endpoints.
+func (q *Queries) MarkSandboxLinkTargets(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, markSandboxLinkTargets)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markSandboxReady = `-- name: MarkSandboxReady :execrows
 
 UPDATE sandboxes
@@ -4937,6 +5600,31 @@ func (q *Queries) MarkSandboxStopped(ctx context.Context, arg MarkSandboxStopped
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markServiceDeleted = `-- name: MarkServiceDeleted :one
+UPDATE services SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at
+`
+
+// MarkServiceDeleted tombstones the Service and frees its name at once; the
+// handler removes its Endpoint and Binding rows in the same transaction.
+func (q *Queries) MarkServiceDeleted(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, markServiceDeleted, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const markSnapshotVersionFailed = `-- name: MarkSnapshotVersionFailed :one
@@ -5289,6 +5977,28 @@ func (q *Queries) PurgeSandboxIdempotencyKeys(ctx context.Context) error {
 	return err
 }
 
+const purgeServiceIdempotencyKeys = `-- name: PurgeServiceIdempotencyKeys :exec
+UPDATE services SET idempotency_key = NULL
+WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
+`
+
+func (q *Queries) PurgeServiceIdempotencyKeys(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, purgeServiceIdempotencyKeys)
+	return err
+}
+
+const purgeServiceTombstones = `-- name: PurgeServiceTombstones :exec
+DELETE FROM services WHERE deleted_at IS NOT NULL AND deleted_at < now() - interval '24 hours'
+`
+
+// PurgeServiceTombstones removes a Service tombstone a day after deletion.
+// The handler removed its Endpoint and Binding rows with the deletion, and a
+// Service owns no external object (api.md §3, schema.md).
+func (q *Queries) PurgeServiceTombstones(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, purgeServiceTombstones)
+	return err
+}
+
 const purgeSnapshotIdempotencyKeys = `-- name: PurgeSnapshotIdempotencyKeys :exec
 UPDATE snapshots SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
@@ -5389,7 +6099,7 @@ SET commit_requested = commit_requested + 1,
 WHERE id = $1 AND state = 'ready'
   AND ($2::text IS NULL
        OR commit_idempotency_key IS DISTINCT FROM $2::text)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type RequestSandboxCommitParams struct {
@@ -5431,8 +6141,6 @@ func (q *Queries) RequestSandboxCommit(ctx context.Context, arg RequestSandboxCo
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -5440,6 +6148,7 @@ func (q *Queries) RequestSandboxCommit(ctx context.Context, arg RequestSandboxCo
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
@@ -5508,6 +6217,21 @@ func (q *Queries) ReusableVolumeUpload(ctx context.Context, arg ReusableVolumeUp
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const sandboxNeedsServiceDNS = `-- name: SandboxNeedsServiceDNS :one
+SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
+    OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1)
+`
+
+// SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
+// Endpoint, which limits its placement to Nodes that enforce both service_dns
+// and sandbox_links (api.md §3).
+func (q *Queries) SandboxNeedsServiceDNS(ctx context.Context, sandboxID uuid.UUID) (*bool, error) {
+	row := q.db.QueryRow(ctx, sandboxNeedsServiceDNS, sandboxID)
+	var column_1 *bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const sandboxPlaced = `-- name: SandboxPlaced :one
@@ -5719,6 +6443,25 @@ func (q *Queries) SetSandboxStopping(ctx context.Context, id uuid.UUID) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const setServiceEndpointReady = `-- name: SetServiceEndpointReady :one
+UPDATE service_endpoints SET ready = $3
+WHERE service_id = $1 AND sandbox_id = $2
+RETURNING service_id, sandbox_id, ready
+`
+
+type SetServiceEndpointReadyParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+	Ready     bool
+}
+
+func (q *Queries) SetServiceEndpointReady(ctx context.Context, arg SetServiceEndpointReadyParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, setServiceEndpointReady, arg.ServiceID, arg.SandboxID, arg.Ready)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
+	return i, err
+}
+
 const setSnapshotCurrentVersion = `-- name: SetSnapshotCurrentVersion :one
 UPDATE snapshots SET current_version_id = $1
 WHERE id = $2 AND deleted_at IS NULL
@@ -5880,7 +6623,7 @@ UPDATE sandboxes
 SET desired_state = 'running', state = 'pending', cause = NULL, stage = NULL, reason = NULL, address = NULL,
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state = 'stopped'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -5914,8 +6657,6 @@ func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, erro
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -5923,6 +6664,7 @@ func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, erro
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }
@@ -5932,7 +6674,7 @@ UPDATE sandboxes
 SET desired_state = 'stopped', state = 'stopping',
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state IN ('pending', 'provisioning', 'ready')
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -5966,8 +6708,6 @@ func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error
 		&i.EgressMode,
 		&i.EgressAllow,
 		&i.Address,
-		&i.LinksFrom,
-		&i.LinksPorts,
 		&i.HeadGenerationID,
 		&i.CommitRequested,
 		&i.CommitDone,
@@ -5975,6 +6715,7 @@ func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error
 		&i.Stage,
 		&i.Reason,
 		&i.Disk,
+		&i.LinkTarget,
 	)
 	return i, err
 }

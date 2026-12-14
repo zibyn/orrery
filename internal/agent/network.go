@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -42,6 +43,9 @@ type sandboxNetwork struct {
 	// LinkTarget is CreateSandbox.link_target: the inbound chain is rendered
 	// before any SandboxLinks names this Sandbox (node-protocol.md).
 	LinkTarget bool `json:"link_target,omitempty"`
+	// DNSZone is CreateSandbox.dns_zone, the owner zone this Sandbox's
+	// queries are answered for (runtime.md §13).
+	DNSZone string `json:"dns_zone,omitempty"`
 }
 
 // recordedAddress is the address in the Sandbox's network.json, or empty when
@@ -314,7 +318,7 @@ var liveAddresses = func() map[netip.Addr]bool {
 // into dir network.json (veth, address, Egress Policy and Link target flag,
 // which a render reads) and the files mounted over /etc (runtime.md §2, §13).
 // The caller renders.
-func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egressRule, linkTarget bool) (sandboxNetwork, error) {
+func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egressRule, linkTarget bool, dnsZone string) (sandboxNetwork, error) {
 	subnet, gateway, err := sandboxGateway(d.subnet)
 	if err != nil {
 		return sandboxNetwork{}, err
@@ -327,7 +331,10 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 	if err != nil {
 		return sandboxNetwork{}, err
 	}
-	network := sandboxNetwork{HostVeth: hostVethName(id), Address: addr.String(), Policy: policy, LinkTarget: linkTarget}
+	network := sandboxNetwork{
+		HostVeth: hostVethName(id), Address: addr.String(), Policy: policy,
+		LinkTarget: linkTarget, DNSZone: dnsZone,
+	}
 	if err := os.MkdirAll(filepath.Dir(netnsMarker(d.r.dataRoot, id)), 0o755); err != nil {
 		return sandboxNetwork{}, err
 	}
@@ -340,7 +347,7 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 	if err := saveNetwork(dir, network); err != nil {
 		return sandboxNetwork{}, err
 	}
-	if err := writeSandboxEtc(filepath.Join(dir, "etc"), id.String(), network.Address); err != nil {
+	if err := writeSandboxEtc(filepath.Join(dir, "etc"), id.String(), network.Address, gateway.String(), dnsZone); err != nil {
 		return sandboxNetwork{}, err
 	}
 	return network, nil
@@ -423,14 +430,57 @@ func (d *containerdDriver) setProbeLink(link *nodev1.SandboxLink) {
 	d.networkMu.Unlock()
 }
 
-// setLinks replaces the SandboxLinks set, records it for a restart, and
-// re-renders (runtime.md §13). A failed record still renders the new set.
+// setLinks replaces the SandboxLinks set, records it for a restart, renders
+// the new tables, and only then flushes the connections of every edge that
+// disappeared (runtime.md §13). Rendering first means the new table no longer
+// accepts the removed edge, so a pair flushed after the render cannot be
+// revived by a SYN that raced it under the old table. A failed record still
+// renders the new set.
 func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.SandboxLink) error {
 	d.networkMu.Lock()
+	old := d.links
 	d.links = links
 	saveErr := saveSandboxLinks(d.r.dataRoot, links)
 	d.networkMu.Unlock()
-	return errors.Join(d.applyNetwork(ctx), saveErr)
+	removed := removedLinks(old, links)
+	applyErr := d.applyNetwork(ctx)
+	for _, gone := range removed {
+		flushEdge(gone.SourceAddress, gone.TargetAddress)
+	}
+	return errors.Join(applyErr, saveErr)
+}
+
+// linkKey is a SandboxLink's identity: the same fields, in the same order,
+// that proto.Equal compares. It lets removedLinks diff sets in O(E) instead
+// of O(E²) on every push.
+func linkKey(link *nodev1.SandboxLink) string {
+	var key strings.Builder
+	for _, field := range []string{link.TargetId, link.TargetAddress, link.SourceId, link.SourceAddress} {
+		key.WriteString(field)
+		key.WriteByte(0) // ids and addresses never contain NUL
+	}
+	for _, port := range link.Ports {
+		key.WriteString(strconv.FormatUint(uint64(port), 10))
+		key.WriteByte(',')
+	}
+	return key.String()
+}
+
+// removedLinks is every old edge with no identical new edge. An address or
+// port change is a removal of the old pair, so its connections are flushed
+// too.
+func removedLinks(old, current []*nodev1.SandboxLink) []*nodev1.SandboxLink {
+	kept := make(map[string]struct{}, len(current))
+	for _, link := range current {
+		kept[linkKey(link)] = struct{}{}
+	}
+	var removed []*nodev1.SandboxLink
+	for _, before := range old {
+		if _, ok := kept[linkKey(before)]; !ok {
+			removed = append(removed, before)
+		}
+	}
+	return removed
 }
 
 func sandboxLinksPath(dataRoot string) string { return filepath.Join(dataRoot, "sandbox-links.pb") }
@@ -487,8 +537,17 @@ func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 	if d.probeLink != nil {
 		state.links = append(slices.Clone(d.links), d.probeLink)
 	}
-	return applyTables(renderNetwork(state))
+	if d.dns != nil {
+		// The resolver answers by source address: record each Sandbox's owner
+		// zone from network.json (runtime.md §13).
+		d.dns.setSources(state.sandboxes)
+	}
+	return applyNetworkTables(renderNetwork(state))
 }
+
+// applyNetworkTables is a variable so a unit test can observe a render
+// without touching the host.
+var applyNetworkTables = applyTables
 
 // recordedNetworks is every Sandbox's network.json in the data root.
 func recordedNetworks(dataRoot string) (map[uuid.UUID]sandboxNetwork, error) {
@@ -529,30 +588,53 @@ func hostResolvConf() string {
 	return ""
 }
 
-// sandboxResolvConf drops loopback nameservers: the Sandbox's loopback is not
-// the host's.
-func sandboxResolvConf(host string) string {
-	var out strings.Builder
+// sandboxResolvConf puts the owner zone first in search and the bridge
+// gateway first in nameserver, then keeps the host's upstreams; the Sandbox's
+// loopback is not the host's, so loopback nameservers are dropped
+// (runtime.md §2). A Local Sandbox passes no zone and keeps today's file.
+func sandboxResolvConf(host, gateway, zone string) string {
+	var search []string
+	if zone != "" {
+		search = append(search, zone)
+	}
+	var rest strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(host, "\n"), "\n") {
-		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "nameserver" {
-			if addr, err := netip.ParseAddr(fields[1]); err == nil && addr.IsLoopback() {
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			switch fields[0] {
+			case "search", "domain":
+				search = append(search, fields[1:]...)
 				continue
+			case "nameserver":
+				if len(fields) >= 2 {
+					if addr, err := netip.ParseAddr(fields[1]); err == nil && addr.IsLoopback() {
+						continue
+					}
+				}
 			}
 		}
-		if line == "" && out.Len() == 0 {
+		if line == "" && rest.Len() == 0 {
 			continue
 		}
-		out.WriteString(line + "\n")
+		rest.WriteString(line + "\n")
 	}
+	var out strings.Builder
+	if len(search) > 0 {
+		out.WriteString("search " + strings.Join(search, " ") + "\n")
+	}
+	if gateway != "" {
+		out.WriteString("nameserver " + gateway + "\n")
+	}
+	out.WriteString(rest.String())
 	return out.String()
 }
 
-func writeSandboxEtc(dir, hostname, address string) error {
+func writeSandboxEtc(dir, hostname, address, gateway, zone string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	files := map[string]string{
-		"resolv.conf": sandboxResolvConf(hostResolvConf()),
+		"resolv.conf": sandboxResolvConf(hostResolvConf(), gateway, zone),
 		"hosts":       "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" + address + "\t" + hostname + "\n",
 		"hostname":    hostname + "\n",
 	}
@@ -580,4 +662,60 @@ func flushConntrack(address string) {
 	if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, &from, &to); err != nil {
 		slog.Warn("flush the conntrack entries of a released address", "address", address, "error", err)
 	}
+}
+
+// flushEdge forgets the established connections of one Access Edge pair, so a
+// removed edge breaks now rather than at the next reconnect (runtime.md §13).
+// A variable so a unit test can observe the pairs without touching the host.
+var flushEdge = flushConntrackPair
+
+func flushConntrackPair(source, target string) {
+	src := net.ParseIP(source).To4()
+	dst := net.ParseIP(target).To4()
+	if src == nil || dst == nil {
+		return
+	}
+	var pair netlink.ConntrackFilter
+	if pair.AddIP(netlink.ConntrackOrigSrcIP, src) != nil || pair.AddIP(netlink.ConntrackOrigDstIP, dst) != nil {
+		return
+	}
+	if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, &pair); err != nil {
+		slog.Warn("flush the conntrack entries of a removed Access Edge",
+			"source", source, "target", target, "error", err)
+	}
+}
+
+// markAccessTarget records a running Sandbox as an Access Edge endpoint: its
+// inbound drop chain is rendered before any edge names it, and the flag is
+// never cleared (node-protocol.md, runtime.md §13).
+func (d *containerdDriver) markAccessTarget(ctx context.Context, id uuid.UUID) error {
+	dir := sandboxPath(d.r.dataRoot, id)
+	d.networkMu.Lock()
+	raw, err := os.ReadFile(filepath.Join(dir, "network.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		d.networkMu.Unlock()
+		return nil // not running here; CreateSandbox.link_target covers it
+	}
+	if err != nil {
+		d.networkMu.Unlock()
+		return err
+	}
+	var network sandboxNetwork
+	if err := json.Unmarshal(raw, &network); err != nil {
+		d.networkMu.Unlock()
+		return err
+	}
+	if network.LinkTarget {
+		// The Control Plane re-sends SandboxAccessTarget for every ready
+		// endpoint after a reconnect; its chain is already rendered.
+		d.networkMu.Unlock()
+		return nil
+	}
+	network.LinkTarget = true
+	if err := saveNetwork(dir, network); err != nil {
+		d.networkMu.Unlock()
+		return err
+	}
+	d.networkMu.Unlock()
+	return d.applyNetwork(ctx)
 }

@@ -49,6 +49,12 @@ type runtimeDriver interface {
 	startForward(ctx context.Context, sandboxID uuid.UUID, args ...string) error
 	// setLinks replaces the SandboxLinks set and re-renders (runtime.md §13).
 	setLinks(ctx context.Context, links []*nodev1.SandboxLink) error
+	// setServices replaces the Service names the gateway resolver answers
+	// (node-protocol.md).
+	setServices(services []*nodev1.SandboxService) error
+	// markAccessTarget records a running Sandbox as an Access Edge endpoint
+	// and re-renders; the flag is never cleared (node-protocol.md).
+	markAccessTarget(ctx context.Context, sandboxID uuid.UUID) error
 	close()
 }
 

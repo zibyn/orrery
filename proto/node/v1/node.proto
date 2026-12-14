@@ -312,7 +312,44 @@ message ControlMessage {
     SandboxLinks sandbox_links = 12;
     DropSandboxDisk drop_sandbox_disk = 14;
     CommitSandbox commit_sandbox = 15;
+    SandboxAccessTarget sandbox_access_target = 16;
+    Services services = 17;
   }
+}
+
+// Services is every Sandbox Service with a consumer Binding on this Node,
+// sent whole whenever it changes (node-protocol.md, api.md §3). It carries
+// the ready Endpoints only; an absent address means the Endpoint is not
+// running. Agents older than minor 10 are never sent it.
+message Services {
+  repeated SandboxService services = 1;
+}
+
+message SandboxService {
+  string service_id = 1;
+  // The owner's zone `<owner-uuid-without-hyphens>.orrery` (api.md §3).
+  string owner_zone = 2;
+  // The RFC 1123 Service name, a single label inside owner_zone.
+  string name = 3;
+  repeated uint32 ports = 4;
+  repeated ServiceEndpoint endpoints = 5;
+  // The addresses of the consumer Sandboxes bound to the Service on this
+  // Node; only these sources may resolve its name (api.md §3).
+  repeated string consumer_addresses = 6;
+}
+
+message ServiceEndpoint {
+  string endpoint_id = 1;
+  // Empty when the Endpoint is not running (api.md §3).
+  string address = 2;
+}
+
+// SandboxAccessTarget marks a running Sandbox as an Access Edge endpoint
+// (node-protocol.md, runtime.md §13). The Agent records link_target in its
+// network.json and re-renders the inbound drop chain; it never clears the
+// flag. Idempotent. Agents older than minor 10 are never sent it.
+message SandboxAccessTarget {
+  string sandbox_id = 1;
 }
 
 // SandboxLinks is every Sandbox Link with an end on this Node and both ends
@@ -443,6 +480,9 @@ message CreateSandbox {
   RestoreGeneration restore = 11;
   // Volumes to mount writable through orrery-volumefs (runtime.md §17).
   repeated VolumeMount volumes = 12;
+  // The Sandbox owner's DNS zone `<owner-uuid-without-hyphens>.orrery`;
+  // empty for the Local Runtime (node-protocol.md, runtime.md §13).
+  string dns_zone = 13;
 }
 
 message RestoreGeneration {

@@ -223,8 +223,6 @@ type Sandbox struct {
 	EgressMode           string
 	EgressAllow          []string
 	Address              *string
-	LinksFrom            []uuid.UUID
-	LinksPorts           []int32
 	HeadGenerationID     *uuid.UUID
 	CommitRequested      int64
 	CommitDone           int64
@@ -232,6 +230,12 @@ type Sandbox struct {
 	Stage                *string
 	Reason               *string
 	Disk                 int64
+	LinkTarget           bool
+}
+
+type SandboxBinding struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
 }
 
 type SandboxVolume struct {
@@ -252,6 +256,24 @@ type Secret struct {
 	Size       int32
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type Service struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	Name             string
+	Ports            []int32
+	AllowedConsumers []uuid.UUID
+	IdempotencyKey   *string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+}
+
+type ServiceEndpoint struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+	Ready     bool
 }
 
 type Snapshot struct {

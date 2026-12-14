@@ -10,7 +10,7 @@ import "encoding/json"
 // refused.
 const (
 	Major uint32 = 1
-	Minor uint32 = 9
+	Minor uint32 = 10
 )
 
 // Capability names are the Runtime Provider facts a Node self-checks
@@ -41,6 +41,9 @@ const (
 	// CapSandboxLinks is enforced only after the registration Link
 	// self-check passes (runtime.md §13).
 	CapSandboxLinks = "sandbox_links"
+	// CapServiceDNS is enforced only after the registration gateway DNS
+	// self-check passes (runtime.md §13).
+	CapServiceDNS = "service_dns"
 )
 
 // Required lists the capabilities a container Runtime must enforce before the
