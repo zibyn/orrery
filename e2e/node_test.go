@@ -233,7 +233,7 @@ func ensureVolumeFS(t *testing.T, dataRoot string) (control, presign string) {
 		volumeFSMu.Unlock()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "resources", "*"))
+		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "generations", "*"))
 		// A Volume stays mounted when its Agent dies before stopping the Sandbox (a lost Node).
 		volumes, _ := filepath.Glob(filepath.Join(dataRoot, "volumes", "*", "mnt"))
 		for _, mount := range append(mounts, volumes...) {
