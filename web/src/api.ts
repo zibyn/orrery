@@ -184,30 +184,6 @@ export type SnapshotVersion = {
   created_at: string | null
 }
 
-export type Resource = {
-  id: string
-  name: string
-  current_version_id: string | null
-  created_at: string
-  deleted_at: string | null
-}
-
-export type ResourceVersionState = 'pending' | 'ready' | 'failed' | 'unavailable'
-
-export type ResourceVersion = {
-  id: string
-  resource_id: string
-  address: string | null
-  size: number
-  state: ResourceVersionState
-  cause: string | null
-  // {source: 'upload'}, {source: 'sandbox', sandbox: {id, path}} or
-  // {source: 'volume', volume: {id, path, generation_id}}.
-  provenance: Record<string, unknown>
-  created_at: string
-  expires_at: string | null
-}
-
 export type ManifestEntry = {
   path: string
   type: 'file' | 'dir' | 'symlink'

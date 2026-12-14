@@ -40,6 +40,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
+import { formatBytes } from '@/lib/files'
 import { useLocale } from '@/lib/i18n'
 import { formatTimestamp } from '@/lib/tokens'
 import { m } from '@/paraglide/messages'
@@ -194,6 +195,11 @@ function VolumesPage() {
                 </ItemTitle>
                 <ItemDescription>
                   {m.volume_mode()}: {volume.mode === 'ro' ? m.volume_mode_ro() : m.volume_mode_rw()}
+                  {' · '}
+                  {m.volume_committed()}:{' '}
+                  {volume.committed_at ? formatTimestamp(volume.committed_at) : m.volume_never_committed()}
+                  {' · '}
+                  {formatBytes(volume.size)}
                   {' · '}
                   {m.common_created({ time: formatTimestamp(volume.created_at) })}
                   {volume.held_by && (

@@ -18,8 +18,6 @@ import { Route as AuthedSecretsRouteImport } from './routes/_authed.secrets'
 import { Route as AuthedAdminAuditRouteImport } from './routes/_authed.admin.audit'
 import { Route as AuthedAdminNodesRouteImport } from './routes/_authed.admin.nodes'
 import { Route as AuthedAdminUsersRouteImport } from './routes/_authed.admin.users'
-import { Route as AuthedResourcesIndexRouteImport } from './routes/_authed.resources.index'
-import { Route as AuthedResourcesIdRouteImport } from './routes/_authed.resources.$id'
 import { Route as AuthedSandboxesIndexRouteImport } from './routes/_authed.sandboxes.index'
 import { Route as AuthedSandboxesIdRouteImport } from './routes/_authed.sandboxes.$id'
 import { Route as AuthedSandboxesNewRouteImport } from './routes/_authed.sandboxes.new'
@@ -75,16 +73,6 @@ const AuthedAdminNodesRoute = AuthedAdminNodesRouteImport.update({
 const AuthedAdminUsersRoute = AuthedAdminUsersRouteImport.update({
   id: '/admin/users',
   path: '/admin/users',
-  getParentRoute: () => AuthedRoute,
-} as any)
-const AuthedResourcesIndexRoute = AuthedResourcesIndexRouteImport.update({
-  id: '/resources/',
-  path: '/resources/',
-  getParentRoute: () => AuthedRoute,
-} as any)
-const AuthedResourcesIdRoute = AuthedResourcesIdRouteImport.update({
-  id: '/resources/$id',
-  path: '/resources/$id',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedSandboxesIndexRoute = AuthedSandboxesIndexRouteImport.update({
@@ -159,13 +147,11 @@ export interface FileRoutesByFullPath {
   '/admin/audit': typeof AuthedAdminAuditRoute
   '/admin/nodes': typeof AuthedAdminNodesRoute
   '/admin/users': typeof AuthedAdminUsersRoute
-  '/resources/$id': typeof AuthedResourcesIdRoute
   '/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/sandboxes/new': typeof AuthedSandboxesNewRoute
   '/snapshots/$id': typeof AuthedSnapshotsIdRoute
   '/snapshots/new': typeof AuthedSnapshotsNewRoute
   '/volumes/$id': typeof AuthedVolumesIdRoute
-  '/resources/': typeof AuthedResourcesIndexRoute
   '/sandboxes/': typeof AuthedSandboxesIndexRoute
   '/snapshots/': typeof AuthedSnapshotsIndexRoute
   '/volumes/': typeof AuthedVolumesIndexRoute
@@ -183,13 +169,11 @@ export interface FileRoutesByTo {
   '/admin/audit': typeof AuthedAdminAuditRoute
   '/admin/nodes': typeof AuthedAdminNodesRoute
   '/admin/users': typeof AuthedAdminUsersRoute
-  '/resources/$id': typeof AuthedResourcesIdRoute
   '/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/sandboxes/new': typeof AuthedSandboxesNewRoute
   '/snapshots/$id': typeof AuthedSnapshotsIdRoute
   '/snapshots/new': typeof AuthedSnapshotsNewRoute
   '/volumes/$id': typeof AuthedVolumesIdRoute
-  '/resources': typeof AuthedResourcesIndexRoute
   '/sandboxes': typeof AuthedSandboxesIndexRoute
   '/snapshots': typeof AuthedSnapshotsIndexRoute
   '/volumes': typeof AuthedVolumesIndexRoute
@@ -209,13 +193,11 @@ export interface FileRoutesById {
   '/_authed/admin/audit': typeof AuthedAdminAuditRoute
   '/_authed/admin/nodes': typeof AuthedAdminNodesRoute
   '/_authed/admin/users': typeof AuthedAdminUsersRoute
-  '/_authed/resources/$id': typeof AuthedResourcesIdRoute
   '/_authed/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/_authed/sandboxes/new': typeof AuthedSandboxesNewRoute
   '/_authed/snapshots/$id': typeof AuthedSnapshotsIdRoute
   '/_authed/snapshots/new': typeof AuthedSnapshotsNewRoute
   '/_authed/volumes/$id': typeof AuthedVolumesIdRoute
-  '/_authed/resources/': typeof AuthedResourcesIndexRoute
   '/_authed/sandboxes/': typeof AuthedSandboxesIndexRoute
   '/_authed/snapshots/': typeof AuthedSnapshotsIndexRoute
   '/_authed/volumes/': typeof AuthedVolumesIndexRoute
@@ -235,13 +217,11 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/nodes'
     | '/admin/users'
-    | '/resources/$id'
     | '/sandboxes/$id'
     | '/sandboxes/new'
     | '/snapshots/$id'
     | '/snapshots/new'
     | '/volumes/$id'
-    | '/resources/'
     | '/sandboxes/'
     | '/snapshots/'
     | '/volumes/'
@@ -259,13 +239,11 @@ export interface FileRouteTypes {
     | '/admin/audit'
     | '/admin/nodes'
     | '/admin/users'
-    | '/resources/$id'
     | '/sandboxes/$id'
     | '/sandboxes/new'
     | '/snapshots/$id'
     | '/snapshots/new'
     | '/volumes/$id'
-    | '/resources'
     | '/sandboxes'
     | '/snapshots'
     | '/volumes'
@@ -284,13 +262,11 @@ export interface FileRouteTypes {
     | '/_authed/admin/audit'
     | '/_authed/admin/nodes'
     | '/_authed/admin/users'
-    | '/_authed/resources/$id'
     | '/_authed/sandboxes/$id'
     | '/_authed/sandboxes/new'
     | '/_authed/snapshots/$id'
     | '/_authed/snapshots/new'
     | '/_authed/volumes/$id'
-    | '/_authed/resources/'
     | '/_authed/sandboxes/'
     | '/_authed/snapshots/'
     | '/_authed/volumes/'
@@ -369,20 +345,6 @@ declare module '@tanstack/react-router' {
       path: '/admin/users'
       fullPath: '/admin/users'
       preLoaderRoute: typeof AuthedAdminUsersRouteImport
-      parentRoute: typeof AuthedRoute
-    }
-    '/_authed/resources/': {
-      id: '/_authed/resources/'
-      path: '/resources'
-      fullPath: '/resources/'
-      preLoaderRoute: typeof AuthedResourcesIndexRouteImport
-      parentRoute: typeof AuthedRoute
-    }
-    '/_authed/resources/$id': {
-      id: '/_authed/resources/$id'
-      path: '/resources/$id'
-      fullPath: '/resources/$id'
-      preLoaderRoute: typeof AuthedResourcesIdRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/sandboxes/': {
@@ -479,13 +441,11 @@ interface AuthedRouteChildren {
   AuthedAdminAuditRoute: typeof AuthedAdminAuditRoute
   AuthedAdminNodesRoute: typeof AuthedAdminNodesRoute
   AuthedAdminUsersRoute: typeof AuthedAdminUsersRoute
-  AuthedResourcesIdRoute: typeof AuthedResourcesIdRoute
   AuthedSandboxesIdRoute: typeof AuthedSandboxesIdRoute
   AuthedSandboxesNewRoute: typeof AuthedSandboxesNewRoute
   AuthedSnapshotsIdRoute: typeof AuthedSnapshotsIdRoute
   AuthedSnapshotsNewRoute: typeof AuthedSnapshotsNewRoute
   AuthedVolumesIdRoute: typeof AuthedVolumesIdRoute
-  AuthedResourcesIndexRoute: typeof AuthedResourcesIndexRoute
   AuthedSandboxesIndexRoute: typeof AuthedSandboxesIndexRoute
   AuthedSnapshotsIndexRoute: typeof AuthedSnapshotsIndexRoute
   AuthedVolumesIndexRoute: typeof AuthedVolumesIndexRoute
@@ -502,13 +462,11 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedAdminAuditRoute: AuthedAdminAuditRoute,
   AuthedAdminNodesRoute: AuthedAdminNodesRoute,
   AuthedAdminUsersRoute: AuthedAdminUsersRoute,
-  AuthedResourcesIdRoute: AuthedResourcesIdRoute,
   AuthedSandboxesIdRoute: AuthedSandboxesIdRoute,
   AuthedSandboxesNewRoute: AuthedSandboxesNewRoute,
   AuthedSnapshotsIdRoute: AuthedSnapshotsIdRoute,
   AuthedSnapshotsNewRoute: AuthedSnapshotsNewRoute,
   AuthedVolumesIdRoute: AuthedVolumesIdRoute,
-  AuthedResourcesIndexRoute: AuthedResourcesIndexRoute,
   AuthedSandboxesIndexRoute: AuthedSandboxesIndexRoute,
   AuthedSnapshotsIndexRoute: AuthedSnapshotsIndexRoute,
   AuthedVolumesIndexRoute: AuthedVolumesIndexRoute,

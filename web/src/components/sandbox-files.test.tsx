@@ -24,21 +24,22 @@ function render(source: string) {
 }
 
 describe('SandboxFiles', () => {
-  it('offers upload and Resource publish for a Sandbox', () => {
+  it('uploads a file and has no Resource publish action for a Sandbox', () => {
     const html = render('/sandboxes/sb-1')
     expect(html).toContain('type="file"')
     expect(html).toContain(m.files_upload())
-    expect(html).toContain('data-testid="files-publish-dir"')
-    expect(html).toContain(m.files_publish())
+    expect(html).not.toContain(m.files_upload_dir())
+    expect(html).not.toContain('webkitdirectory')
   })
 
-  it('uploads into a Volume and lists its head, without publishing a Resource', () => {
+  it('uploads files and directories into a Volume without publishing a Resource', () => {
     const html = render('/volumes/v-1')
     expect(html).toContain('/api/v1/volumes/v-1/files/content?path=a.txt')
     expect(html).toContain('/api/v1/volumes/v-1/files/archive?path=data')
     expect(html).toContain('type="file"')
     expect(html).toContain(m.files_upload())
-    expect(html).not.toContain('data-testid="files-publish-dir"')
-    expect(html).not.toContain(m.files_publish())
+    // Directory upload is a Volume-only control.
+    expect(html).toContain('webkitdirectory')
+    expect(html).toContain(m.files_upload_dir())
   })
 })

@@ -38,6 +38,9 @@ describe('causeLabel', () => {
     overwriteGetLocale(() => 'zh')
     expect(causeLabel('timed_out')).toBe('超时')
     expect(causeLabel('build_interrupted')).toBe('构建中断')
+    // The Resource cause was renamed; the Volume cause has Chinese copy.
+    expect(causeLabel('volume_fetch_failed')).toBe('卷获取失败')
+    expect(causeLabel('resource_fetch_failed')).toBe('resource_fetch_failed')
   })
 })
 

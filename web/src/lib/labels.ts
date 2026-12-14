@@ -47,7 +47,7 @@ const CAUSE_LABELS: Record<string, () => string> = {
   quota_exceeded: m.cause_quota_exceeded,
   runtime_create_failed: m.cause_runtime_create_failed,
   image_pull_failed: m.cause_image_pull_failed,
-  resource_fetch_failed: m.cause_resource_fetch_failed,
+  volume_fetch_failed: m.cause_volume_fetch_failed,
   build_interrupted: m.cause_build_interrupted,
   import_failed: m.cause_import_failed,
   build_failed: m.cause_build_failed,
