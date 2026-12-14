@@ -16,7 +16,7 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
 // cachedDiffMatches reports whether this Node's copy of the Sandbox's
@@ -65,7 +65,7 @@ func (r *Runtime) restoreFilesystem(ctx context.Context, id uuid.UUID, genID, ro
 	if err != nil {
 		return fmt.Errorf("read Generation %s: %w", genID, err)
 	}
-	cache, err := resourcefs.NewCache(blockCachePath(r.dataRoot), presignFunc(r.presignGET))
+	cache, err := volumefs.NewCache(blockCachePath(r.dataRoot), presignFunc(r.presignGET))
 	if err != nil {
 		return err
 	}

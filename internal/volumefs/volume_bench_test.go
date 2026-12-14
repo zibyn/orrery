@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 // The Volume target of docs/research/volume-bench (see its README); skipped
 // unless ORRERY_BENCH_SCRIPT is set. The Volume reads and commits against a

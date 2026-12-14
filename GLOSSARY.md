@@ -5,27 +5,19 @@ This context defines the resources and trust boundaries for agent-driven remote 
 ## Resources and execution
 
 **Sandbox**:
-A short-lived isolated execution instance that runs commands and interactive sessions over its own filesystem, optional Volumes and optional Resources. Its filesystem belongs to it: it survives stop and start, can start again on another Node, and is deleted with the Sandbox. It does not own the lifecycle of Volumes or Resources.
+A short-lived isolated execution instance that runs commands and interactive sessions over its own filesystem and optional Volumes. Its filesystem belongs to it: it survives stop and start, can start again on another Node, and is deleted with the Sandbox. It does not own the lifecycle of Volumes.
 _Avoid_: Workspace, container (when referring to the platform resource)
 
 **Volume**:
-A named, writable directory that a User creates, mounts into Sandboxes, and deletes explicitly. It is bound to no Node and is not owned by any Sandbox. At most one Sandbox mounts a Volume at a time, always read-write; it holds the Volume from `pending` until it stops, fails, or finishes deleting.
-_Avoid_: Workspace, persistent Workspace, Drive, read-only mount
+A named directory a User creates, mounts into Sandboxes, and deletes explicitly. It is bound to no Node and is not owned by any Sandbox. Its mode is fixed at creation: a `rw` Volume has one Sandbox holder and is writable there; a `ro` Volume may be mounted read-only by any number of Sandboxes, each mount pinned to the head Generation it read when created or started. A User may also write a Volume through the API without a Sandbox.
+_Avoid_: Workspace, persistent Workspace, Drive, Resource
 
 **Generation**:
 An immutable committed state of a Sandbox's filesystem or of a Volume, kept in object storage. A Sandbox or Volume restores from its head Generation on any Node; what was written after it is lost with the Node.
 _Avoid_: checkpoint, backup, Snapshot
 
-**Resource**:
-A stable named collection of persisted content whose current version may be mounted, copied, or referenced by execution.
-_Avoid_: Volume, build output
-
-**ResourceVersion**:
-An immutable content-addressed version of a Resource. Its address identifies the content; provenance and metadata explain how that content entered the platform.
-_Avoid_: mutable file, Generation
-
 **Snapshot**:
-An immutable, reusable software-environment template. It excludes what a Sandbox writes to its filesystem, Volumes, Resources, Secrets, and running processes.
+An immutable, reusable software-environment template. It excludes what a Sandbox writes to its filesystem, Volumes, Secrets, and running processes.
 _Avoid_: Generation, process checkpoint
 
 **SnapshotVersion**:
@@ -35,10 +27,6 @@ _Avoid_: Generation, running Sandbox
 **Platform Snapshot**:
 A Snapshot given by deployment configuration and readable by every User. It is a recommended starting point for Sandboxes and builds, not a restriction.
 _Avoid_: platform base image, base layer, approved image
-
-**Content Address**:
-A stable identifier derived from immutable content, used to refer to that content independently of a Resource name or provenance record.
-_Avoid_: mutable Resource name
 
 ## Execution and infrastructure
 
@@ -277,7 +265,6 @@ The console's Chinese locale (`web/messages/zh.json`) uses these names for the t
 | SnapshotVersion | 快照版本 |
 | Platform Snapshot | 平台快照 |
 | Volume | 卷 |
-| Resource | 资源 (only for the persisted Resource; compute sizing is 规格, capacity is 容量) |
 | Secret | 密钥 |
 | Node | 节点 |
 | Node Agent | 节点代理 |

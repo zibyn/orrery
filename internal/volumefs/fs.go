@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"errors"
@@ -33,7 +33,7 @@ func generationMountOptions(generation string) *fuse.MountOptions {
 func readOnlyMountOptions(name string) *fuse.MountOptions {
 	return &fuse.MountOptions{
 		AllowOther: true, DirectMount: true,
-		FsName: name, Name: "orrery-resourcefs",
+		FsName: name, Name: "orrery-volumefs",
 		DisableXAttrs: true, DisableReadDirPlus: true,
 		MaxBackground: 64, MaxWrite: 1 << 20, MaxReadAhead: 1 << 20,
 	}
@@ -58,7 +58,7 @@ func newRawFS(m manifest.Manifest, s *store, log *slog.Logger) *rawFS {
 	}
 }
 
-func (f *rawFS) String() string { return "orrery-resourcefs" }
+func (f *rawFS) String() string { return "orrery-volumefs" }
 
 func (f *rawFS) node(id uint64) *node {
 	if id == 0 || id >= uint64(len(f.nodes)) {
@@ -183,7 +183,7 @@ func (f *rawFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.Read
 		index := int(pos / manifest.BlockSize)
 		ref := refAt(n.entry, index)
 		if err := f.store.ensure(ref, f.hint(in.NodeId, index)); err != nil {
-			f.log.Error("read Resource block", "path", n.entry.Path, "block", index, "error", err)
+			f.log.Error("read Volume block", "path", n.entry.Path, "block", index, "error", err)
 			return nil, fuse.EIO
 		}
 		from := pos - int64(index)*manifest.BlockSize
@@ -196,7 +196,7 @@ func (f *rawFS) Read(_ <-chan struct{}, in *fuse.ReadIn, dest []byte) (fuse.Read
 			}
 		}
 		if err != nil {
-			f.log.Error("read cached Resource block", "path", n.entry.Path, "block", index, "error", err)
+			f.log.Error("read cached Volume block", "path", n.entry.Path, "block", index, "error", err)
 			return nil, fuse.EIO
 		}
 		done += int(chunk)

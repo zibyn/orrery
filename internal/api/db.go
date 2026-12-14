@@ -30,9 +30,22 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// The Resource backfill reads the Resource tables, so it runs after the last
+// migration that still creates them and before the one that drops them.
+const (
+	resourceTablesVersion = 46
+	resourceDropVersion   = 48
+)
+
 // Migrate runs forward-only migrations under pg_advisory_xact_lock. There are
 // no down migrations: rollback is restoring a backup.
-func Migrate(ctx context.Context, pool *pgxpool.Pool, dsn, issuer string) error {
+//
+// Migrating to resourceTablesVersion, backfilling every Resource into a
+// read-only Volume, and only then applying resourceDropVersion is what keeps
+// the drop from destroying the data: the backfill reads the Resource tables
+// and their manifests from the object store. A database already past the drop
+// skips both steps.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, dsn, issuer string, generations generationStore) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
@@ -60,10 +73,45 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, dsn, issuer string) error 
 	if err := refuseUnlinkedUsers(ctx, m, pool, issuer); err != nil {
 		return err
 	}
+	version, _, err := m.Version()
+	if errors.Is(err, migrate.ErrNilVersion) {
+		version, err = 0, nil
+	}
+	if err != nil {
+		return fmt.Errorf("read migration version: %w", err)
+	}
+	if version < resourceTablesVersion {
+		if err := m.Migrate(resourceTablesVersion); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+			return fmt.Errorf("migrate to the Resource tables: %w", err)
+		}
+	}
+	if version < resourceDropVersion {
+		if err := migrateResourcesBeforeDrop(ctx, pool, generations); err != nil {
+			return err
+		}
+	}
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// migrateResourcesBeforeDrop re-runs the idempotent Resource backfill so the
+// drop never discards a Resource created since the last start. A fresh
+// database has no Resources, so it needs no object store: the check happens
+// before the store is required.
+func migrateResourcesBeforeDrop(ctx context.Context, pool *pgxpool.Pool, generations generationStore) error {
+	var remaining bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM resources)`).Scan(&remaining); err != nil {
+		return fmt.Errorf("check for Resources: %w", err)
+	}
+	if !remaining {
+		return nil
+	}
+	if generations == nil {
+		return errors.New("migrate: Resources remain but object storage is not configured, so they cannot become Volumes; configure S3 before upgrading")
+	}
+	return MigrateResourcesToVolumes(ctx, pool, generations)
 }
 
 // dropPasswordsVersion is the migration that drops password_hash and

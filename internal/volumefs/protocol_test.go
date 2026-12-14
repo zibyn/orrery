@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"context"

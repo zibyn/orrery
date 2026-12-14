@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"bufio"
@@ -19,13 +19,13 @@ import (
 // mounts, unmounts and self-checks through it, and a successor process takes
 // over through it. The presign socket is the Agent's.
 const (
-	DefaultControlSocket = "/run/orrery/resourcefs/control.sock"
-	DefaultPresignSocket = "/run/orrery/resourcefs/presign.sock"
+	DefaultControlSocket = "/run/orrery/volumefs/control.sock"
+	DefaultPresignSocket = "/run/orrery/volumefs/presign.sock"
 )
 
 // ErrHandedOver answers a command that reached a process that has handed its
 // mounts to a successor; the caller retries and reaches the successor.
-var ErrHandedOver = errors.New("resourcefs handed over to a new process; retry")
+var ErrHandedOver = errors.New("volumefs handed over to a new process; retry")
 
 // request is one control command, one JSON line per connection.
 type request struct {
@@ -61,8 +61,8 @@ type Client struct {
 	Socket string
 }
 
-// Mount mounts a version at <data-root>/resources/<address>; mounting one
-// already mounted succeeds.
+// Mount mounts a read-only Generation by its address under the data root;
+// mounting one already mounted succeeds.
 func (c Client) Mount(ctx context.Context, address string) error {
 	_, err := c.call(ctx, request{Op: "mount", Address: address})
 	return err

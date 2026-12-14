@@ -46,7 +46,7 @@ func newVolumeAPI(t *testing.T) *volumeAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	s := New(Config{EncryptionKeys: testKeyring(t), DefaultSandboxQuota: 100}, pool, slog.New(slog.DiscardHandler))

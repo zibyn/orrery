@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 )
@@ -19,9 +20,47 @@ func digestOf(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// resourceMigrationVersion is the schema just before the Resource backfill, so
-// a fixture can seed the Resource tables a release left and then migrate.
+// resourceMigrationVersion is the last schema before the drop: the Resource
+// tables exist and sandbox_volumes carries mode and generation_id (000045).
 const resourceMigrationVersion = 46
+
+// resourceTables are the tables the drop migration removes.
+var resourceTables = []string{
+	"resources", "resource_versions", "resource_version_objects", "sandbox_resources", "uploads",
+}
+
+// resourceTableExists reports whether table is present in the schema.
+func resourceTableExists(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string) bool {
+	t.Helper()
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	return exists
+}
+
+// dropResourceSchema runs the production ordering: the idempotent backfill
+// first, then 000048 drops the Resource tables. Volumes and Generations
+// remain.
+func dropResourceSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool, dbDSN string, blobs generationStore) {
+	t.Helper()
+	if err := Migrate(ctx, pool, dbDSN, "", blobs); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range resourceTables {
+		if resourceTableExists(t, ctx, pool, table) {
+			t.Fatalf("%s still exists after the drop migration", table)
+		}
+	}
+	var volumes, generations int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM volumes), (SELECT count(*) FROM generations)`).
+		Scan(&volumes, &generations); err != nil {
+		t.Fatal(err)
+	}
+	if volumes == 0 || generations == 0 {
+		t.Fatalf("Volumes/Generations = %d/%d after the drop, want the backfilled rows kept", volumes, generations)
+	}
+}
 
 func TestMigrateResourcesToVolumes(t *testing.T) {
 	dsn := os.Getenv("ORRERY_TEST_DATABASE_URL")
@@ -29,7 +68,7 @@ func TestMigrateResourcesToVolumes(t *testing.T) {
 		t.Skip("ORRERY_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, _ := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
+	pool, dbDSN := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -120,6 +159,7 @@ func TestMigrateResourcesToVolumes(t *testing.T) {
 		t.Fatalf("Sandbox mount = %s %s generation %v held %v, want /resources/data ro %s false",
 			path, mountMode, pinned, held, version)
 	}
+	dropResourceSchema(t, ctx, pool, dbDSN, blobs)
 }
 
 // A Resource whose name a live Volume already takes gets -resource, then
@@ -131,7 +171,7 @@ func TestMigrateResourcesToVolumesNamesAndRerun(t *testing.T) {
 		t.Skip("ORRERY_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, _ := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
+	pool, dbDSN := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -211,6 +251,7 @@ func TestMigrateResourcesToVolumesNamesAndRerun(t *testing.T) {
 	if n := count("volumes"); n != 3 {
 		t.Fatalf("Volumes after re-running the migration = %d, want 3", n)
 	}
+	dropResourceSchema(t, ctx, pool, dbDSN, blobs)
 }
 
 // The head is the current ready version, or the latest ready one when the
@@ -223,7 +264,7 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 		t.Skip("ORRERY_TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	pool, _ := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
+	pool, dbDSN := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -314,4 +355,5 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 	if path != "contexts/ctx" || pinned == nil || *pinned != referenced || mountMode != VolumeModeReadOnly {
 		t.Fatalf("build context mount = %s %v %s, want contexts/ctx %s ro", path, pinned, mountMode, referenced)
 	}
+	dropResourceSchema(t, ctx, pool, dbDSN, blobs)
 }

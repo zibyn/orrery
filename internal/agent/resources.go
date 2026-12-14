@@ -11,7 +11,7 @@ import (
 	"time"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
 // volumeFetchBackoff is the Volume mount retry schedule (defaults.md:
@@ -104,15 +104,15 @@ func validVolumeName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
 }
 
-// servePresign answers orrery-resourcefs: its batches become Presign RPCs
+// servePresign answers orrery-volumefs: its batches become Presign RPCs
 // (node-protocol.md), so the daemon never holds object-store credentials.
 func (r *Runtime) servePresign(ctx context.Context, socket string) {
-	l, err := resourcefs.ListenPresign(socket)
+	l, err := volumefs.ListenPresign(socket)
 	if err != nil {
-		slog.Error("listen for resourcefs presign requests", "socket", socket, "error", err)
+		slog.Error("listen for volumefs presign requests", "socket", socket, "error", err)
 		return
 	}
-	resourcefs.ServePresign(ctx, l, runtimePresigner{r}, slog.Default())
+	volumefs.ServePresign(ctx, l, runtimePresigner{r}, slog.Default())
 }
 
 // runtimePresigner signs the daemon's GETs: objects and a Volume's head

@@ -28,7 +28,7 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/buildinfo"
 	"github.com/zibyn/orrery/internal/nodeproto"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
 const (
@@ -182,11 +182,11 @@ type RunOptions struct {
 	// host:port other Nodes dial (defaults.md).
 	MeshPort     int
 	MeshEndpoint string
-	// ResourceFSSocket is orrery-resourcefs's control socket and
+	// VolumefsSocket is orrery-volumefs's control socket and
 	// PresignSocket the one the Agent answers its presign requests on
 	// (runtime.md §11, §17).
-	ResourceFSSocket string
-	PresignSocket    string
+	VolumefsSocket string
+	PresignSocket  string
 	// volumeGenerationRefs counts Sandboxes mounting read-only Volume
 	// Generations and outlives each Control stream.
 	volumeGenerationRefs *generationRefs
@@ -285,11 +285,11 @@ func Run(ctx context.Context, opts RunOptions) error {
 		return err
 	}
 	removeLegacyResourceCache(opts.DataRoot)
-	if opts.ResourceFSSocket == "" {
-		opts.ResourceFSSocket = resourcefs.DefaultControlSocket
+	if opts.VolumefsSocket == "" {
+		opts.VolumefsSocket = volumefs.DefaultControlSocket
 	}
 	if opts.PresignSocket == "" {
-		opts.PresignSocket = resourcefs.DefaultPresignSocket
+		opts.PresignSocket = volumefs.DefaultPresignSocket
 	}
 	opts.volumeGenerationRefs = &generationRefs{}
 	// runsc cannot execute the Supervisor from a tmpfs bind mount (runtime.md §9).
@@ -390,7 +390,7 @@ func runOnce(ctx context.Context, server string, id Identity, opts RunOptions, v
 	defer rt.driver.close()
 	rt.buildkit = opts.Buildkit
 	rt.mesh = opts.mesh
-	rt.volumes = resourcefs.Client{Socket: opts.ResourceFSSocket}
+	rt.volumes = volumefs.Client{Socket: opts.VolumefsSocket}
 	if opts.volumeGenerationRefs != nil {
 		rt.volumeGenerationRefs = opts.volumeGenerationRefs
 	}
@@ -507,7 +507,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 		}
 	}()
 
-	// orrery-resourcefs reaches the object store only through this
+	// orrery-volumefs reaches the object store only through this
 	// connection's Presign (runtime.md §11).
 	go rt.servePresign(streamCtx, opts.PresignSocket)
 	// An Agent restart must not look like a dead runtime: pick up containers

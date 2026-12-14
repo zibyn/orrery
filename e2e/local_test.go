@@ -39,7 +39,7 @@ func TestLocalRuntime(t *testing.T) {
 	if values["process_mount_namespace"] != "unsupported" {
 		t.Errorf("process_mount_namespace = %q, want unsupported", values["process_mount_namespace"])
 	}
-	// resource_mount is the resourcefs self-check, on Local as on containerd.
+	// resource_mount is the volumefs self-check, on Local as on containerd.
 	if values["resource_mount"] != "enforced" {
 		t.Errorf("resource_mount = %q, want enforced", values["resource_mount"])
 	}
@@ -234,13 +234,13 @@ func startRemoteHost(t *testing.T, name string, runArgs func(h *localHost) []str
 		"--server", "127.0.0.1:"+remotePort, "--ca", h.dir+"/ca.crt",
 		"--packet", packet, "--name", h.nodeName, "--state", h.state)
 
-	// One orrery-resourcefs per Node, as install.sh runs it (runtime.md §11).
+	// One orrery-volumefs per Node, as install.sh runs it (runtime.md §11).
 	control, presign := h.dir+"/rfs.sock", h.dir+"/presign.sock"
 	daemon := exec.Command("ssh", append(append([]string{target}, h.rootPrefix()...),
-		h.dir+"/agent", "resourcefs", "--data-root", h.dir+"/data", "--socket", control, "--presign-socket", presign)...)
+		h.dir+"/agent", "volumefs", "--data-root", h.dir+"/data", "--socket", control, "--presign-socket", presign)...)
 	daemon.Stdout, daemon.Stderr = h.agentLog, h.agentLog
 	if err := daemon.Start(); err != nil {
-		t.Fatalf("start the remote resourcefs: %v", err)
+		t.Fatalf("start the remote volumefs: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = daemon.Process.Kill()
@@ -253,7 +253,7 @@ func startRemoteHost(t *testing.T, name string, runArgs func(h *localHost) []str
 	args = append(args, h.dir+"/agent", "run",
 		"--server", "127.0.0.1:"+remotePort, "--ca", h.dir+"/ca.crt",
 		"--state", h.state, "--data-root", h.dir+"/data",
-		"--reserve-cpu", "0", "--resourcefs-socket", control, "--presign-socket", presign)
+		"--reserve-cpu", "0", "--volumefs-socket", control, "--presign-socket", presign)
 	args = append(args, runArgs(h)...)
 	h.agent = exec.Command("ssh", append([]string{target}, args...)...)
 	h.agent.Stdout, h.agent.Stderr = h.agentLog, h.agentLog

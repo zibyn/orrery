@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"errors"
@@ -38,7 +38,7 @@ const (
 func volumeMountOptions(volume string) *fuse.MountOptions {
 	return &fuse.MountOptions{
 		AllowOther: true, DirectMount: true,
-		FsName: "orrery-volume-" + volume[:8], Name: "orrery-resourcefs",
+		FsName: "orrery-volume-" + volume[:8], Name: "orrery-volumefs",
 		Options:            []string{"default_permissions"},
 		DisableReadDirPlus: true,
 		MaxBackground:      64, MaxWrite: 1 << 20, MaxReadAhead: 1 << 20,

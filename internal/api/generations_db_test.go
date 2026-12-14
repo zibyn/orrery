@@ -157,7 +157,7 @@ func newGenerationFixture(t *testing.T) *generationFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	fake := newFakeGenerationStore()

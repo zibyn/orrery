@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"crypto/sha256"
@@ -295,7 +295,7 @@ func (f *volumeFS) dataPath(ino uint64) string {
 
 func (f *volumeFS) objectPath(digest string) string { return filepath.Join(f.dir, "objects", digest) }
 
-func (f *volumeFS) String() string { return "orrery-resourcefs-volume" }
+func (f *volumeFS) String() string { return "orrery-volumefs-volume" }
 
 func now() int64 { return time.Now().UnixNano() }
 

@@ -1,9 +1,9 @@
-// Package resourcefs is orrery-resourcefs, the Node's read-only FUSE daemon
-// that mounts each ResourceVersion lazily at <data-root>/resources/<address>
-// (runtime.md §11). Its state is a pure function of the manifest:
-// node IDs are sorted manifest positions and handles carry nothing, so a new
-// process can take over a live /dev/fuse session from the old one.
-package resourcefs
+// Package volumefs is orrery-volumefs, the Node's FUSE daemon that mounts
+// Volume Generation trees lazily (runtime.md §11, §17). Its state is a pure
+// function of the manifest: node IDs are sorted manifest positions and
+// handles carry nothing, so a new process can take over a live /dev/fuse
+// session from the old one.
+package volumefs
 
 import (
 	"strings"

@@ -32,7 +32,7 @@ type generationStore interface {
 	// presigned URLs name the public one, for Nodes and clients.
 	GetObject(ctx context.Context, ownerID, sha256hex string) ([]byte, error)
 	PutManifest(ctx context.Context, ownerID, address string, data []byte) error
-	// GetManifest reads a ResourceVersion manifest; the Resource-to-Volume
+	// GetManifest reads a Generation manifest; the Resource-to-Volume
 	// migration converts it into a Generation.
 	GetManifest(ctx context.Context, ownerID, address string) ([]byte, error)
 	// PresignPutURL and PresignGetURL sign client object uploads and

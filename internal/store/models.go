@@ -195,38 +195,6 @@ type PolarisWebhookDelivery struct {
 	ReceivedAt pgtype.Timestamptz
 }
 
-type Resource struct {
-	ID               uuid.UUID
-	OwnerID          uuid.UUID
-	Name             string
-	CurrentVersionID *uuid.UUID
-	IdempotencyKey   *string
-	DeletedAt        pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-}
-
-type ResourceVersion struct {
-	ID                    uuid.UUID
-	ResourceID            uuid.UUID
-	Address               *string
-	ManifestKey           *string
-	Size                  int64
-	Provenance            json.RawMessage
-	State                 string
-	Cause                 *string
-	IdempotencyKey        *string
-	ExpiresAt             pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
-	PublishIdempotencyKey *string
-	PublishSandboxID      *uuid.UUID
-	PublishVolumeID       *uuid.UUID
-}
-
-type ResourceVersionObject struct {
-	VersionID uuid.UUID
-	Sha256    string
-}
-
 type Sandbox struct {
 	ID                   uuid.UUID
 	OwnerID              uuid.UUID
@@ -264,12 +232,6 @@ type Sandbox struct {
 	Stage                *string
 	Reason               *string
 	Disk                 int64
-}
-
-type SandboxResource struct {
-	SandboxID         uuid.UUID
-	ResourceVersionID uuid.UUID
-	Mount             string
 }
 
 type SandboxVolume struct {
@@ -316,15 +278,6 @@ type SnapshotVersion struct {
 	CreatedAt      pgtype.Timestamptz
 	Request        json.RawMessage
 	DeletedAt      pgtype.Timestamptz
-}
-
-type Upload struct {
-	ID         uuid.UUID
-	ResourceID uuid.UUID
-	Address    string
-	Manifest   json.RawMessage
-	ExpiresAt  pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
 }
 
 type User struct {

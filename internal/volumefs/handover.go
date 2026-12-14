@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"bufio"
@@ -24,7 +24,7 @@ type handoverMount struct {
 	Volume     string `json:"volume,omitempty"`
 	Generation string `json:"generation,omitempty"`
 	// GenerationMount distinguishes a read-only Generation mount from a
-	// ResourceVersion; the empty Generation is a valid mount.
+	// writable Volume; the empty Generation is a valid mount.
 	GenerationMount bool        `json:"generation_mount,omitempty"`
 	Init            fuse.InitIn `json:"init"`
 	Negotiated      uint64      `json:"negotiated"`
@@ -93,7 +93,7 @@ func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedV
 			return nil, fmt.Errorf("mount %s: %w", address, err)
 		}
 	}
-	// Read-only Generation mounts are stateless, like ResourceVersions.
+	// Read-only Generation mounts are stateless.
 	generations := make([]string, 0, len(d.generations))
 	for generation := range d.generations {
 		generations = append(generations, generation)

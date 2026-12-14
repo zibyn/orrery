@@ -170,7 +170,7 @@ else:
 	if status != 200 || len(data) != 4<<20 {
 		t.Fatalf("B Volume commit: %d, bytes=%d", status, len(data))
 	}
-	// Same identity + live resourcefs, then stopped-cache replay. These writes
+	// Same identity + live volumefs, then stopped-cache replay. These writes
 	// and reads fail if a restart drops or swaps the existing project identity.
 	agent.stop()
 	startAgentWith(t, state, root, "--containerd", socket)

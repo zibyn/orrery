@@ -40,7 +40,7 @@ func newPlacementFixture(t *testing.T) *placementFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{pool: pool, q: store.New(pool), log: slog.New(slog.NewTextHandler(io.Discard, nil))}

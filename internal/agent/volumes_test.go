@@ -22,14 +22,14 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
-// fakeVolumes is orrery-resourcefs's writable side: one Volume whose next
+// fakeVolumes is orrery-volumefs's writable side: one Volume whose next
 // seal is set by the test, recording what the Agent tells it.
 type fakeVolumes struct {
 	mu        sync.Mutex
-	sealed    resourcefs.Sealed
+	sealed    volumefs.Sealed
 	seals     int
 	committed []string
 	unmounted []string
@@ -69,7 +69,7 @@ func (f *fakeVolumes) Generations(context.Context) ([]string, error) {
 	return append([]string(nil), f.mountedGenerations...), nil
 }
 
-func (f *fakeVolumes) SealVolume(_ context.Context, _ string, taken func()) (resourcefs.Sealed, error) {
+func (f *fakeVolumes) SealVolume(_ context.Context, _ string, taken func()) (volumefs.Sealed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seals++
@@ -105,7 +105,7 @@ func (f *fakeVolumes) VolumeCommitted(_ context.Context, _ string, generation st
 
 // dirtyVolume seals one new file per content, their objects written where
 // the daemon keeps sealed objects.
-func dirtyVolume(t *testing.T, root, volume string, contents ...string) resourcefs.Sealed {
+func dirtyVolume(t *testing.T, root, volume string, contents ...string) volumefs.Sealed {
 	t.Helper()
 	m := generation.Manifest{Kind: generation.KindTree, Entries: []generation.Entry{
 		{Entry: manifest.Entry{Path: "out", Type: manifest.TypeDir}, Mode: 0o755},
@@ -121,7 +121,7 @@ func dirtyVolume(t *testing.T, root, volume string, contents ...string) resource
 		}, Mode: 0o644})
 		pending = append(pending, digest)
 	}
-	return resourcefs.Sealed{Base: "head-0", Seq: 3, Dirty: true, Manifest: &m, Pending: pending}
+	return volumefs.Sealed{Base: "head-0", Seq: 3, Dirty: true, Manifest: &m, Pending: pending}
 }
 
 // manyContents is n distinct small file contents.
@@ -264,7 +264,7 @@ func TestVolumeCommitRetriesThePendingUpload(t *testing.T) {
 	volume := uuid.NewString()
 	node := newFakeGenerationNode(t)
 	node.manifests["upload-1"] = []byte("{}")
-	vols := &fakeVolumes{sealed: resourcefs.Sealed{Base: "head-0", Upload: "upload-1", UploadSeq: 2, Seq: 2, Dirty: true}}
+	vols := &fakeVolumes{sealed: volumefs.Sealed{Base: "head-0", Upload: "upload-1", UploadSeq: 2, Seq: 2, Dirty: true}}
 	rt := newRuntime(ProviderContainerd, root, "node")
 	rt.client, rt.volumes = node, vols
 	if err := rt.commitVolumeOnce(context.Background(), 1, volume, uploadHigh); err != nil {
@@ -313,7 +313,7 @@ func TestStopCommitsVolumesBeforeReleasingThem(t *testing.T) {
 	}
 }
 
-// A Volume that cannot reach orrery-resourcefs fails the Create with the
+// A Volume that cannot reach orrery-volumefs fails the Create with the
 // volume_fetch_failed cause (the Resource name is gone; ticket 05).
 func TestVolumeMountFailureIsVolumeFetchFailed(t *testing.T) {
 	rt := newRuntime(ProviderContainerd, t.TempDir(), "node")

@@ -1,4 +1,4 @@
-package resourcefs
+package volumefs
 
 import (
 	"bufio"
@@ -48,8 +48,8 @@ type Config struct {
 	Notify func(state string)
 }
 
-// mount is one FUSE session: a ResourceVersion by address, a writable Volume
-// by its id, or, when generation is set, a Volume Generation read-only.
+// mount is one FUSE session: a writable Volume by its id, or, when
+// generation is set, a read-only Generation.
 type mount struct {
 	address    string
 	dir        string
@@ -126,13 +126,13 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer l.Close() //nolint:errcheck // SetUnlinkOnClose(false): the path may be a successor's
-	cfg.Log.Info("resourcefs serving", "socket", cfg.ControlSocket, "mounts", len(d.mounts), "volumes", len(d.volumes))
+	cfg.Log.Info("volumefs serving", "socket", cfg.ControlSocket, "mounts", len(d.mounts), "volumes", len(d.volumes))
 	notify("READY=1")
 	go d.accept(l)
 	select {
 	case <-ctx.Done():
 	case <-d.done:
-		cfg.Log.Info("resourcefs handed over")
+		cfg.Log.Info("volumefs handed over")
 	}
 	return nil
 }
@@ -377,7 +377,7 @@ func writeFileAtomic(path string, data []byte) error {
 // selfTestContent is the one file of the self-test version. Its block is
 // written to the cache first, so the read goes through FUSE without the
 // object store.
-var selfTestContent = []byte("orrery-resourcefs self-test\n")
+var selfTestContent = []byte("orrery-volumefs self-test\n")
 
 func (d *daemon) selfTest() error {
 	sum := sha256.Sum256(selfTestContent)

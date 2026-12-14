@@ -2619,7 +2619,7 @@ type BuildContext struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Docker named context; `base` is reserved for base_digest.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// ResourceVersion manifest address. Unused by Volumes; retained for wire
+	// Legacy manifest address. Unused by Volumes; retained for wire
 	// compatibility.
 	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	// The Volume the context mounts read-only.
@@ -3056,7 +3056,7 @@ type CreateSandbox struct {
 	// reuses a cached diff equal to it, or restores it into a fresh snapshot
 	// before the Runtime starts (runtime.md §16).
 	Restore *RestoreGeneration `protobuf:"bytes,11,opt,name=restore,proto3" json:"restore,omitempty"`
-	// Volumes to mount writable through orrery-resourcefs (runtime.md §17).
+	// Volumes to mount writable through orrery-volumefs (runtime.md §17).
 	Volumes       []*VolumeMount `protobuf:"bytes,12,rep,name=volumes,proto3" json:"volumes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

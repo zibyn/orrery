@@ -104,7 +104,7 @@ type sandboxReport func(phase nodeproto.SandboxPhase, cause string, retrying boo
 
 // stopSandbox ends the Runtime, commits its filesystem and reports gone only
 // after the commit (runtime.md §16); StopSandbox and a Runtime death both
-// end here. It also releases the Sandbox's Resource versions: StopSandbox is
+// end here. It also releases the Sandbox's read-only Volume Generation mounts: StopSandbox is
 // the last command a Node sees for a stopped or deleted Sandbox, and a
 // restart mounts them again. Callers serialize it per Sandbox.
 func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generation int64, report sandboxReport) error {

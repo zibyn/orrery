@@ -19,7 +19,7 @@ import (
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
 // volumeCommitInterval is how often a dirty Volume is committed while its
@@ -38,7 +38,7 @@ func testInterval(env string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// volumeMounter is orrery-resourcefs's writable side and its read-only
+// volumeMounter is orrery-volumefs's writable side and its read-only
 // Generation mounts as the Agent drives them; tests fake it.
 type volumeMounter interface {
 	MountVolume(ctx context.Context, volume, head string) error
@@ -46,7 +46,7 @@ type volumeMounter interface {
 	MountGeneration(ctx context.Context, generation string) error
 	UnmountGeneration(ctx context.Context, generation string) error
 	Generations(ctx context.Context) ([]string, error)
-	SealVolume(ctx context.Context, volume string, taken func()) (resourcefs.Sealed, error)
+	SealVolume(ctx context.Context, volume string, taken func()) (volumefs.Sealed, error)
 	SetVolumeUpload(ctx context.Context, volume, upload string, seq uint64) error
 	VolumeCommitted(ctx context.Context, volume, generation string, seq uint64) error
 }
@@ -135,7 +135,7 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 		return "", nil
 	}
 	if r.volumes == nil {
-		return "volume_fetch_failed", errors.New("orrery-resourcefs is not configured")
+		return "volume_fetch_failed", errors.New("orrery-volumefs is not configured")
 	}
 	for _, v := range volumes {
 		if _, err := uuid.Parse(v.ID); err != nil || !validVolumeName(v.Name) {
@@ -212,7 +212,7 @@ func (r *Runtime) mountBuildContextGenerations(ctx context.Context, id uuid.UUID
 		return nil
 	}
 	if r.volumes == nil {
-		return errors.New("orrery-resourcefs is not configured")
+		return errors.New("orrery-volumefs is not configured")
 	}
 	generations := make([]string, 0, len(contexts))
 	for _, buildCtx := range contexts {
@@ -461,7 +461,7 @@ func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string
 }
 
 // submitVolume uploads a seal and makes it the Volume's head.
-func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s resourcefs.Sealed, priority uploadPriority) error {
+func (r *Runtime) submitVolume(ctx context.Context, gen int64, volume string, s volumefs.Sealed, priority uploadPriority) error {
 	if s.Upload != "" {
 		// A commit whose reply was lost: retry it before building on it.
 		// shortcut: after a lost reply CommitSandbox's Volume is resealed here,

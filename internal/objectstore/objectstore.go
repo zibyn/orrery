@@ -88,7 +88,7 @@ func CASKey(ownerID, sha256hex string) string {
 	return "cas/" + ownerID + "/sha256/" + sha256hex
 }
 
-// ManifestKey is where a ResourceVersion manifest is stored.
+// ManifestKey is where a Generation manifest is stored.
 func ManifestKey(ownerID, address string) string {
 	return "manifests/" + ownerID + "/" + address
 }
