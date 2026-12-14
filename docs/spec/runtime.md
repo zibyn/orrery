@@ -24,7 +24,7 @@ Supervisor 是同一个平台二进制，有四种模式：
 
 根文件系统不是挂载：它是 SnapshotVersion 之上的 overlay 快照，就是 Sandbox 自己的文件系统，停止后保留并提交为 Generation（§16）。`/workspace` 是其中的普通目录，镜像里没有时 Agent 在首次 Create 时建一个空目录，Exec 的默认 cwd 是它。卷的 `<path>` 由请求给出（`api.md` §3），可以就是 `/workspace`。
 
-`resolv.conf` 取宿主的上游 resolver（宿主用 systemd-resolved 时取 `/run/systemd/resolve/resolv.conf`），去掉回环地址的 nameserver，因为 Sandbox 的回环不是宿主的。这些 nameserver 能不能连通，由 Egress Rules 决定（§13），平台不额外放行。
+`/etc/resolv.conf` 的 `search` 第一项是所属 owner 的 zone `<owner-uuid-without-hyphens>.orrery`，`nameserver` 第一项是网桥网关（平台 DNS resolver，§13），后面是宿主的上游 resolver（宿主用 systemd-resolved 时取 `/run/systemd/resolve/resolv.conf`），去掉回环地址。平台只隐式放行到网关的 UDP/TCP 53；宿主 upstream 能不能连通仍由 Egress Rules 决定（§13）。
 
 Node 的部署包同时带外部 CLI。Agent 在自身可执行文件旁边找到 `orrery`，和 Supervisor 一起放进 `/.orrery/bin`；沙箱内的 CLI 对 CA 的信任见 `defaults.md` 的 `access.url`。每个 Exec 的 `PATH` 末尾追加 `/.orrery/bin`，环境变量的拼装见 `node-protocol.md`。Supervisor 把 spec 里的 `env` 和 `secret_env` 原样合进命令的环境，不再改动。
 
@@ -108,7 +108,7 @@ Agent 用 containerd 原生 gRPC 客户端（2.x），所有对象都放在 name
 - **Exec**：对 task 起一个 exec 进程，不接 stdio，进程为 `supervisor run <exec_id>`，然后按 §4 发送 spec。
 - **Inspect**：读 task 状态。Agent 订阅 `/tasks/exit` 事件，再加上周期性扫描，及时发现 Runtime 死亡。
 - **Stop**：kill 并删除 task，删除容器，再按 §13 拆掉网络，**保留容器快照**；然后按 §16 提交文件系统、按 §17 提交卷，都成功后才上报 `gone`。快照之后作为缓存留在 Node 上，直到 `DropSandboxDisk` 或磁盘水位淘汰。Runtime 死亡时走同一条提交路径。幂等；对象不存在视为成功。
-- **Capabilities**：Node 注册时，用探针容器跑一遍 Create、回读，以及 §13 的出网自检和 Link 自检。哪一项不对，那一项就是 `unsupported`，不另列最低版本表。`kernel_isolation` 在 runsc 上是 `enforced`，在 runc 上是 `unsupported`。
+- **Capabilities**：Node 注册时，用探针容器跑一遍 Create、回读，以及 §13 的出网自检、Access Edge 自检和网关 DNS 自检。哪一项不对，那一项就是 `unsupported`，不另列最低版本表。`kernel_isolation` 在 runsc 上是 `enforced`，在 runc 上是 `unsupported`。
 
 **runsc 的差别**（`docs/research/containerd-cdi-runsc-cni-spike.md`）：
 
@@ -163,7 +163,7 @@ Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之�
 - **输出**：构建输出按帧写进构建 Exec 的 `run/<exec_id>/output`，和普通 Exec 一样上送。成功后推到 `push_repository`，上报 digest 和 BuildKit 实际解析出的 FROM digest。
 - **结束**：超时以 `failed/timed_out` 结束；`CancelExec` 中止构建会话，以 `cancelled` 结束；Agent 重启时进行中的构建以 `failed/build_interrupted` 结束，不自动重试。Node 不可达时构建保持 `building`，Node 被宣告 lost 后为 `failed/node_lost`。
 
-## 13. 网络与出网（containerd）
+## 13. 网络、出网与 Access Edge（containerd）
 
 平台拥有每个 Sandbox 的网络。只有 IPv4。
 
@@ -171,18 +171,21 @@ Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之�
 - **建网**（Create 时，先于容器）：Agent 自己经 netlink 建网，不依赖 CNI 插件、`nft` 或 `ip`：建 netns `/run/netns/orrery-<sandbox_id>`（bind mount）；网桥 `orrery0` 持有子网的第一个地址作网关，并打开 IPv4 转发；一对 veth，宿主侧 `veth<sandbox_id 前 11 位十六进制>` 挂到网桥，另一端在 netns 里叫 `eth0`；netns 里 `lo` 和 `eth0` 启用，`eth0` 配上 Sandbox 地址，默认路由指向网关。地址由 Agent 从 Sandbox 子网分配，跳过网关、广播地址、任何 Sandbox 目录里记着的地址、宿主上任何 `orrery-*` netns 里正在用的地址（含升级前 CNI `host-local` 分出的和同一宿主上别的 Agent 的）和本进程已分出未释放的地址，从上次分出的地址往后找，所以同一地址不会分给两个 Sandbox。建 netns 前 Agent 在数据目录 `netns/<sandbox_id>` 留一个标记，拆网后删掉；启动时没有 `network.json` 的标记是崩溃留下的，Agent 删掉它的 veth 和 netns，地址随之释放。宿主侧 veth 的名字和 Sandbox 的地址记在 Sandbox 目录里，Stop 和对账时用；地址随 `SandboxObserved` 上报（`node-protocol.md`）。nftables 的表经 netlink 下发，每张表一个 batch，整表替换。
 - **源地址转换**：不在网桥上做 masquerade，那样会把发往别的 Node 的 Sandbox 子网的流量也转换成 Node 地址，WireGuard 按 AllowedIPs 把它丢掉（spike #183）。Agent 独占一张 `ip` family 的表 `orrery_nat`，`postrouting` 钩子、优先级 `srcnat`，一条规则：`ip saddr <Sandbox 子网> ip daddr != <Sandbox 子网> oifname != "orrery-wg" masquerade`。在更早优先级的 nat 链里 `accept` 挡不住别的 nat 链，所以不能另加一条 masquerade 再去豁免。
 - **拆网**（Stop 时，在删除容器之后）：删掉这个 Sandbox 的出网规则，删除宿主侧 veth，清掉以这个地址为原方向源或目的的 conntrack 条目（下一个分到该地址的 Sandbox 不继承它的连接；没有 conntrack 时跳过），释放地址，删除 netns。每一步幂等。runsc 启动后会把 netns 里的地址和路由搬进自己的网络栈，这个 netns 不能复用，所以每次 Create 都重新建。
-- **规则表**：Agent 独占一张 `bridge` family 的 nftables 表 `orrery`，三条基础链分别挂 `forward` 钩子（同一网桥上 Sandbox 之间）、`input` 钩子（发往宿主，以及经宿主路由出去的一切）和 `output` 钩子（由网桥自己发给某个 Sandbox 的，包括从 Mesh 路由进来的），优先级 `filter`，`policy accept`，所以不经 Sandbox veth 的流量不受影响。`forward` 和 `input` 最前面先按每个 Sandbox 丢弃伪造的源地址：`iifname "<宿主侧 veth>" ip saddr != <Sandbox 地址> drop` 和 `iifname "<宿主侧 veth>" arp saddr ip != <Sandbox 地址> drop`；地址解析不出时该 veth 的一切都丢弃。Link 的 `ip saddr` 放行和 `ct state established` 都信任源地址，而 runc 的 Sandbox 有 `CAP_NET_RAW`，不先校验就能冒充别的 Sandbox（#249）。每个 Sandbox 一条出网链，`forward` 和 `input` 按 `iifname "<宿主侧 veth>"` 跳进去；每个带 `links` 的 Sandbox 另有一条入站链，`forward` 和 `output` 按 `oifname "<宿主侧 veth>"` 跳进去。`forward` 里所有入站跳转排在所有出网跳转之前：`accept` 会结束整条基础链，出网链在前时，`open` 的 Sandbox 能绕过目标的入站检查（spike #183 §3.3）。不用 `inet` 表：没有 `br_netfilter` 时它看到的入接口是网桥而不是 veth；Agent 也不加载 `br_netfilter`，否则会改变宿主上其他网桥的过滤行为。
+- **规则表**：Agent 独占一张 `bridge` family 的 nftables 表 `orrery`，三条基础链分别挂 `forward` 钩子（同一网桥上 Sandbox 之间）、`input` 钩子（发往宿主，以及经宿主路由出去的一切）和 `output` 钩子（由网桥自己发给某个 Sandbox 的，包括从 Mesh 路由进来的），优先级 `filter`，`policy accept`，所以不经 Sandbox veth 的流量不受影响。`forward` 和 `input` 最前面先按每个 Sandbox 丢弃伪造的源地址：`iifname "<宿主侧 veth>" ip saddr != <Sandbox 地址> drop` 和 `iifname "<宿主侧 veth>" arp saddr ip != <Sandbox 地址> drop`；地址解析不出时该 veth 的一切都丢弃。Access Edge 的 `ip saddr` 放行和 `ct state established` 都信任源地址，而 runc 的 Sandbox 有 `CAP_NET_RAW`，不先校验就能冒充别的 Sandbox（#249）。每个 Sandbox 一条出网链，`forward` 和 `input` 按 `iifname "<宿主侧 veth>"` 跳进去；每个 `link_target` 为真的 Sandbox 另有一条入站链，`forward` 和 `output` 按 `oifname "<宿主侧 veth>"` 跳进去。`forward` 里所有入站跳转排在所有出网跳转之前：`accept` 会结束整条基础链，出网链在前时，`open` 的 Sandbox 能绕过目标的入站检查（spike #183 §3.3）。不用 `inet` 表：没有 `br_netfilter` 时它看到的入接口是网桥而不是 veth；Agent 也不加载 `br_netfilter`，否则会改变宿主上其他网桥的过滤行为。
 - **每个 Sandbox 的链**，按下面的顺序：
   1. `ct state established,related accept`：别人发起的连接，回包照常放行；
   2. ARP 放行，其余非 IPv4 帧丢弃；
-  3. 这个 Sandbox 作为来源的 Sandbox Link：`ip daddr <目标地址> [tcp|udp dport <ports>] accept`，排在 Egress Policy 之前；
-  4. Egress Policy：按 Egress Rules `allow` → Egress Rules `deny` → Egress Mode 的顺序渲染（`open` 全部放行；`none` 全部丢弃；`allowlist` 先放行所列条目，再丢弃其余）。
-- **每个 Link 目标的入站链**：`ct state established,related accept`；ARP 放行，其余非 IPv4 帧丢弃；每个来源一条 `ip saddr <来源地址> [tcp|udp dport <ports>] accept`；最后全部丢弃。来源没有地址（不在运行）时不渲染那一条。
-- **Link 的生效**：Control Plane 用 `SandboxLinks` 把一端在这台 Node 上的全部 Link 连同两端当前地址整份下发（`node-protocol.md`），任一端地址变化或起停时重新下发；Agent 收到后整张 `orrery` 表重新渲染。重新下发之前，目标只认旧地址，即 fail-closed。目标的入站链在 Create 时按 `CreateSandbox.link_target` 先建好，第一份 `SandboxLinks` 到达之前谁都连不上它。
+  3. 这个 Sandbox 作为来源的 Access Edge：`ip daddr <endpoint 地址> [tcp|udp dport <Service ports>] accept`，排在 Egress Policy 之前；
+  4. 隐式放行到网桥网关的 UDP/TCP 53：`ip daddr <网关> [udp|tcp] dport 53 accept`，排在 Egress Policy 之前，使 `none` 模式仍能查平台名字，但不放开外部网络；
+  5. Egress Policy：按 Egress Rules `allow` → Egress Rules `deny` → Egress Mode 的顺序渲染（`open` 全部放行；`none` 全部丢弃；`allowlist` 先放行所列条目，再丢弃其余）。
+- **每个 endpoint 的入站链**：`ct state established,related accept`；ARP 放行，其余非 IPv4 帧丢弃；每个 consumer 一条 `ip saddr <consumer 地址> [tcp|udp dport <Service ports>] accept`；最后全部丢弃。consumer 没有地址（不在运行）时不渲染那一条。endpoint 即使没有 Binding 也保留这条以丢弃结尾的链。
+- **Access Edge 的生效**：Control Plane 用 `SandboxLinks` 把一端在这台 Node 上的全部 Access Edge 连同两端当前地址整份下发（`node-protocol.md`）；Binding 增删、endpoint 增删、`ready` 变化、任一端地址变化或起停时重新下发。Agent 收到后整张 `orrery` 表重新渲染，并对不再存在的 Access Edge 按 (source, target) flush conntrack，已建立的连接也立即断开。重新下发之前，endpoint 只认旧地址，即 fail-closed。endpoint 的入站链在 Create 时按 `CreateSandbox.link_target` 先建好，第一份 `SandboxLinks` 到达之前谁都连不上它；运行中加入的 endpoint 由 `SandboxAccessTarget` 立即标记并重渲染。
 
   Egress Policy 由一个纯函数从（Egress Rules，Egress Mode）算出有序条目，nftables 程序由它的输出渲染。条目是 `CIDR` 时匹配 `ip daddr`，任何协议；带 `:port` 时只匹配该端口的 TCP 和 UDP。
 - **生效时机**：Rules 取 Agent 当前持有的那份（`node-protocol.md` 的 `HelloAck`），Mode 取 `CreateSandbox` 里的 `egress`，都在 Create 时渲染。运行中的 Sandbox 不因 Rules 变化而改写；Stop 再 start 后按新 Rules 重建。
-- **自检 `sandbox_links`**：注册时用两个探针容器。一个作为目标监听 TCP 端口，只链接另一个；被链接的那个必须连得上，Agent 从宿主（网桥网关地址）连必须连不上；随后把这条 Link 的来源换成一个没人用的地址，并把来源探针的出网放开（`open`），它再连必须超时。都符合才报 `enforced`。
+- **网关 DNS resolver**：Agent 在网桥 `orrery0` 的网关地址（子网第一个地址，`defaults.md`）上监听 UDP/TCP 53，只回答来源 Sandbox 所属 owner zone 的 Service 名（`api.md` §3）。zone 内，Service 存在且有 ready endpoint 时返回 A 记录，TTL 5 秒；Service 存在但没有 ready endpoint 时返回 NODATA；Service 不存在时返回 NXDOMAIN。zone 外返回 SERVFAIL，让 libc 回退到宿主 upstream。Agent 在 `network.json` 记录 owner zone，并按来源地址检查 zone，避免跨 owner 枚举。Control Plane 只把该 Node 上已有 consumer Binding 的 Service 经 `Services` 下发（`node-protocol.md`）；未 Binding 的 consumer 解析不到名字。每个 Sandbox 的出网链在 Access Edge 放行之后、Egress Policy 之前隐式放行到网关的 UDP/TCP 53；这是平台内部地址，不放开外部网络，也不属于运维的 Egress Rules。
+- **自检 `sandbox_links`**：注册时用两个探针容器验证 Access Edge 执行能力。一个作为 endpoint 监听 TCP 端口，只为另一个建立一条 Access Edge；consumer 必须连得上，Agent 从宿主（网桥网关地址）连必须连不上；随后把这条边的来源换成一个没人用的地址，并把 consumer 探针的出网放开（`open`），它再连必须超时。都符合才报 `enforced`。这个 wire 名保留，指编译后的 Access Edge，不是用户资源。
+- **自检 `service_dns`**：注册时确认 Agent 能在网桥网关的 UDP/TCP 53 绑定并回答一个保留探针名；不支持时报 `unsupported`，Control Plane 不把 Service/Binding 放到该 Node。Local 上为 `unsupported`。
 - **自检 `egress_policy`**：注册时在探针容器上做。Agent 在网桥网关地址上临时监听一个 TCP 端口；探针容器先按 Mode `none`（不带 Rules）建网，由 Supervisor 拨这个端口，必须连不上；再按 `allowlist`、只列这个地址和端口建网，必须连得上。两步都符合才报 `enforced`，否则 `unsupported`。自检不用运维的 Rules，结果与它们无关。
 
 ## 14. 端口转发（containerd）
@@ -197,14 +200,14 @@ runc 和 runsc 走同一条路；runsc 上 socket 在宿主可见，靠的是 §
 
 ## 15. Node Mesh（containerd）
 
-Node 之间的 WireGuard 网络，只承载跨 Node 的 Sandbox Link 流量。只有 IPv4。
+Node 之间的 WireGuard 网络，只承载跨 Node 的 Access Edge 流量。只有 IPv4。
 
 - **接口**：Agent 自己经 netlink 建内核 WireGuard 接口 `orrery-wg`、写私钥和 peer、加路由，不依赖 `wireguard-tools` 或 `ip`。接口没有地址。私钥在数据目录的 `mesh.key`（0600），第一次启动时生成，之后不变；Node 被删除或重新注册时随身份一起清掉。监听端口为 `--mesh-port`。内核没有 WireGuard 时 Agent 照常运行，`Hello` 不带 `mesh`，这台 Node 没有任何 Mesh 通路。
 - **peer**：Control Plane 用 `MeshPeers` 下发其他每台 Node 的公钥、Sandbox 子网和端点（如果有），由 Reconciler 的 sweep 在一台 Node 的 peer 集合变化时发出，所以各份按顺序到达，丢了的一份下一轮重发（`node-protocol.md`）。Agent 把每个 peer 的 `AllowedIPs` 设成对方的 Sandbox 子网，并为它加一条 `<对方子网> dev orrery-wg` 路由；对带端点的 peer 设 keepalive（`defaults.md`）。新的一份逐个 peer 增量应用：不在其中的 peer 被移除，其余的就地更新，不整体替换，所以没变的 peer 保留握手会话和学到的端点，只有配置了端点的 peer 才会被设端点。两台都没有端点的 Node 之间没有通路。Sandbox 子网与本机重叠的 peer 不会下发。
-- **过滤**：Agent 在 `orrery_nat` 之外再独占一张 `inet` 表 `orrery_mesh`，`forward` 钩子：从 `orrery-wg` 进来的，只放行 `ct state established,related` 和「来源地址 → 本机 Link 目标地址:端口」；发往 `orrery-wg` 的，只放行 established 和「本机 Link 来源地址 → 目标地址:端口」；其余丢弃。`output` 钩子丢弃宿主自己发往 `orrery-wg` 的一切。这样 Mesh 只承载 Link 流量，与运维的 Egress Rules 无关。条目来自同一份 `SandboxLinks`。
+- **过滤**：Agent 在 `orrery_nat` 之外再独占一张 `inet` 表 `orrery_mesh`，`forward` 钩子：从 `orrery-wg` 进来的，只放行 `ct state established,related` 和「来源地址 → 本机 endpoint 地址:端口」；发往 `orrery-wg` 的，只放行 established 和「本机 consumer 地址 → endpoint 地址:端口」；其余丢弃。`output` 钩子丢弃宿主自己发往 `orrery-wg` 的一切。这样 Mesh 只承载 Access Edge 流量，与运维的 Egress Rules 无关。条目来自同一份 `SandboxLinks`。
 - **MSS**：`orrery_mesh` 在 `forward` 钩子上对经过 `orrery-wg` 的 TCP SYN 做 `tcp option maxseg size set rt mtu`。WireGuard 的封装开销是 60–80 字节，veth 是 1500；大包和 runsc 对 ICMP fragmentation-needed 的处理还没有实测（spike #183 §5）。
 - **通路上报**：Agent 每个上报间隔读一次每个 peer 的最近握手时间，发 `MeshReport`。Control Plane 只在内存里保存这张连通矩阵：两台 Node 之间，任一方报告的最近握手在判定时限内（`defaults.md`），就算有通路。Control Plane 重启后矩阵为空，直到下一轮上报；这期间跨 Node 放置只能等待。
-- **放置**：Link 的一端只放到与另一端每个已放置 Sandbox 的 Node 相同或有通路的 Node 上，目标和来源谁先放置都一样；候选之中优先另一端所在的 Node。Sandbox 不再绑定 Node（§16），这条约束对重新启动的 Sandbox 同样适用。已经运行的 Link 不因通路消失而被停止，只是连不上。
+- **放置**：consumer 的 Binding 只放到与每个 ready endpoint 的 Node 相同或有 Mesh 通路的 Node 上；endpoint 加入 Service 时只放到与每个已放置 consumer 的 Node 相同或有通路的 Node 上。`pending` 的一端不约束，候选 Node 优先另一端所在的 Node。Sandbox 不再绑定 Node（§16），这条约束对重新启动的 Sandbox 同样适用。已经建立的 Access Edge 不因通路消失而被拆除，只是连不上。
 - Local Runtime 没有 netns，也不参加 Mesh。
 
 ## 16. Sandbox 文件系统的 Generation

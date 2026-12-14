@@ -21,15 +21,15 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 
 | `code` | HTTP | 含义 |
 |---|---|---|
-| `invalid_request` | 400 | 请求不合法（含保留的 Secret 名、路径穿越） |
+| `invalid_request` | 400 | 请求不合法（含保留的 Secret 名、路径穿越；Service 的 name、ports、allowed_consumers 校验） |
 | `unauthenticated` | 401 | 没有 token、token 无效、过期或已吊销 |
-| `permission_denied` | 403 | token 的 scope 不够；修改平台 Snapshot |
+| `permission_denied` | 403 | token 的 scope 不够；修改平台 Snapshot；consumer 不在 Service 的 `allowed_consumers` 里 |
 | `not_found` | 404 | 不存在，或不属于调用方 |
-| `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 SnapshotVersion、发布时对象缺失或 sha256 不符、所用平台 Snapshot 没有 `ready` 版本 |
+| `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 SnapshotVersion、发布时对象缺失或 sha256 不符、所用平台 Snapshot 没有 `ready` 版本、Service name 在 owner 内重复、endpoint 置 `ready` 时 Sandbox 不在 `ready`、Service/Endpoint/Binding 的放置条件不满足 |
 | `precondition_failed` | 412 | 请求带的前提条件不满足（当前没有接口使用） |
 | `payload_too_large` | 413 | 单文件超过 1 TiB、Secret 超过 24 KiB |
-| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot`；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
-| `quota_exceeded` | 429 | 创建时已超出 User Quota 或 Secret 个数上限；未过期的 CLI 登录达到上限 |
+| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot`、Service endpoint/consumer 或 Binding；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
+| `quota_exceeded` | 429 | 创建时已超出 User Quota、Secret 个数上限或每 owner Service 上限；未过期的 CLI 登录达到上限 |
 | `internal` | 500 | 平台缺陷 |
 | `unavailable` | 503 | 运行中的 Sandbox 所在 Node 不可达，OIDC 登录、Back-Channel Logout 时 Polaris discovery 失败，或 import 的源 registry 在解析期限内没有响应；可以重试 |
 
@@ -110,7 +110,6 @@ cpu, memory, gpu?: {count, model?}
 disk?: 非负整数字节                # 单 Sandbox 本地磁盘硬上限；下文定义默认值
 idle_stop?: 秒数，默认 900，0 表示关闭
 egress?: {mode: open|none|allowlist, allow?: [CIDR[:port]]}   # 不写等于 {mode: open}
-links?: {from: [sandbox_id], ports?: [port]}   # Sandbox Link：允许哪些自己的 Sandbox 连进来；写了就只有这些来源能连进来。不写时没有入站链，别的 Node 上的 Sandbox 经 Mesh 连不进来，同一 Node 上的连不连得进来取决于运维是否在 Egress Rules 的 `deny` 里列了 Sandbox 子网（`defaults.md`，`runtime.md` §13）
 ```
 
 `disk` 创建后不可变，响应返回生效值。省略取部署默认；部署默认不限时 `0` 表示不限。部署默认有限时，它也是请求上限，显式 `0` 或超过默认值返回 `400 invalid_request`。升级前的 Sandbox 保持不限。有限请求只允许在已自检可强制限额的 Node 上启动；按既有期限排队，`blocked_reason` 区分缺少能力与磁盘空间不足，不降级为不限。限额计入根文件系统的可写层和持有卷的本地 `data/` 分配块，不是物理容量预留。
@@ -127,7 +126,7 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 - 卷的 `mode` 在创建时确定：`rw` 卷同一时间只被一个 Sandbox 持有，总是读写，从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时 `rw` 卷被别人持有返回 `409`。`ro` 卷可被任意多个 Sandbox 同时挂载，挂载只读并钉住创建或 `start` 时的 head Generation。
 - 卷不增加放置约束。卷的写入每 60 秒、停止时和 `POST /sandboxes/{id}/commit` 时提交，Node 丢失时丢掉最近一次提交之后的写入；`fsync` 过的写入能扛住守护进程崩溃和 Node 重启（`runtime.md` §17）。
 
-响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`links`（不写时不返回）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
+响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
 
 `runtime`：
 
@@ -143,15 +142,6 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 - 校验，不合法一律 `400 invalid_request`：带了 `egress` 就必须带 `mode`，取值只能是上面三种；`allowlist` 必须带非空的 `allow`；其他 mode 带了 `allow`（哪怕是空列表）也拒绝；`allow` 的每一项是 IPv4 CIDR（单个地址等于 `/32`），可带 `:port`（1–65535），项数上限见 `defaults.md`。没有「空 `allow` 等于不出网」的写法，不出网用 `none`。
 - 创建后不可改，存在 Sandbox 上，每次 start 原样重新应用。Egress Rules 变了，只影响此后创建或 start 的 Sandbox。
 - `mode` 不是 `open` 时，只放到 `egress_policy` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 就返回 `422 unsupported`。`runtime: local` 带这样的 `egress` 同样是 `422 unsupported`。`open` 不约束放置。
-
-`links`：
-
-- 声明在**被连接的一方**（目标）上：`from` 里的 Sandbox 可以连目标的 `ports`；不写 `ports` 表示所有 TCP 和 UDP 端口。来源和目标在同一 Node 或不同 Node 都行，跨 Node 时走 Node Mesh。
-- 这一对之间的流量不受来源的 Egress Mode 和运维的 Egress Rules 约束；双方其余的流量照旧受各自 Egress Policy 约束。目标收到的其他一切连接（包括 Node 自己的进程）都被丢弃。
-- 校验：`from` 非空，每个 id 都必须是调用方自己的、未删除的 Sandbox，否则 `400 invalid_request`（别人的 Sandbox 与不存在同样处理）；来源是 `runtime: local` 时 `422 unsupported`；`ports` 每项 1–65535；`from` 和 `ports` 的项数上限见 `defaults.md`。
-- 创建后不可改。来源被删除后，那一项就不再匹配任何地址。
-- 只放到 `sandbox_links` 为 `enforced` 的 Node 上，重启后仍作为准入约束；创建时没有这样的 Node 返回 `422 unsupported`，`runtime: local` 带 `links` 同样是 `422 unsupported`。放置时目标只考虑与每个已放置来源的 Node 相同或有 Mesh 通路的 Node；反过来，来源晚于目标放置时，也只考虑与每个已放置目标的 Node 相同或有通路的 Node（`runtime.md` §15）。候选之中优先已放置的另一端所在的 Node。还在 `pending` 的另一端不约束放置；重新启动的 Sandbox 和新建的一样按这条规则放置。
-- 地址不做 DNS，也不写 `/etc/hosts`：调用方用 `GET /sandboxes/{id}` 的 `address`，目标重启后要重新读。
 
 Sandbox 和 Exec 保留原有 `cause`；已确认的失败可附带白名单枚举 `stage` 和 `reason`，区分命令、工作目录、权限和可确认的磁盘限额或文件系统空间不足。未知或来自旧 Agent 的结果可不带诊断字段；不发布宿主路径、环境、Secret、原始错误或从用户 stderr 猜测的原因。
 
@@ -169,6 +159,38 @@ Sandbox 和 Exec 保留原有 `cause`；已确认的失败可附带白名单枚�
 | `reason` | `filesystem_full` | 类型化 ENOSPC；不等于已确认命中单实例磁盘限额 |
 
 只确认阶段时仅带 `stage`；不能可靠确认的原因省略 `reason`，裸错误或相似文本不作为证据。旧行/旧 Agent 允许两字段都缺失；未知枚举在信任边界丢弃。Exec 的首次终态结果与 Sandbox 同 generation 的首次失败持久化后，重复交付不覆盖；Sandbox 再次 start 清除上一次诊断。用户 GET 重读无需 Agent 在线。
+
+**Sandbox Service**
+
+Sandbox Service 是一个 owner 作用域内稳定的服务名和端口集合，用来承载依赖服务。它不拥有 Sandbox，也没有镜像、资源、生命周期、状态机或日志。**Endpoint** 是 Service 的成员 Sandbox；**Binding** 是消费者 Sandbox 对 Service 的显式授权。Service、Endpoint 和 Binding 必须属于同一个 owner。`runtime: local` 不支持，相关接口返回 `422 unsupported`。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `POST /services` · `GET /services` · `GET /services/{id}` · `DELETE /services/{id}` | `{name, ports, allowed_consumers?}`；`name` 是 RFC 1123 label，在 owner 未删除的 Service 里唯一，创建后不可变；`ports` 非空，每项 1–65535，创建后不可变；`allowed_consumers` 可选，是同一 owner 的 Sandbox id 列表，空表示同 owner 任意 Sandbox 都可 Binding。删除 Service 不删除 Sandbox，级联移除它的 endpoint 和 Binding。接受 `Idempotency-Key` |
+| `POST /services/{id}/endpoints` · `PATCH /services/{id}/endpoints/{sandbox_id}` · `DELETE /services/{id}/endpoints/{sandbox_id}` | `POST {sandbox_id}` 加入一个同一 owner、非 Local 的 Sandbox，`ready` 初始为假；`PATCH {ready}` 只改 `ready`，Sandbox 不是 `ready` 时置真返回 `409`。只有 `ready` endpoint 进入 DNS 和 Access Edge。Sandbox 停止、失败或删除时，Control Plane 清除 `ready` 或移除 endpoint |
+| `POST /sandboxes/{id}/bindings` · `GET /sandboxes/{id}/bindings` · `DELETE /sandboxes/{id}/bindings/{service}` | `POST {service}`；`{id}` 是 consumer Sandbox，`service` 是 Service id。不携带端口：Service 的 `ports` 就是授权范围。consumer 与 Service 必须同 owner；`allowed_consumers` 非空时只允许列表内的 consumer。重复 Binding 幂等 |
+
+Service 响应字段：`id`、`name`、`ports`、`allowed_consumers`、`endpoints`。`endpoints` 每项是 `{sandbox_id, state, address, ready}`，`state` 和 `address` 取 Sandbox 的当前值，没有运行时 `address` 为空。owner 之外一律 `404 not_found`。`POST /services` 接受 `Idempotency-Key`；endpoint 和 Binding 的主键就是自然键，重复创建返回已有资源，不读该头。所有 Service、Endpoint、Binding 变更写 Audit Record，`action` 分别为 `service.create`、`service.delete`、`service.endpoint.create`、`service.endpoint.ready`、`service.endpoint.delete`、`sandbox.binding.create`、`sandbox.binding.delete`；target 是 Service 或 Sandbox。Service 删除只删 Service 和它的 endpoint/binding 行，不删 Sandbox；Sandbox 删除级联移除它的 endpoint 和 Binding。
+
+名字解析：
+
+- 每个 Sandbox 属于其 owner 的 DNS zone `<owner-uuid-without-hyphens>.orrery`。`/etc/resolv.conf` 的 `search` 把该 zone 放在最前，`nameserver` 顺序是网桥网关在前、宿主 upstream 在后；所以 `postgres` 经 search 解析为 `postgres.<ownerzone>`。
+- Agent 在网关 `:53`（UDP 和 TCP）回答该 zone 内 Service 的 ready endpoint A 记录，TTL 5 秒（`defaults.md`）。zone 外返回 SERVFAIL，让 libc 继续尝试宿主 upstream；Service 存在但没有 ready endpoint 时返回 NODATA（名字存在、没有 A 记录）；Service 不存在时返回 NXDOMAIN（名字不存在）。
+- DNS 只回答来源 Sandbox 所属 owner 的 zone；Agent 按来源地址检查 zone，避免跨 owner 枚举。Control Plane 只把该 Node 上已有 consumer Binding 的 Service 推给 Agent；未 Binding 的 consumer 解析不到名字，也没有 Access Edge。
+- Egress 链在 Access Edge 放行之后、Egress Policy 之前隐式放行到网桥网关的 UDP/TCP 53。它是平台内部地址，不放开外部网络，也不属于运维的 Egress Rules。
+
+Access Edge 与放置：
+
+- 每个 (Binding, ready endpoint) 编译成一条 Access Edge：target 是 endpoint，source 是 consumer，端口是 Service 的 `ports`。未 Binding 的 consumer 没有边；endpoint 即使没有 Binding 也保留 drop-all 入站链（`runtime.md` §13）。
+- `sandboxes.link_target` 在 Sandbox 第一次成为 endpoint 时置真并持久保留；之后动态加入的 endpoint 由 Agent 的 access-target 命令记录并重渲染（`node-protocol.md`）。
+- 删除 Binding、移除或失活 endpoint、删除 Service 时，Control Plane 重算并下发 Access Edge，同时按 (source, target) flush conntrack，使已建立的连接也立即断开。DNS 和 Access Edge 都是 fail-closed。
+- 放置：consumer 的 Binding 要求它的 Node 与每个 ready endpoint 的 Node 相同或有 Node Mesh 通路；endpoint 加入 Service 时要求它与每个已放置 consumer 满足同一条件。`pending` 的一端不约束；候选 Node 优先同一 Node。违反返回 `409 conflict`。已建立的 Access Edge 不因 Mesh 通路消失而拆除，只是连不上。
+
+**Service 与 #183；raw Link 的移除**
+
+本设计修订 #183 对“独立 Service 资源”的否决：那个 Service 会复制 Sandbox 的生命周期、配额、状态机和日志；这里的 Sandbox Service 只提供名字、端口和 endpoint 集合，不拥有 Sandbox，也不复制生命周期、配额、日志或状态机，授权仍由编译后的 Access Edge 执行。
+
+它取代此前“Link 创建后不可改、地址不做 DNS”的契约；那两条已删除。用户面的 raw Link 按 expand → migrate → contract 移除：先让 Service/Binding 可用，再迁移 client、e2e 和文档，最后删除创建请求的 `links` 字段、Sandbox 响应的 `links`、`links_from`/`links_ports` 列、相关查询和 client 类型。`SandboxLinks` 消息、nft 渲染和 `sandbox_links` 能力保留，只作为 Access Edge 的执行机制，不是用户概念。现有 raw Link 数据不回填；这是破坏性变更，没有迁移。若升级窗口发现真实的外部依赖，暂停 contract，先补迁移或兼容层。
 
 **Exec**：`GET /execs/{id}` · `POST /execs/{id}/cancel` · `GET /execs/{id}/output` · `GET /execs/{id}/pty`，见 §4。
 

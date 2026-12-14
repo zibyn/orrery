@@ -16,6 +16,8 @@
 | containerd socket | `/run/orrery/containerd/containerd.sock` | Node | `--containerd`，Agent 私有的 containerd（`runtime.md` §9）；改它只用于开发和测试 |
 | BuildKit 端点 | `unix:///run/orrery/buildkit/buildkitd.sock` | Node | `--buildkit`，捆绑的 buildkitd（`runtime.md` §12）；`--buildkit=` 关掉 Snapshot 构建 |
 | Sandbox 子网 | `10.213.0.0/24` | Node | `--sandbox-subnet`，containerd Node 的 CNI 地址池（`runtime.md` §13）。多台 Node 必须各用一段、互不重叠，例如都从 `10.213.0.0/16` 里各取一个 `/24`；默认值只适合单 Node。重叠的两台 Node 不会互为 Mesh peer |
+| 平台 DNS 网关 | `--sandbox-subnet` 的第一个地址 | Node | 网桥 `orrery0` 的网关，也是 Sandbox `/etc/resolv.conf` 的第一个 nameserver；Agent 在它的 UDP/TCP 53 上跑平台 DNS resolver（`runtime.md` §13）。默认子网 `10.213.0.0/24` 时为 `10.213.0.1` |
+| DNS TTL | 5 秒 | 常量 | Service 的 ready endpoint A 记录（`api.md` §3） |
 | Mesh 端点 | 不设 | Node | `--mesh-endpoint host:port`，其他 Node 能直接访问到的 WireGuard UDP 地址；不设表示这台 Node 只主动发起（`runtime.md` §15） |
 | Mesh 监听端口 | `51820` | Node | `--mesh-port`；设了 `--mesh-endpoint` 时它就是要对其他 Node 开放的 UDP 端口 |
 | Mesh keepalive | 25 秒 | 常量 | 对每个带端点的 peer 发送，维持 NAT 映射 |
@@ -78,8 +80,10 @@
 | import 解析 tag 期限 | 20 秒 | 常量 | 源 registry 不响应时返回 `unavailable`；短于 CLI 的 30 秒请求超时 |
 | Gateway 端口票据有效期 | 60 秒 | 常量 | — |
 | 每个 User 的 Secret | 最多 50 个，每个最大 24 KiB | 常量 | — |
-| `links.from` 项数 | 最多 16 项 | 常量 | 创建请求里的 Sandbox Link 来源（`api.md` §3） |
-| `links.ports` 项数 | 最多 16 项 | 常量 | 每一项在来源和目标两边各渲染成 nftables 规则 |
+| 每个 owner 的 Service | 最多 32 个 | 常量 | 创建时超出返回 `429 quota_exceeded`（`api.md` §3） |
+| 每个 Service 的端口 | 最多 16 项 | 常量 | 每项在 consumer 和 endpoint 两边各渲染成 Access Edge 的端口匹配 |
+| 每个 Service 的 endpoint | 最多 16 个 | 常量 | 超出返回 `400 invalid_request` |
+| 每个 Sandbox 的 Binding | 最多 16 个 | 常量 | 超出返回 `400 invalid_request` |
 | `egress.allow` 项数 | 最多 64 项 | 常量 | 创建请求里的 allowlist；每一项在 Node 上渲染成 nftables 规则（`api.md` §3） |
 
 ## 身份
@@ -149,19 +153,20 @@ Egress Rules。两个列表，只从文件读取，没有覆盖变量：
 
 每一项是 `CIDR[:port]`：IPv4 CIDR（单个地址等于 `/32`），可带端口 1–65535；带端口时只匹配该端口的 TCP 和 UDP。启动时只校验语法，不要求任何条目，非法项让启动失败。Control Plane 经 `HelloAck` 下发给每个 Node（`node-protocol.md`），只作用于此后创建或 start 的 Sandbox。Local Node 不受 Egress Rules 约束。
 
-> **空的 Egress Rules 等于完全放开。** 不写 `egress`，或两个列表都为空时，Sandbox 能到达 Node 能到达的一切：云 metadata、PostgreSQL、对象存储、registry、Node 所在内网，以及其他 Sandbox。平台不加任何隐含条目，`api`、DNS 能否访问也完全由这里决定。部署时应当从下面的推荐配置开始。
+> **空的 Egress Rules 等于完全放开。** 不写 `egress`，或两个列表都为空时，Sandbox 能到达 Node 能到达的一切：云 metadata、PostgreSQL、对象存储、registry、Node 所在内网，以及其他 Sandbox。平台只加两类隐含条目：编译后的 Service Access Edge，以及到网桥网关的 UDP/TCP 53（`runtime.md` §13）；除此之外不加条目，`api` 和外部 DNS 能否访问仍完全由这里决定。部署时应当从下面的推荐配置开始。
 
 **推荐配置**。`deny` 照抄即可；`allow` 是示例，按部署填写：
 
 ```yaml
 egress:
   allow:
-    # 填 Sandbox 的 resolv.conf 里的 nameserver（宿主的上游 resolver，runtime.md §2）。
-    # 它在私有网段里时不放行，Sandbox 就解析不了域名。
+    # 填 Sandbox 的 resolv.conf 里的宿主 upstream nameserver（runtime.md §2）。
+    # 平台网关的 53 由平台隐式放行，不需要列在这里；它在私有网段里时不放行，
+    # Sandbox 就解析不了外部域名。
     # - 10.0.0.2/32:53
   deny:
     - 169.254.169.254/32   # 云 metadata
-    - 10.213.0.0/16        # Sandbox 子网（与各 Node 的 --sandbox-subnet 一致），Sandbox 之间互不可达；Sandbox Link 不受它约束
+    - 10.213.0.0/16        # Sandbox 子网（与各 Node 的 --sandbox-subnet 一致），Sandbox 之间互不可达；Service Access Edge 不受它约束，网关 53 隐式放行
     - 10.0.0.0/8           # RFC 1918 私有网段：PostgreSQL、对象存储、registry 和 Node 所在内网
     - 172.16.0.0/12
     - 192.168.0.0/16
