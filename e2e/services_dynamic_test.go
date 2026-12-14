@@ -69,7 +69,7 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != addr1 {
 		t.Fatalf("%s resolves to %s, want the Endpoint address %s", serviceName, resolved, addr1)
 	}
-	connectByName(t, admin, app, serviceName, true)
+	waitConnectByName(t, admin, app, serviceName)
 
 	// The Endpoint stops: its ready is cleared, the name answers NODATA and a
 	// new connection fails.
@@ -94,6 +94,8 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 	if addr2 == addr1 {
 		t.Fatalf("the restarted Endpoint kept address %s, so the address change is not exercised", addr1)
 	}
+	// The stop killed the Endpoint's listener; start it again on the new run.
+	listen(t, admin, endpoint)
 	// A restarted Sandbox is not ready until the caller says so.
 	if resolved, ok := resolveServiceName(t, admin, app, serviceName); ok {
 		t.Fatalf("%s still resolves to %s after a restart before re-marking ready", serviceName, resolved)
@@ -102,7 +104,7 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != addr2 {
 		t.Fatalf("%s resolves to %s, want the new Endpoint address %s", serviceName, resolved, addr2)
 	}
-	connectByName(t, admin, app, serviceName, true)
+	waitConnectByName(t, admin, app, serviceName)
 }
 
 // markEndpointReady PATCHes an Endpoint ready through the client and fails on
@@ -149,5 +151,22 @@ func connectByName(t *testing.T, admin, sandboxID, name string, want bool) {
 	_, stderr, code := execInSandbox(t, admin, sandboxID, "nc", "-z", "-w", "3", name, "28001")
 	if got := code == 0; got != want {
 		t.Fatalf("nc %s:28001 exit %d, want reachable %v: %s", name, code, want, stderr)
+	}
+}
+
+// waitConnectByName waits for the Access Edge to reach the Agent after the
+// Endpoint's address changed; the Control Plane pushes the edge on a tick.
+func waitConnectByName(t *testing.T, admin, sandboxID, name string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		_, stderr, code := execInSandbox(t, admin, sandboxID, "nc", "-z", "-w", "3", name, "28001")
+		if code == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Sandbox %s never connected to %s:28001: %s", sandboxID, name, stderr)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
