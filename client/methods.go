@@ -552,7 +552,7 @@ func (c *Client) CreatePortTicket(ctx context.Context, sandboxID string, port in
 	return &out, err
 }
 
-// doWithHeaders is do with extra request headers (If-Match).
+// doWithHeaders is do with extra request headers.
 func (c *Client) doWithHeaders(ctx context.Context, method, path string, query url.Values, body, out any, idempotencyKey string, headers map[string]string) error {
 	return c.doWithClient(c.http, ctx, method, path, query, body, out, idempotencyKey, headers)
 }

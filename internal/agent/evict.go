@@ -58,8 +58,8 @@ func sortEvictionCandidates(candidates []evictionCandidate) {
 // Sandbox's data-root record (not in memory) for two reasons:
 //
 //   - A stopped Sandbox still references its image, and a stopped Sandbox
-//     survives an Agent restart. Its Resource addresses rebuild the mount
-//     reference counts after an Agent restart (resources.go).
+//     survives an Agent restart. Its recorded Volume mounts rebuild the
+//     Generation reference counts after an Agent restart (resources.go).
 //   - The Agent has no "Sandbox deleted" command: StopSandbox is sent for both
 //     stop and delete. Dropping the record on stop would let the next sweep
 //     evict a stopped Sandbox's cache. So the record is retained (it is
