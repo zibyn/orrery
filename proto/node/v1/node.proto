@@ -312,7 +312,16 @@ message ControlMessage {
     SandboxLinks sandbox_links = 12;
     DropSandboxDisk drop_sandbox_disk = 14;
     CommitSandbox commit_sandbox = 15;
+    SandboxAccessTarget sandbox_access_target = 16;
   }
+}
+
+// SandboxAccessTarget marks a running Sandbox as an Access Edge endpoint
+// (node-protocol.md, runtime.md §13). The Agent records link_target in its
+// network.json and re-renders the inbound drop chain; it never clears the
+// flag. Idempotent. Agents older than minor 10 are never sent it.
+message SandboxAccessTarget {
+  string sandbox_id = 1;
 }
 
 // SandboxLinks is every Sandbox Link with an end on this Node and both ends

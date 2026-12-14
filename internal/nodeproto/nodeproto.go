@@ -10,7 +10,7 @@ import "encoding/json"
 // refused.
 const (
 	Major uint32 = 1
-	Minor uint32 = 9
+	Minor uint32 = 10
 )
 
 // Capability names are the Runtime Provider facts a Node self-checks

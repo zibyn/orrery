@@ -18,6 +18,10 @@ import (
 // sandboxLinksMinor is the protocol minor that carries SandboxLinks.
 const sandboxLinksMinor = 5
 
+// sandboxAccessTargetMinor is the protocol minor that carries
+// SandboxAccessTarget (node-protocol.md minor 10).
+const sandboxAccessTargetMinor = 10
+
 // sandboxLinksByNode cuts each Node's SandboxLinks from the Link rows: a Link
 // goes to the Node of each of its ends (node-protocol.md).
 func sandboxLinksByNode(rows []store.ListSandboxLinkEndsRow) map[uuid.UUID][]*nodev1.SandboxLink {
@@ -79,11 +83,23 @@ func linksCapable(from []uuid.UUID) func(store.Node) bool {
 }
 
 // sandboxLinks pushes each Node its SandboxLinks when the set changed,
-// including on an address change at start or stop (runtime.md §13).
+// including on an address change at start or stop (runtime.md §13), and marks
+// the running Endpoints an Agent has not seen yet.
 func (r *reconciler) sandboxLinks(ctx context.Context) {
+	// The flag is persistent: it is set the first time a Sandbox becomes an
+	// Endpoint and never cleared (api.md §3, schema.md).
+	if _, err := r.s.q.MarkSandboxLinkTargets(ctx); err != nil {
+		r.s.log.Warn("reconcile: mark link targets", "error", err)
+		return
+	}
 	rows, err := r.s.q.ListSandboxLinkEnds(ctx)
 	if err != nil {
 		r.s.log.Warn("reconcile: list sandbox links", "error", err)
+		return
+	}
+	access, err := r.s.q.ListServiceAccessEnds(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list service access edges", "error", err)
 		return
 	}
 	nodes, err := r.s.q.ListAllNodes(ctx)
@@ -91,14 +107,45 @@ func (r *reconciler) sandboxLinks(ctx context.Context) {
 		r.s.log.Warn("reconcile: list nodes for sandbox links", "error", err)
 		return
 	}
-	r.pushSandboxLinks(nodes, rows)
+	r.pushSandboxLinks(nodes, rows, access)
+	r.pushSandboxAccessTargets(ctx, nodes)
+}
+
+// serviceAccessByNode cuts each Node's Access Edges from the Binding × ready
+// endpoint rows: an edge goes to the Node of each addressed end
+// (node-protocol.md).
+func serviceAccessByNode(rows []store.ListServiceAccessEndsRow) map[uuid.UUID][]*nodev1.SandboxLink {
+	out := map[uuid.UUID][]*nodev1.SandboxLink{}
+	for _, row := range rows {
+		link := &nodev1.SandboxLink{
+			TargetId: row.TargetID.String(), TargetAddress: row.TargetAddress,
+			SourceId: row.SourceID.String(), SourceAddress: row.SourceAddress,
+		}
+		for _, port := range row.Ports {
+			link.Ports = append(link.Ports, uint32(port))
+		}
+		out[row.TargetNodeID] = append(out[row.TargetNodeID], link)
+		if row.SourceNodeID != nil && *row.SourceNodeID != row.TargetNodeID {
+			out[*row.SourceNodeID] = append(out[*row.SourceNodeID], link)
+		}
+	}
+	return out
+}
+
+// mergeLinks appends the Access Edges to the raw Link edges of the same Node;
+// both sources are pushed until ticket 09 removes the raw path.
+func mergeLinks(into, from map[uuid.UUID][]*nodev1.SandboxLink) {
+	for node, links := range from {
+		into[node] = append(into[node], links...)
+	}
 }
 
 // pushSandboxLinks sends the set under a command id derived from its
 // content, so the hub's dedupe sends it once per connection and a changed
 // set is a new command. An Agent older than the Links minor is never sent it.
-func (r *reconciler) pushSandboxLinks(nodes []store.Node, rows []store.ListSandboxLinkEndsRow) {
+func (r *reconciler) pushSandboxLinks(nodes []store.Node, rows []store.ListSandboxLinkEndsRow, access []store.ListServiceAccessEndsRow) {
 	byNode := sandboxLinksByNode(rows)
+	mergeLinks(byNode, serviceAccessByNode(access))
 	if r.linksSent == nil {
 		r.linksSent = map[uuid.UUID]string{}
 	}
@@ -110,6 +157,33 @@ func (r *reconciler) pushSandboxLinks(nodes []store.Node, rows []store.ListSandb
 		msg := &nodev1.SandboxLinks{Links: byNode[n.ID]}
 		r.pushSet(r.linksSent, n.ID, "sandbox-links",
 			&nodev1.ControlMessage{Message: &nodev1.ControlMessage_SandboxLinks{SandboxLinks: msg}})
+	}
+}
+
+// pushSandboxAccessTargets tells each Node's Agent that a running Sandbox is
+// an Access Edge endpoint: the Sandbox may have joined a Service after it
+// started, and the flag must be recorded without recreating it
+// (node-protocol.md). The command id is content-derived, so it is sent once
+// per connection and again after a reconnect.
+func (r *reconciler) pushSandboxAccessTargets(ctx context.Context, nodes []store.Node) {
+	rows, err := r.s.q.ListSandboxAccessTargets(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list sandbox access targets", "error", err)
+		return
+	}
+	capable := make(map[uuid.UUID]bool, len(nodes))
+	for _, n := range nodes {
+		capable[n.ID] = n.ProtoMinor != nil && *n.ProtoMinor >= sandboxAccessTargetMinor
+	}
+	for _, row := range rows {
+		if row.NodeID == nil || !capable[*row.NodeID] {
+			continue
+		}
+		r.hub.send(*row.NodeID, "sandbox-access-target:"+row.ID.String(), &nodev1.ControlMessage{
+			Message: &nodev1.ControlMessage_SandboxAccessTarget{
+				SandboxAccessTarget: &nodev1.SandboxAccessTarget{SandboxId: row.ID.String()},
+			},
+		})
 	}
 }
 

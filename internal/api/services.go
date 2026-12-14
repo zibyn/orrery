@@ -282,6 +282,7 @@ func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request, p *
 		return
 	}
 	s.audit(ctx, p, "service.delete", "service", svc.ID.String(), nil)
+	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.serviceToDTO(ctx, deleted))
 }
 
@@ -356,6 +357,7 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.audit(ctx, p, "service.endpoint.create", "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
+	s.changed(ctx)
 	writeJSON(w, http.StatusCreated, s.serviceToDTO(ctx, svc))
 }
 
@@ -411,6 +413,7 @@ func (s *Server) handleSetServiceEndpointReady(w http.ResponseWriter, r *http.Re
 	}
 	s.audit(ctx, p, "service.endpoint.ready", "service", svc.ID.String(),
 		map[string]any{"sandbox_id": sandboxID.String(), "ready": req.Ready})
+	s.changed(ctx)
 	writeJSON(w, http.StatusOK, s.serviceToDTO(ctx, svc))
 }
 
@@ -435,6 +438,7 @@ func (s *Server) handleDeleteServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.audit(ctx, p, "service.endpoint.delete", "service", svc.ID.String(), map[string]any{"sandbox_id": sandboxID.String()})
+	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, s.serviceToDTO(ctx, svc))
 }
 
@@ -497,6 +501,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.audit(ctx, p, "sandbox.binding.create", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
+	s.changed(ctx)
 	writeJSON(w, http.StatusCreated, bindingToDTO(consumer.ID, svc))
 }
 
@@ -564,6 +569,7 @@ func (s *Server) handleDeleteSandboxBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.audit(ctx, p, "sandbox.binding.delete", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
+	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, bindingToDTO(consumer.ID, svc))
 }
 

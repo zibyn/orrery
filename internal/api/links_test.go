@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,15 +15,21 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// #195: CreateSandbox flags a Sandbox with links as a Link target, so the
+// #195: CreateSandbox flags a Sandbox with links as a Link target, and a
+// Service endpoint keeps the flag even after its Binding is gone, so the
 // Agent renders its inbound chain before it runs (node-protocol.md).
 func TestCreateSandboxCommandFlagsALinkTarget(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		from []uuid.UUID
-		want bool
-	}{{"with links", []uuid.UUID{uuid.New()}, true}, {"without links", nil, false}} {
-		sb := store.Sandbox{ID: uuid.New(), Generation: 2, LinksFrom: tt.from}
+		name     string
+		from     []uuid.UUID
+		endpoint bool
+		want     bool
+	}{
+		{"with links", []uuid.UUID{uuid.New()}, false, true},
+		{"without links", nil, false, false},
+		{"a marked Service endpoint", nil, true, true},
+	} {
+		sb := store.Sandbox{ID: uuid.New(), Generation: 2, LinksFrom: tt.from, LinkTarget: tt.endpoint}
 		if got := createSandboxCommand("c", sb, nil).GetLinkTarget(); got != tt.want {
 			t.Errorf("%s: link_target = %v, want %v", tt.name, got, tt.want)
 		}
@@ -125,29 +133,29 @@ func TestPushSandboxLinks(t *testing.T) {
 		}
 	}
 
-	r.pushSandboxLinks(nodes, row("10.213.0.2"))
+	r.pushSandboxLinks(nodes, row("10.213.0.2"), nil)
 	if links := received(); len(links) != 1 || links[0].TargetAddress != "10.213.0.2" {
 		t.Fatalf("first push = %v", links)
 	}
-	r.pushSandboxLinks(nodes, row("10.213.0.2"))
+	r.pushSandboxLinks(nodes, row("10.213.0.2"), nil)
 	quiet("while unchanged")
 
-	r.pushSandboxLinks(nodes, row("10.213.0.9"))
+	r.pushSandboxLinks(nodes, row("10.213.0.9"), nil)
 	if links := received(); len(links) != 1 || links[0].TargetAddress != "10.213.0.9" {
 		t.Fatalf("after restart = %v, want the new target address", links)
 	}
-	r.pushSandboxLinks(nodes, nil)
+	r.pushSandboxLinks(nodes, nil, nil)
 	if links := received(); len(links) != 0 {
 		t.Fatalf("after stop = %v, want an empty set", links)
 	}
-	r.pushSandboxLinks(nodes, row("10.213.0.9"))
+	r.pushSandboxLinks(nodes, row("10.213.0.9"), nil)
 	if links := received(); len(links) != 1 {
 		t.Fatalf("a set seen before was not resent: %v", links)
 	}
 	if len(oldConn.send) != 0 {
 		t.Fatal("an Agent older than minor 5 was sent SandboxLinks")
 	}
-	r.pushSandboxLinks(nil, nil)
+	r.pushSandboxLinks(nil, nil, nil)
 	if len(r.linksSent) != 0 {
 		t.Fatalf("a deleted Node's last set is still remembered: %v", r.linksSent)
 	}
@@ -257,5 +265,139 @@ func TestLinkPeerNodesIncludesPlacedTargets(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != placed {
 		t.Fatalf("link peer Nodes = %v, want [%v]", got, placed)
+	}
+}
+
+// serviceMessage drains the Control stream's SandboxLinks and
+// SandboxAccessTarget sets.
+func serviceMessage(conn *agentConn) (links []*nodev1.SandboxLink, targets []string) {
+	for {
+		select {
+		case msg := <-conn.send:
+			if l := msg.GetSandboxLinks(); l != nil {
+				links = l.Links
+			}
+			if t := msg.GetSandboxAccessTarget(); t != nil {
+				targets = append(targets, t.SandboxId)
+			}
+		default:
+			return links, targets
+		}
+	}
+}
+
+// api.md §3: each (Binding, ready endpoint) becomes one Access Edge to the
+// endpoint Node, a not-ready endpoint or an unbound consumer adds none, the
+// endpoint's persistent link_target is set, and a ready flip or unbind
+// re-pushes the set. The raw Link path keeps its own edges.
+func TestServiceAccessEdges(t *testing.T) {
+	a := newVolumeAPI(t)
+	nodeID := uuid.New()
+	if _, err := a.s.pool.Exec(a.ctx,
+		`INSERT INTO nodes (id, name, token_hash, proto_minor) VALUES ($1, $2, '', 10)`,
+		nodeID, "n-"+nodeID.String()); err != nil {
+		t.Fatal(err)
+	}
+	conn := &agentConn{nodeID: nodeID, send: make(chan *nodev1.ControlMessage, 32)}
+	a.s.reconcile.hub.register(conn)
+
+	onNode := func(id, address string) {
+		a.markReady(id, address)
+		if _, err := a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = $2 WHERE id = $1`, uuid.MustParse(id), nodeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consumer := a.containerSandbox()
+	onNode(consumer.ID, "10.213.0.3")
+	unbound := a.containerSandbox()
+	onNode(unbound.ID, "10.213.0.5")
+	endpoint := a.containerSandbox()
+	onNode(endpoint.ID, "10.213.0.2")
+	notReady := a.containerSandbox()
+	onNode(notReady.ID, "10.213.0.6")
+
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "db-" + uuid.NewString()[:8], "ports": []int{5432, 5433},
+	}), http.StatusCreated)
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": endpoint.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": notReady.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID}).want(t, http.StatusCreated)
+
+	wantEdge := []*nodev1.SandboxLink{{
+		TargetId: endpoint.ID, TargetAddress: "10.213.0.2",
+		SourceId: consumer.ID, SourceAddress: "10.213.0.3",
+		Ports: []uint32{5432, 5433},
+	}}
+
+	a.s.reconcile.sandboxLinks(a.ctx)
+	links, targets := serviceMessage(conn)
+	if !proto.Equal(&nodev1.SandboxLinks{Links: links}, &nodev1.SandboxLinks{Links: wantEdge}) {
+		t.Fatalf("Access Edges = %v, want %v", links, wantEdge)
+	}
+	wantTargets := []string{endpoint.ID, notReady.ID}
+	slices.Sort(targets)
+	slices.Sort(wantTargets)
+	if !slices.Equal(targets, wantTargets) {
+		t.Fatalf("SandboxAccessTarget = %v, want the running endpoints %v", targets, wantTargets)
+	}
+	for id, want := range map[string]bool{endpoint.ID: true, consumer.ID: false, notReady.ID: true} {
+		var marked bool
+		if err := a.s.pool.QueryRow(a.ctx, `SELECT link_target FROM sandboxes WHERE id = $1`, uuid.MustParse(id)).Scan(&marked); err != nil {
+			t.Fatal(err)
+		}
+		if marked != want {
+			t.Errorf("Sandbox %s link_target = %v, want %v", id, marked, want)
+		}
+	}
+
+	// A ready flip removes the edge; turning it back on restores it.
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": false}).want(t, http.StatusOK)
+	a.s.reconcile.sandboxLinks(a.ctx)
+	if links, _ := serviceMessage(conn); len(links) != 0 {
+		t.Fatalf("Access Edges after ready false = %v, want none", links)
+	}
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.s.reconcile.sandboxLinks(a.ctx)
+	if links, _ := serviceMessage(conn); !proto.Equal(&nodev1.SandboxLinks{Links: links}, &nodev1.SandboxLinks{Links: wantEdge}) {
+		t.Fatalf("Access Edges after ready true = %v, want %v", links, wantEdge)
+	}
+
+	// Unbinding removes it too; the unbound Sandbox never had one.
+	a.do(http.MethodDelete, "/sandboxes/"+consumer.ID+"/bindings/"+svc.ID, nil).want(t, http.StatusAccepted)
+	a.s.reconcile.sandboxLinks(a.ctx)
+	if links, _ := serviceMessage(conn); len(links) != 0 {
+		t.Fatalf("Access Edges after unbind = %v, want none", links)
+	}
+}
+
+// node-protocol.md: the pushed set is the union of raw Link edges and the
+// compiled Access Edges; both are cut to every Node holding an addressed end.
+func TestSandboxLinksUnionRawAndServiceAccess(t *testing.T) {
+	nodeA, nodeB := uuid.New(), uuid.New()
+	rawTarget, rawSource := uuid.New(), uuid.New()
+	endpoint, consumer := uuid.New(), uuid.New()
+	byNode := sandboxLinksByNode([]store.ListSandboxLinkEndsRow{{
+		TargetID: rawTarget, TargetNodeID: nodeA, TargetAddress: "10.213.0.2",
+		SourceID: rawSource, SourceNodeID: &nodeA, SourceAddress: "10.213.0.3",
+		LinksPorts: []int32{8080},
+	}})
+	mergeLinks(byNode, serviceAccessByNode([]store.ListServiceAccessEndsRow{{
+		TargetID: endpoint, TargetNodeID: nodeA, TargetAddress: "10.213.0.4",
+		SourceID: consumer, SourceNodeID: &nodeB, SourceAddress: "10.213.1.5",
+		Ports: []int32{5432},
+	}}))
+
+	wantA := []*nodev1.SandboxLink{
+		{TargetId: rawTarget.String(), TargetAddress: "10.213.0.2", SourceId: rawSource.String(),
+			SourceAddress: "10.213.0.3", Ports: []uint32{8080}},
+		{TargetId: endpoint.String(), TargetAddress: "10.213.0.4", SourceId: consumer.String(),
+			SourceAddress: "10.213.1.5", Ports: []uint32{5432}},
+	}
+	wantB := []*nodev1.SandboxLink{wantA[1]}
+	for node, want := range map[uuid.UUID][]*nodev1.SandboxLink{nodeA: wantA, nodeB: wantB} {
+		if !proto.Equal(&nodev1.SandboxLinks{Links: byNode[node]}, &nodev1.SandboxLinks{Links: want}) {
+			t.Errorf("Node %s links = %v, want %v", node, byNode[node], want)
+		}
 	}
 }

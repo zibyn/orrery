@@ -354,6 +354,37 @@ FROM sandboxes t
 WHERE sqlc.arg(source_id)::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AND t.node_id IS NOT NULL
   AND t.state NOT IN ('pending', 'failed', 'deleted');
 
+-- ListServiceAccessEnds compiles every (Binding, ready endpoint) into an
+-- Access Edge: target=endpoint, source=consumer, ports=Service.ports
+-- (api.md §3, runtime.md §13). A consumer that is not running, or deleted,
+-- has an empty source address; the endpoint keeps its inbound drop chain.
+-- name: ListServiceAccessEnds :many
+SELECT e.sandbox_id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
+       b.sandbox_id AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
+       sv.ports
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+LEFT JOIN sandboxes s ON s.id = b.sandbox_id AND s.deleted_at IS NULL
+WHERE t.address IS NOT NULL AND t.node_id IS NOT NULL
+ORDER BY e.sandbox_id, b.sandbox_id;
+
+-- MarkSandboxLinkTargets sets the persistent link_target flag the first time
+-- a Sandbox becomes a Service Endpoint; it is never cleared (schema.md).
+-- name: MarkSandboxLinkTargets :execrows
+UPDATE sandboxes SET link_target = true
+WHERE link_target = false
+  AND id IN (SELECT sandbox_id FROM service_endpoints);
+
+-- ListSandboxAccessTargets names the running Endpoints an Agent must mark
+-- with SandboxAccessTarget; CreateSandbox.link_target covers the rest
+-- (node-protocol.md).
+-- name: ListSandboxAccessTargets :many
+SELECT id, node_id, generation FROM sandboxes
+WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
+ORDER BY id;
+
 -- CreateBuildSandbox is the internal row that carries a Snapshot build's
 -- Allocation and Exec (schema.md). It has no Volume and no
 -- Runtime; secret_env_ct holds the build's Secret snapshot.

@@ -576,3 +576,129 @@ func TestSaveNetworkIsAtomicForARender(t *testing.T) {
 		}
 	}
 }
+
+// runtime.md §13: the Agent marks a running Sandbox as an Access Edge
+// endpoint on the Control Plane's command; its inbound chain then ends in a
+// drop even when no edge names it yet, and the flag survives a second mark.
+func TestAccessTargetMarksTheSandbox(t *testing.T) {
+	dataRoot := t.TempDir()
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()), subnet: "not-a-prefix"}
+	id := uuid.New()
+	dir := sandboxPath(dataRoot, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveNetwork(dir, sandboxNetwork{HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open}); err != nil {
+		t.Fatal(err)
+	}
+	// The render itself needs netlink; the mark must land regardless.
+	_ = d.markAccessTarget(t.Context(), id)
+	_ = d.markAccessTarget(t.Context(), id)
+	networks, err := recordedNetworks(dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := networks[id]
+	if !recorded.LinkTarget {
+		t.Fatal("markAccessTarget did not record link_target")
+	}
+
+	tables := renderNetwork(networkState{sandboxes: map[uuid.UUID]sandboxNetwork{
+		id:         recorded,
+		uuid.New(): {HostVeth: "vethopen", Address: "10.213.0.5", Policy: open},
+	}})
+	if evaluate(t, tables, packet{hook: "forward", iif: "vethopen", oif: "vethtarget",
+		src: "10.213.0.5", dst: "10.213.0.2", proto: "tcp", port: 8080}) {
+		t.Error("an unlinked open Sandbox reached a dynamically marked endpoint")
+	}
+	if evaluate(t, tables, packet{hook: "output", oif: "vethtarget",
+		src: "10.213.0.1", dst: "10.213.0.2", proto: "tcp", port: 8080}) {
+		t.Error("the host reached a dynamically marked endpoint")
+	}
+}
+
+// runtime.md §13: a consumer in Egress Mode none still reaches its bound
+// endpoint's port, because the Access Edge rules stay before the Egress
+// Policy; an unbound endpoint stays closed.
+func TestRenderNetworkAccessEdgeBeforeEgressPolicy(t *testing.T) {
+	none, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, endpoint, unbound, remote := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	tables := renderNetwork(networkState{
+		sandboxes: map[uuid.UUID]sandboxNetwork{
+			consumer: {HostVeth: "vethconsumer", Address: "10.213.0.3", Policy: none},
+			endpoint: {HostVeth: "vethendpoint", Address: "10.213.0.2", Policy: open, LinkTarget: true},
+			unbound:  {HostVeth: "vethunbound", Address: "10.213.0.4", Policy: open, LinkTarget: true},
+		},
+		links: []*nodev1.SandboxLink{
+			{
+				TargetId: endpoint.String(), TargetAddress: "10.213.0.2",
+				SourceId: consumer.String(), SourceAddress: "10.213.0.3", Ports: []uint32{5432},
+			},
+			// A bound endpoint on another Node: only the consumer's own chain
+			// can admit it, so this catches Access Edge rules after the policy.
+			{
+				TargetId: remote.String(), TargetAddress: "10.213.1.7",
+				SourceId: consumer.String(), SourceAddress: "10.213.0.3", Ports: []uint32{5432},
+			},
+		},
+	})
+	to := func(oif, dst string, port uint16) packet {
+		return packet{hook: "forward", iif: "vethconsumer", oif: oif, src: "10.213.0.3", dst: dst, proto: "tcp", port: port}
+	}
+	if !evaluate(t, tables, to("vethendpoint", "10.213.0.2", 5432)) {
+		t.Error("a Mode none consumer did not reach its bound endpoint")
+	}
+	if evaluate(t, tables, to("vethendpoint", "10.213.0.2", 22)) {
+		t.Error("a Mode none consumer reached an unbound port")
+	}
+	if evaluate(t, tables, to("vethunbound", "10.213.0.4", 5432)) {
+		t.Error("a Mode none consumer reached a Service it is not bound to")
+	}
+	// The remote endpoint is reached out of the consumer's own veth.
+	out := func(dst string, port uint16) packet {
+		return packet{hook: "input", iif: "vethconsumer", src: "10.213.0.3", dst: dst, proto: "tcp", port: port}
+	}
+	if !evaluate(t, tables, out("10.213.1.7", 5432)) {
+		t.Error("a Mode none consumer did not reach its remote bound endpoint")
+	}
+	if evaluate(t, tables, out("10.213.1.7", 22)) {
+		t.Error("a Mode none consumer reached an unbound remote port")
+	}
+	if evaluate(t, tables, out("10.213.1.8", 5432)) {
+		t.Error("a Mode none consumer reached an address it is not bound to")
+	}
+}
+
+// runtime.md §13: dropping an edge flushes its (source, target) conntrack
+// pair, so an established connection breaks as well; unchanged edges stay.
+func TestConntrackFlushesRemovedAccessEdges(t *testing.T) {
+	oldFlush := flushEdge
+	var flushed [][2]string
+	flushEdge = func(source, target string) { flushed = append(flushed, [2]string{source, target}) }
+	t.Cleanup(func() { flushEdge = oldFlush })
+
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()), subnet: "not-a-prefix"}
+	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
+		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
+	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",
+		SourceId: uuid.NewString(), SourceAddress: "10.213.0.5", Ports: []uint32{8080}}
+	// The render needs netlink; the recorded set is what this asserts.
+	_ = d.setLinks(t.Context(), []*nodev1.SandboxLink{kept, removed})
+	flushed = nil
+	_ = d.setLinks(t.Context(), []*nodev1.SandboxLink{kept})
+	want := [][2]string{{"10.213.0.5", "10.213.0.4"}}
+	if !slices.Equal(flushed, want) {
+		t.Fatalf("flushed pairs = %v, want %v", flushed, want)
+	}
+}

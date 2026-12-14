@@ -793,6 +793,9 @@ func (d *localDriver) startForward(context.Context, uuid.UUID, ...string) error 
 // setLinks is a no-op: Local has no netns and no Links (runtime.md §15).
 func (d *localDriver) setLinks(context.Context, []*nodev1.SandboxLink) error { return nil }
 
+// markAccessTarget is a no-op: Local has no netns to mark (runtime.md §15).
+func (d *localDriver) markAccessTarget(context.Context, uuid.UUID) error { return nil }
+
 func (d *localDriver) close() {}
 
 func (d *localDriver) runtimeAlive(ctx context.Context, sandboxID uuid.UUID) (bool, bool) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -52,11 +53,11 @@ func TestSandboxDiskPlacementRequiresEnforcementAndMinor9(t *testing.T) {
 		quota nodev1.CapabilityValue
 	}{
 		{"old-agent", 8, nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
-		{"unsupported", 9, nodev1.CapabilityValue_CAPABILITY_VALUE_UNSUPPORTED},
-		{"best-effort", 9, nodev1.CapabilityValue_CAPABILITY_VALUE_BEST_EFFORT},
-		{"enforced", 9, nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
-		{"disk-space", 9, nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
-		{"not-reserved", 9, nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
+		{"unsupported", uint32(nodeproto.Minor), nodev1.CapabilityValue_CAPABILITY_VALUE_UNSUPPORTED},
+		{"best-effort", uint32(nodeproto.Minor), nodev1.CapabilityValue_CAPABILITY_VALUE_BEST_EFFORT},
+		{"enforced", uint32(nodeproto.Minor), nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
+		{"disk-space", uint32(nodeproto.Minor), nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
+		{"not-reserved", uint32(nodeproto.Minor), nodev1.CapabilityValue_CAPABILITY_VALUE_ENFORCED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newVolumeAPI(t)

@@ -232,6 +232,7 @@ type Sandbox struct {
 	Stage                *string
 	Reason               *string
 	Disk                 int64
+	LinkTarget           bool
 }
 
 type SandboxBinding struct {

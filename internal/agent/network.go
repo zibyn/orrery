@@ -423,14 +423,38 @@ func (d *containerdDriver) setProbeLink(link *nodev1.SandboxLink) {
 	d.networkMu.Unlock()
 }
 
-// setLinks replaces the SandboxLinks set, records it for a restart, and
-// re-renders (runtime.md §13). A failed record still renders the new set.
+// setLinks replaces the SandboxLinks set, records it for a restart, flushes
+// the connections of every edge that disappeared, and re-renders
+// (runtime.md §13). A failed record still renders the new set.
 func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.SandboxLink) error {
 	d.networkMu.Lock()
+	old := d.links
 	d.links = links
 	saveErr := saveSandboxLinks(d.r.dataRoot, links)
 	d.networkMu.Unlock()
+	for _, gone := range removedLinks(old, links) {
+		flushEdge(gone.SourceAddress, gone.TargetAddress)
+	}
 	return errors.Join(d.applyNetwork(ctx), saveErr)
+}
+
+// removedLinks is every old edge with no identical new edge. An address
+// change is a removal of the old pair, so its connections are flushed too.
+func removedLinks(old, current []*nodev1.SandboxLink) []*nodev1.SandboxLink {
+	var removed []*nodev1.SandboxLink
+	for _, before := range old {
+		kept := false
+		for _, after := range current {
+			if proto.Equal(before, after) {
+				kept = true
+				break
+			}
+		}
+		if !kept {
+			removed = append(removed, before)
+		}
+	}
+	return removed
 }
 
 func sandboxLinksPath(dataRoot string) string { return filepath.Join(dataRoot, "sandbox-links.pb") }
@@ -580,4 +604,56 @@ func flushConntrack(address string) {
 	if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, &from, &to); err != nil {
 		slog.Warn("flush the conntrack entries of a released address", "address", address, "error", err)
 	}
+}
+
+// flushEdge forgets the established connections of one Access Edge pair, so a
+// removed edge breaks now rather than at the next reconnect (runtime.md §13).
+// A variable so a unit test can observe the pairs without touching the host.
+var flushEdge = flushConntrackPair
+
+func flushConntrackPair(source, target string) {
+	src := net.ParseIP(source).To4()
+	dst := net.ParseIP(target).To4()
+	if src == nil || dst == nil {
+		return
+	}
+	var pair netlink.ConntrackFilter
+	if pair.AddIP(netlink.ConntrackOrigSrcIP, src) != nil || pair.AddIP(netlink.ConntrackOrigDstIP, dst) != nil {
+		return
+	}
+	if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, &pair); err != nil {
+		slog.Warn("flush the conntrack entries of a removed Access Edge",
+			"source", source, "target", target, "error", err)
+	}
+}
+
+// markAccessTarget records a running Sandbox as an Access Edge endpoint: its
+// inbound drop chain is rendered before any edge names it, and the flag is
+// never cleared (node-protocol.md, runtime.md §13).
+func (d *containerdDriver) markAccessTarget(ctx context.Context, id uuid.UUID) error {
+	dir := sandboxPath(d.r.dataRoot, id)
+	d.networkMu.Lock()
+	raw, err := os.ReadFile(filepath.Join(dir, "network.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		d.networkMu.Unlock()
+		return nil // not running here; CreateSandbox.link_target covers it
+	}
+	if err != nil {
+		d.networkMu.Unlock()
+		return err
+	}
+	var network sandboxNetwork
+	if err := json.Unmarshal(raw, &network); err != nil {
+		d.networkMu.Unlock()
+		return err
+	}
+	if !network.LinkTarget {
+		network.LinkTarget = true
+		if err := saveNetwork(dir, network); err != nil {
+			d.networkMu.Unlock()
+			return err
+		}
+	}
+	d.networkMu.Unlock()
+	return d.applyNetwork(ctx)
 }

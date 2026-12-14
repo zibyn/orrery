@@ -232,3 +232,36 @@ func TestObserveSandboxAddress(t *testing.T) {
 		}
 	}
 }
+
+// accessTargetRecorder is a driver whose markAccessTarget reports each
+// Sandbox the Control Plane marks as an Access Edge endpoint.
+type accessTargetRecorder struct {
+	runtimeDriver
+	marked chan uuid.UUID
+}
+
+func (d *accessTargetRecorder) markAccessTarget(_ context.Context, id uuid.UUID) error {
+	d.marked <- id
+	return nil
+}
+
+// node-protocol.md: SandboxAccessTarget reaches the driver for a running
+// Sandbox that joined a Service after it started.
+func TestAccessTargetReachesTheDriver(t *testing.T) {
+	driver := &accessTargetRecorder{marked: make(chan uuid.UUID, 1)}
+	rt := newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString())
+	rt.driver = driver
+	runner := newCommandRunner(t.Context(), rt, func(*nodev1.AgentMessage) {})
+	id := uuid.NewString()
+	runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_SandboxAccessTarget{
+		SandboxAccessTarget: &nodev1.SandboxAccessTarget{SandboxId: id},
+	}})
+	select {
+	case got := <-driver.marked:
+		if got.String() != id {
+			t.Fatalf("marked %s, want %s", got, id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SandboxAccessTarget did not reach the driver")
+	}
+}

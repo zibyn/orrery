@@ -248,6 +248,16 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 	case *nodev1.ControlMessage_SandboxLinks:
 		// Inline for the same reason: each set replaces the last whole.
 		c.links.apply(c.ctx, "sandbox links", func() error { return c.rt.driver.setLinks(c.ctx, m.SandboxLinks.Links) })
+	case *nodev1.ControlMessage_SandboxAccessTarget:
+		cmd := m.SandboxAccessTarget
+		sbID, err := uuid.Parse(cmd.SandboxId)
+		if err != nil {
+			slog.Warn("SandboxAccessTarget with an invalid sandbox id", "sandbox_id", cmd.SandboxId)
+			return
+		}
+		if err := c.rt.driver.markAccessTarget(c.ctx, sbID); err != nil {
+			slog.Warn("mark Access Edge target", "sandbox_id", sbID, "error", err)
+		}
 	}
 }
 
