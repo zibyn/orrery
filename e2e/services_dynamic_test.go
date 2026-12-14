@@ -61,6 +61,11 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 		t.Fatalf("add Endpoint: %v", err)
 	}
 	markEndpointReady(t, c, svc.ID, endpoint)
+	// The application is the consumer: only a Binding authorises it to resolve
+	// the name and use the Access Edge.
+	if _, err := c.CreateSandboxBinding(ctx, app, svc.ID); err != nil {
+		t.Fatalf("bind the application: %v", err)
+	}
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != addr1 {
 		t.Fatalf("%s resolves to %s, want the Endpoint address %s", serviceName, resolved, addr1)
 	}
