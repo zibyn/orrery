@@ -344,7 +344,7 @@ func TestOrderPlacementNodes(t *testing.T) {
 			sb: store.Sandbox{},
 			nodes: []placementNode{
 				mk(1, 10, 0, nil),
-				{node: store.Node{ID: uuid.UUID{2}, CreatedAt: at(20)}, gpus: 4, linkPeer: true},
+				{node: store.Node{ID: uuid.UUID{2}, CreatedAt: at(20)}, gpus: 4, servicePeer: true},
 			},
 			want: []byte{2, 1},
 		},

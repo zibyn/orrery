@@ -2273,9 +2273,10 @@ func (*ControlMessage_SandboxAccessTarget) isControlMessage_Message() {}
 func (*ControlMessage_Services) isControlMessage_Message() {}
 
 // Services is every Sandbox Service with a consumer Binding on this Node,
-// sent whole whenever it changes (node-protocol.md, api.md §3). It carries
-// the ready Endpoints only; an absent address means the Endpoint is not
-// running. Agents older than minor 10 are never sent it.
+// sent whole whenever it changes (node-protocol.md, api.md §3). Each entry
+// carries the owner zone, the Service name, its ready Endpoints' addresses
+// and the consumer addresses; an absent endpoint address means the Endpoint
+// is not running. Agents older than minor 10 are never sent it.
 type Services struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Services      []*SandboxService      `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
@@ -2321,13 +2322,13 @@ func (x *Services) GetServices() []*SandboxService {
 }
 
 type SandboxService struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	ServiceId string                 `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
 	// The owner's zone `<owner-uuid-without-hyphens>.orrery` (api.md §3).
 	OwnerZone string `protobuf:"bytes,2,opt,name=owner_zone,json=ownerZone,proto3" json:"owner_zone,omitempty"`
 	// The RFC 1123 Service name, a single label inside owner_zone.
-	Name      string             `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Ports     []uint32           `protobuf:"varint,4,rep,packed,name=ports,proto3" json:"ports,omitempty"`
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// The ready Endpoints of the Service; an absent address means it is not
+	// running (api.md §3).
 	Endpoints []*ServiceEndpoint `protobuf:"bytes,5,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
 	// The addresses of the consumer Sandboxes bound to the Service on this
 	// Node; only these sources may resolve its name (api.md §3).
@@ -2366,13 +2367,6 @@ func (*SandboxService) Descriptor() ([]byte, []int) {
 	return file_node_v1_node_proto_rawDescGZIP(), []int{29}
 }
 
-func (x *SandboxService) GetServiceId() string {
-	if x != nil {
-		return x.ServiceId
-	}
-	return ""
-}
-
 func (x *SandboxService) GetOwnerZone() string {
 	if x != nil {
 		return x.OwnerZone
@@ -2385,13 +2379,6 @@ func (x *SandboxService) GetName() string {
 		return x.Name
 	}
 	return ""
-}
-
-func (x *SandboxService) GetPorts() []uint32 {
-	if x != nil {
-		return x.Ports
-	}
-	return nil
 }
 
 func (x *SandboxService) GetEndpoints() []*ServiceEndpoint {
@@ -2409,8 +2396,7 @@ func (x *SandboxService) GetConsumerAddresses() []string {
 }
 
 type ServiceEndpoint struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	EndpointId string                 `protobuf:"bytes,1,opt,name=endpoint_id,json=endpointId,proto3" json:"endpoint_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty when the Endpoint is not running (api.md §3).
 	Address       string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2445,13 +2431,6 @@ func (x *ServiceEndpoint) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ServiceEndpoint.ProtoReflect.Descriptor instead.
 func (*ServiceEndpoint) Descriptor() ([]byte, []int) {
 	return file_node_v1_node_proto_rawDescGZIP(), []int{30}
-}
-
-func (x *ServiceEndpoint) GetEndpointId() string {
-	if x != nil {
-		return x.EndpointId
-	}
-	return ""
 }
 
 func (x *ServiceEndpoint) GetAddress() string {
@@ -2509,9 +2488,10 @@ func (x *SandboxAccessTarget) GetSandboxId() string {
 	return ""
 }
 
-// SandboxLinks is every Sandbox Link with an end on this Node and both ends
-// addressed, sent whole whenever it changes (node-protocol.md, runtime.md
-// §13). Agents older than minor 5 are never sent it.
+// SandboxLinks is every Access Edge with an end on this Node, sent whole
+// whenever it changes (node-protocol.md, runtime.md §13). An edge is sent to
+// the Node of each addressed end; the target is a ready Endpoint. Agents
+// older than minor 5 are never sent it.
 type SandboxLinks struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Links         []*SandboxLink         `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
@@ -2561,8 +2541,9 @@ type SandboxLink struct {
 	TargetId      string                 `protobuf:"bytes,1,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
 	TargetAddress string                 `protobuf:"bytes,2,opt,name=target_address,json=targetAddress,proto3" json:"target_address,omitempty"`
 	SourceId      string                 `protobuf:"bytes,3,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
-	SourceAddress string                 `protobuf:"bytes,4,opt,name=source_address,json=sourceAddress,proto3" json:"source_address,omitempty"`
-	// Empty means every TCP and UDP port (api.md §3).
+	// Empty when the consumer is not running.
+	SourceAddress string `protobuf:"bytes,4,opt,name=source_address,json=sourceAddress,proto3" json:"source_address,omitempty"`
+	// The Service's ports (api.md §3).
 	Ports         []uint32 `protobuf:"varint,5,rep,packed,name=ports,proto3" json:"ports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4605,20 +4586,15 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\amessageJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
 	"J\x04\b\r\x10\x0e\"F\n" +
 	"\bServices\x12:\n" +
-	"\bservices\x18\x01 \x03(\v2\x1e.orrery.node.v1.SandboxServiceR\bservices\"\xe6\x01\n" +
+	"\bservices\x18\x01 \x03(\v2\x1e.orrery.node.v1.SandboxServiceR\bservices\"\xbd\x01\n" +
 	"\x0eSandboxService\x12\x1d\n" +
 	"\n" +
-	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x1d\n" +
-	"\n" +
 	"owner_zone\x18\x02 \x01(\tR\townerZone\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
-	"\x05ports\x18\x04 \x03(\rR\x05ports\x12=\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12=\n" +
 	"\tendpoints\x18\x05 \x03(\v2\x1f.orrery.node.v1.ServiceEndpointR\tendpoints\x12-\n" +
-	"\x12consumer_addresses\x18\x06 \x03(\tR\x11consumerAddresses\"L\n" +
-	"\x0fServiceEndpoint\x12\x1f\n" +
-	"\vendpoint_id\x18\x01 \x01(\tR\n" +
-	"endpointId\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"4\n" +
+	"\x12consumer_addresses\x18\x06 \x03(\tR\x11consumerAddressesJ\x04\b\x01\x10\x02J\x04\b\x04\x10\x05\"1\n" +
+	"\x0fServiceEndpoint\x12\x18\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddressJ\x04\b\x01\x10\x02\"4\n" +
 	"\x13SandboxAccessTarget\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\"A\n" +

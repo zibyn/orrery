@@ -318,20 +318,22 @@ message ControlMessage {
 }
 
 // Services is every Sandbox Service with a consumer Binding on this Node,
-// sent whole whenever it changes (node-protocol.md, api.md §3). It carries
-// the ready Endpoints only; an absent address means the Endpoint is not
-// running. Agents older than minor 10 are never sent it.
+// sent whole whenever it changes (node-protocol.md, api.md §3). Each entry
+// carries the owner zone, the Service name, its ready Endpoints' addresses
+// and the consumer addresses; an absent endpoint address means the Endpoint
+// is not running. Agents older than minor 10 are never sent it.
 message Services {
   repeated SandboxService services = 1;
 }
 
 message SandboxService {
-  string service_id = 1;
+  reserved 1, 4;
   // The owner's zone `<owner-uuid-without-hyphens>.orrery` (api.md §3).
   string owner_zone = 2;
   // The RFC 1123 Service name, a single label inside owner_zone.
   string name = 3;
-  repeated uint32 ports = 4;
+  // The ready Endpoints of the Service; an absent address means it is not
+  // running (api.md §3).
   repeated ServiceEndpoint endpoints = 5;
   // The addresses of the consumer Sandboxes bound to the Service on this
   // Node; only these sources may resolve its name (api.md §3).
@@ -339,7 +341,7 @@ message SandboxService {
 }
 
 message ServiceEndpoint {
-  string endpoint_id = 1;
+  reserved 1;
   // Empty when the Endpoint is not running (api.md §3).
   string address = 2;
 }
@@ -352,9 +354,10 @@ message SandboxAccessTarget {
   string sandbox_id = 1;
 }
 
-// SandboxLinks is every Sandbox Link with an end on this Node and both ends
-// addressed, sent whole whenever it changes (node-protocol.md, runtime.md
-// §13). Agents older than minor 5 are never sent it.
+// SandboxLinks is every Access Edge with an end on this Node, sent whole
+// whenever it changes (node-protocol.md, runtime.md §13). An edge is sent to
+// the Node of each addressed end; the target is a ready Endpoint. Agents
+// older than minor 5 are never sent it.
 message SandboxLinks {
   repeated SandboxLink links = 1;
 }
@@ -363,8 +366,9 @@ message SandboxLink {
   string target_id = 1;
   string target_address = 2;
   string source_id = 3;
+  // Empty when the consumer is not running.
   string source_address = 4;
-  // Empty means every TCP and UDP port (api.md §3).
+  // The Service's ports (api.md §3).
   repeated uint32 ports = 5;
 }
 

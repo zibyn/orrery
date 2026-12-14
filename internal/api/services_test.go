@@ -793,7 +793,7 @@ func TestServiceBindingDeleteRaceLeavesNoOrphan(t *testing.T) {
 }
 
 // api.md §3: without a Node that enforces service_dns, a Binding or Endpoint
-// is 422 unsupported, like a Link without sandbox_links.
+// is 422 unsupported.
 func TestServiceDNSUnsupportedWithoutACapableNode(t *testing.T) {
 	a := newVolumeAPI(t)
 	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{

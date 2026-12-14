@@ -107,9 +107,9 @@ const testZone = "00112233445566778899aabbccddeeff.orrery"
 func TestDNSAnswersAService(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{{
-		ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
+		OwnerZone: testZone, Name: "postgres",
 		ConsumerAddresses: []string{"127.0.0.1"},
-		Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}},
+		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
 	}})
 
 	for _, tcp := range []bool{false, true} {
@@ -136,11 +136,11 @@ func TestDNSAnswersAService(t *testing.T) {
 func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "noready", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "noready",
 			ConsumerAddresses: []string{"127.0.0.1"}},
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "postgres",
 			ConsumerAddresses: []string{"127.0.0.1"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
 	})
 	tests := []struct {
 		name   string
@@ -181,12 +181,12 @@ func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 func TestDNSRequiresAConsumerBinding(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "bound", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "bound",
 			ConsumerAddresses: []string{"127.0.0.1"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "unbound", Ports: []uint32{5432},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
+		{OwnerZone: testZone, Name: "unbound",
 			ConsumerAddresses: []string{"10.213.0.77"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.43"}}},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.43"}}},
 	})
 
 	header, answers := testDNSClient(t, addr, "bound."+testZone, dnsmessage.TypeA, false)

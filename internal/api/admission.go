@@ -193,7 +193,7 @@ func fitFor(node store.Node, used store.NodePlacementRow) (nodeFit, bool) {
 // diskQuotaCapable gates the immutable contract on both protocol understanding
 // and an actual enforcement self-check, never best-effort accounting.
 func diskQuotaCapable(node store.Node) bool {
-	return node.ProtoMinor != nil && *node.ProtoMinor >= 9 &&
+	return nodeproto.MinorAtLeast(node.ProtoMinor, nodeproto.MinorDiskQuota) &&
 		nodeproto.RuntimeProvider(node.Capabilities) == "containerd" &&
 		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapDiskCapacityQuota)
 }
@@ -204,7 +204,7 @@ func diskQuotaCapable(node store.Node) bool {
 // can only go there. gpus is each Node's reported inventory. A Sandbox with a
 // Binding or an Endpoint needs both service_dns and sandbox_links enforced
 // (api.md §3).
-func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID, needsServiceDNS bool) bool {
+func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID, needsServiceNetwork bool) bool {
 	if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
 		return false // A capable Node may connect before the admission deadline.
 	}
@@ -227,7 +227,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 			unknown = true
 			continue
 		}
-		if needsServiceDNS && !serviceParticipantCapable(node) {
+		if needsServiceNetwork && !serviceParticipantCapable(node) {
 			known = true
 			continue
 		}
@@ -323,12 +323,12 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 				pinned = &legacy[0]
 			}
 		}
-		needsDNS, err := q.SandboxNeedsServiceDNS(ctx, sb.ID)
+		needsNetwork, err := q.SandboxNeedsServiceNetwork(ctx, sb.ID)
 		if err != nil {
 			return err
 		}
-		needsServiceDNS := needsDNS != nil && *needsDNS
-		placed, err := r.tryAdmit(ctx, q, sb, pinned, needsServiceDNS, nodes, now)
+		needsServiceNetwork := needsNetwork != nil && *needsNetwork
+		placed, err := r.tryAdmit(ctx, q, sb, pinned, needsServiceNetwork, nodes, now)
 		if err != nil {
 			return err
 		}
@@ -336,7 +336,7 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 			r.endAdmission(ctx, q, sb.ID, "admitted")
 			continue
 		}
-		if admissionExhausted(nodes, inventory, sb, pinned, needsServiceDNS) {
+		if admissionExhausted(nodes, inventory, sb, pinned, needsServiceNetwork) {
 			r.failAdmission(ctx, q, sb, "unsatisfiable")
 		}
 	}
@@ -347,12 +347,12 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 // reported card count, used for the GPU-less preference, and free is the cards
 // still available for packing.
 type placementNode struct {
-	node     store.Node
-	gpus     int
-	free     []store.Gpu
-	gpuIDs   []string
-	linkPeer bool // a placed Link source or target runs here
-	last     bool // the Sandbox last ran here, so its cached diff may be here
+	node        store.Node
+	gpus        int
+	free        []store.Gpu
+	gpuIDs      []string
+	servicePeer bool // a placed Service peer (consumer or endpoint) runs here
+	last        bool // the Sandbox last ran here, so its cached diff may be here
 }
 
 // freeGPUs counts free cards of the requested model; an empty model counts
@@ -380,8 +380,8 @@ func freeGPUs(free []store.Gpu, model *string) int {
 func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
 	sort.Slice(nodes, func(i, j int) bool {
 		a, b := nodes[i], nodes[j]
-		if a.linkPeer != b.linkPeer {
-			return a.linkPeer
+		if a.servicePeer != b.servicePeer {
+			return a.servicePeer
 		}
 		if sb.GpuCount > 0 {
 			if fa, fb := freeGPUs(a.free, sb.GpuModel), freeGPUs(b.free, sb.GpuModel); fa != fb {
@@ -404,25 +404,25 @@ func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
 // last ran on is only a preference; a pinned one goes only to
 // pinned. A GPU Sandbox claims whole cards; their primary key keeps the cards
 // exclusive.
-func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, needsServiceDNS bool, nodes []store.Node, now time.Time) (bool, error) {
+func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, needsServiceNetwork bool, nodes []store.Node, now time.Time) (bool, error) {
 	isBuild := sb.Kind == string(SandboxKindBuild)
-	var linkNodes []uuid.UUID
+	var peerNodes []uuid.UUID
 	if !isBuild {
 		var err error
-		if linkNodes, err = linkPeerNodes(ctx, q, sb); err != nil {
+		if peerNodes, err = servicePeerNodes(ctx, q, sb); err != nil {
 			return false, err
 		}
 	}
-	// A Sandbox bound to a Node can only go there: requiring a Mesh path
+	// A Sandbox pinned to a Node can only go there: requiring a Mesh path
 	// would only keep it pending.
-	linkBound := pinned != nil
+	legacyPinned := pinned != nil
 	meshLive := func(a, b uuid.UUID) bool { return r.s.mesh.live(a, b, now) }
 	var candidates []placementNode
 	for _, node := range nodes {
 		if sb.Disk > 0 && !diskQuotaCapable(node) {
 			continue
 		}
-		if needsServiceDNS && !serviceParticipantCapable(node) {
+		if needsServiceNetwork && !serviceParticipantCapable(node) {
 			continue
 		}
 		if pinned != nil && node.ID != *pinned {
@@ -444,7 +444,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 			if !egressPlaceable(sb.EgressMode)(node) {
 				continue
 			}
-			if !linkBound && !linkPlaceable(linkNodes, node.ID, meshLive) {
+			if !legacyPinned && !placementReachable(peerNodes, node.ID, meshLive) {
 				continue
 			}
 		}
@@ -461,7 +461,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 			continue
 		}
 		candidate := placementNode{
-			node: node, gpus: fit.gpuTotal, linkPeer: slices.Contains(linkNodes, node.ID),
+			node: node, gpus: fit.gpuTotal, servicePeer: slices.Contains(peerNodes, node.ID),
 			last: sb.NodeID != nil && *sb.NodeID == node.ID,
 		}
 		if sb.GpuCount > 0 {

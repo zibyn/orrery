@@ -325,27 +325,30 @@ INSERT INTO sandboxes (
 ) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
 RETURNING *;
 
--- ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
--- the Services a Sandbox consumes: the consumer is placed on the same Node or
--- a Mesh-reachable one (runtime.md §15).
--- name: ListBindingEndpointNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM sandbox_bindings b
-JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
-JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
-JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-WHERE b.sandbox_id = $1 AND t.state = 'ready' AND t.node_id IS NOT NULL;
-
--- ListEndpointConsumerNodes is the distinct Nodes of the ready consumers
--- bound to any Service a Sandbox is an Endpoint of: the Endpoint is placed on
--- the same Node or a Mesh-reachable one (runtime.md §15).
--- name: ListEndpointConsumerNodes :many
-SELECT DISTINCT c.node_id::uuid AS node_id
-FROM service_endpoints e
-JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
-JOIN sandbox_bindings b ON b.service_id = sv.id
-JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
-WHERE e.sandbox_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+-- ListSandboxServicePeerNodes is the distinct Nodes of a Sandbox's placed
+-- Service peers: the ready Endpoints of the Services it consumes, and the
+-- ready consumers of the Services it serves. A peer must be ready and placed;
+-- a deleted Service or Sandbox contributes none (api.md §3, runtime.md §15).
+-- name: ListSandboxServicePeerNodes :many
+WITH target AS (
+    SELECT sqlc.arg(sandbox_id)::uuid AS sandbox_id
+), peers AS (
+    SELECT e.sandbox_id AS peer_id
+    FROM target t
+    JOIN sandbox_bindings b ON b.sandbox_id = t.sandbox_id
+    JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+    JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+    UNION ALL
+    SELECT b.sandbox_id AS peer_id
+    FROM target t
+    JOIN service_endpoints e ON e.sandbox_id = t.sandbox_id
+    JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
+    JOIN sandbox_bindings b ON b.service_id = sv.id
+)
+SELECT DISTINCT peer.node_id::uuid AS node_id
+FROM peers
+JOIN sandboxes peer ON peer.id = peers.peer_id
+WHERE peer.deleted_at IS NULL AND peer.state = 'ready' AND peer.node_id IS NOT NULL;
 
 -- ListServiceAccessEnds compiles every (Binding, ready endpoint) into an
 -- Access Edge: target=endpoint, source=consumer, ports=Service.ports
@@ -1472,24 +1475,31 @@ JOIN sandboxes s ON s.id = e.sandbox_id
 WHERE e.service_id = $1
 ORDER BY e.sandbox_id;
 
--- ListServiceReadyEndpointNodes is the distinct Nodes of a Service's ready
--- Endpoints that are themselves ready and placed: a Binding added by a placed
--- consumer needs the same Node or a live Mesh path to each (api.md §3,
--- runtime.md §15).
--- name: ListServiceReadyEndpointNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM service_endpoints e
-JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-WHERE e.service_id = $1 AND e.ready AND t.state = 'ready' AND t.node_id IS NOT NULL;
-
--- ListServiceReadyConsumerNodes is the distinct Nodes of a Service's placed
--- consumers: an Endpoint added while placed needs the same Node or a live
--- Mesh path to each (api.md §3, runtime.md §15).
--- name: ListServiceReadyConsumerNodes :many
-SELECT DISTINCT c.node_id::uuid AS node_id
-FROM sandbox_bindings b
-JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
-WHERE b.service_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+-- ListServicePeerNodes is the distinct Nodes of one side of a Service: its
+-- ready placed Endpoints when peers_endpoints is true, or its ready placed
+-- consumers otherwise. A placed participant on the other side needs the same
+-- Node or a live Mesh path to each (api.md §3, runtime.md §15).
+-- name: ListServicePeerNodes :many
+WITH service AS (
+    SELECT sv.id AS service_id,
+           sqlc.arg(peers_endpoints)::boolean AS peers_endpoints
+    FROM services sv
+    WHERE sv.id = sqlc.arg(service_id)::uuid AND sv.deleted_at IS NULL
+), peers AS (
+    SELECT e.sandbox_id AS peer_id
+    FROM service s
+    JOIN service_endpoints e ON e.service_id = s.service_id AND e.ready
+    WHERE s.peers_endpoints
+    UNION ALL
+    SELECT b.sandbox_id AS peer_id
+    FROM service s
+    JOIN sandbox_bindings b ON b.service_id = s.service_id
+    WHERE NOT s.peers_endpoints
+)
+SELECT DISTINCT peer.node_id::uuid AS node_id
+FROM peers
+JOIN sandboxes peer ON peer.id = peers.peer_id
+WHERE peer.deleted_at IS NULL AND peer.state = 'ready' AND peer.node_id IS NOT NULL;
 
 -- name: CountServiceEndpoints :one
 SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1;
@@ -1549,12 +1559,12 @@ DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
 -- Binding whose Sandbox runs on that Node, with every ready Endpoint
 -- (node-protocol.md). A Service with no ready Endpoint still has one row,
 -- with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+-- endpoint_id is only a local dedupe key and is not sent on the wire. The
 -- consumer addresses are distinct per (Node, Service): the resolver only
 -- answers them, so two Bindings cannot multiply the endpoint rows or the
 -- pushed A records (api.md §3).
 -- name: ListNodeServices :many
-SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
-       sv.name, sv.ports,
+SELECT c.node_id::uuid AS node_id, sv.owner_id, sv.name,
        e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
        COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
                 ARRAY[]::text[])::text[] AS consumer_addresses
@@ -1564,13 +1574,13 @@ JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
 JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
 LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
 LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
-GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
-ORDER BY c.node_id, sv.id, e.sandbox_id;
+GROUP BY c.node_id, sv.owner_id, sv.name, e.sandbox_id, t.address
+ORDER BY c.node_id, sv.owner_id, sv.name, e.sandbox_id;
 
--- SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
+-- SandboxNeedsServiceNetwork reports whether a Sandbox has a Binding or is an
 -- Endpoint, which limits its placement to Nodes that enforce both service_dns
 -- and sandbox_links (api.md §3).
--- name: SandboxNeedsServiceDNS :one
+-- name: SandboxNeedsServiceNetwork :one
 SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
     OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1);
 

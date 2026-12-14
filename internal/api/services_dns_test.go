@@ -23,11 +23,11 @@ func TestPushServices(t *testing.T) {
 	r.hub.register(conn)
 	r.hub.register(oldConn)
 	nodes := []store.Node{current, old}
-	owner, service, first, second := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	owner, first, second := uuid.New(), uuid.New(), uuid.New()
 	row := func(endpoint uuid.UUID, address string) store.ListNodeServicesRow {
 		return store.ListNodeServicesRow{
-			NodeID: current.ID, ServiceID: service, OwnerID: owner, Name: "postgres",
-			Ports: []int32{5432}, EndpointID: endpoint, Address: address,
+			NodeID: current.ID, OwnerID: owner, Name: "postgres",
+			EndpointID: endpoint, Address: address,
 			ConsumerAddresses: []string{"10.213.0.5", "10.213.0.6"},
 		}
 	}
@@ -59,11 +59,11 @@ func TestPushServices(t *testing.T) {
 	r.pushServices(nodes, rows("10.213.0.42"))
 	got := received()
 	want := []*nodev1.SandboxService{{
-		ServiceId: service.String(), OwnerZone: serviceZone(owner), Name: "postgres", Ports: []uint32{5432},
+		OwnerZone: serviceZone(owner), Name: "postgres",
 		ConsumerAddresses: []string{"10.213.0.5", "10.213.0.6"},
 		Endpoints: []*nodev1.ServiceEndpoint{
-			{EndpointId: first.String(), Address: "10.213.0.42"},
-			{EndpointId: second.String(), Address: "10.213.0.44"},
+			{Address: "10.213.0.42"},
+			{Address: "10.213.0.44"},
 		},
 	}}
 	if !proto.Equal(&nodev1.Services{Services: got}, &nodev1.Services{Services: want}) {
@@ -92,8 +92,8 @@ func TestPushServices(t *testing.T) {
 		t.Fatal("an Agent older than minor 10 was sent Services")
 	}
 	r.pushServices(nil, nil)
-	if len(r.servicesSent) != 0 {
-		t.Fatalf("a deleted Node's last set is still remembered: %v", r.servicesSent)
+	if len(r.sent["services"]) != 0 {
+		t.Fatalf("a deleted Node's last set is still remembered: %v", r.sent["services"])
 	}
 }
 
@@ -112,9 +112,10 @@ func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
 	a := newVolumeAPI(t)
 	node := a.serviceNode(nil)
 	serviceID := uuid.New()
+	serviceName := "dedupe-" + uuid.NewString()[:8]
 	if _, err := a.s.pool.Exec(a.ctx,
 		`INSERT INTO services (id, owner_id, name, ports) VALUES ($1, $2, $3, $4)`,
-		serviceID, a.user, "dedupe-"+uuid.NewString()[:8], []int32{5432}); err != nil {
+		serviceID, a.user, serviceName, []int32{5432}); err != nil {
 		t.Fatal(err)
 	}
 	sandbox := func(state, address string) uuid.UUID {
@@ -152,7 +153,7 @@ func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
 	}
 	var rows []store.ListNodeServicesRow
 	for _, row := range all {
-		if row.NodeID == node && row.ServiceID == serviceID {
+		if row.NodeID == node && row.OwnerID == a.user && row.Name == serviceName {
 			rows = append(rows, row)
 		}
 	}
@@ -164,15 +165,11 @@ func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
 	if len(service.Endpoints) != len(endpoints) {
 		t.Fatalf("Endpoints pushed = %v, want one row each for %v", service.Endpoints, endpoints)
 	}
-	aRecords := 0
+	addresses := []string{"10.213.0.42", "10.213.0.43"}
 	for _, endpoint := range service.Endpoints {
-		if !slices.Contains(endpoints, uuid.MustParse(endpoint.EndpointId)) || endpoint.Address == "" {
+		if !slices.Contains(addresses, endpoint.Address) {
 			t.Fatalf("unexpected Endpoint %+v", endpoint)
 		}
-		aRecords++
-	}
-	if aRecords != len(endpoints) {
-		t.Fatalf("A records = %d, want %d", aRecords, len(endpoints))
 	}
 	consumers := slices.Clone(service.ConsumerAddresses)
 	slices.Sort(consumers)
