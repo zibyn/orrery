@@ -2326,11 +2326,14 @@ type SandboxService struct {
 	// The owner's zone `<owner-uuid-without-hyphens>.orrery` (api.md §3).
 	OwnerZone string `protobuf:"bytes,2,opt,name=owner_zone,json=ownerZone,proto3" json:"owner_zone,omitempty"`
 	// The RFC 1123 Service name, a single label inside owner_zone.
-	Name          string             `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Ports         []uint32           `protobuf:"varint,4,rep,packed,name=ports,proto3" json:"ports,omitempty"`
-	Endpoints     []*ServiceEndpoint `protobuf:"bytes,5,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Name      string             `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Ports     []uint32           `protobuf:"varint,4,rep,packed,name=ports,proto3" json:"ports,omitempty"`
+	Endpoints []*ServiceEndpoint `protobuf:"bytes,5,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	// The addresses of the consumer Sandboxes bound to the Service on this
+	// Node; only these sources may resolve its name (api.md §3).
+	ConsumerAddresses []string `protobuf:"bytes,6,rep,name=consumer_addresses,json=consumerAddresses,proto3" json:"consumer_addresses,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SandboxService) Reset() {
@@ -2394,6 +2397,13 @@ func (x *SandboxService) GetPorts() []uint32 {
 func (x *SandboxService) GetEndpoints() []*ServiceEndpoint {
 	if x != nil {
 		return x.Endpoints
+	}
+	return nil
+}
+
+func (x *SandboxService) GetConsumerAddresses() []string {
+	if x != nil {
+		return x.ConsumerAddresses
 	}
 	return nil
 }
@@ -4595,7 +4605,7 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\amessageJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
 	"J\x04\b\r\x10\x0e\"F\n" +
 	"\bServices\x12:\n" +
-	"\bservices\x18\x01 \x03(\v2\x1e.orrery.node.v1.SandboxServiceR\bservices\"\xb7\x01\n" +
+	"\bservices\x18\x01 \x03(\v2\x1e.orrery.node.v1.SandboxServiceR\bservices\"\xe6\x01\n" +
 	"\x0eSandboxService\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x1d\n" +
@@ -4603,7 +4613,8 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"owner_zone\x18\x02 \x01(\tR\townerZone\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
 	"\x05ports\x18\x04 \x03(\rR\x05ports\x12=\n" +
-	"\tendpoints\x18\x05 \x03(\v2\x1f.orrery.node.v1.ServiceEndpointR\tendpoints\"L\n" +
+	"\tendpoints\x18\x05 \x03(\v2\x1f.orrery.node.v1.ServiceEndpointR\tendpoints\x12-\n" +
+	"\x12consumer_addresses\x18\x06 \x03(\tR\x11consumerAddresses\"L\n" +
 	"\x0fServiceEndpoint\x12\x1f\n" +
 	"\vendpoint_id\x18\x01 \x01(\tR\n" +
 	"endpointId\x12\x18\n" +

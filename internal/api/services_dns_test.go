@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -27,12 +28,14 @@ func TestPushServices(t *testing.T) {
 		return store.ListNodeServicesRow{
 			NodeID: current.ID, ServiceID: service, OwnerID: owner, Name: "postgres",
 			Ports: []int32{5432}, EndpointID: endpoint, Address: address,
+			ConsumerAddresses: []string{"10.213.0.5", "10.213.0.6"},
 		}
 	}
-	// Two consumer Bindings on the Node produce one Service with both ready
-	// Endpoints; a Service with none has one row with no endpoint id.
+	// The query joins Bindings × Endpoints, so one Endpoint can arrive once
+	// per consumer; both Endpoints still appear once.
 	rows := func(address string) []store.ListNodeServicesRow {
 		return []store.ListNodeServicesRow{
+			row(first, address), row(second, "10.213.0.44"),
 			row(first, address), row(second, "10.213.0.44"),
 		}
 	}
@@ -57,6 +60,7 @@ func TestPushServices(t *testing.T) {
 	got := received()
 	want := []*nodev1.SandboxService{{
 		ServiceId: service.String(), OwnerZone: serviceZone(owner), Name: "postgres", Ports: []uint32{5432},
+		ConsumerAddresses: []string{"10.213.0.5", "10.213.0.6"},
 		Endpoints: []*nodev1.ServiceEndpoint{
 			{EndpointId: first.String(), Address: "10.213.0.42"},
 			{EndpointId: second.String(), Address: "10.213.0.44"},
@@ -97,6 +101,83 @@ func TestServiceZone(t *testing.T) {
 	owner := uuid.MustParse("00112233-4455-6677-8899-aabbccddeeff")
 	if got := serviceZone(owner); got != "00112233445566778899aabbccddeeff.orrery" {
 		t.Fatalf("serviceZone = %q", got)
+	}
+}
+
+// api.md §3: ListNodeServices joins Bindings × Endpoints, so two consumers on
+// one Node repeat every Endpoint row. The push must carry each Endpoint once,
+// keeping the A-record count equal to the ready Endpoints, and the consumers'
+// addresses distinct per Node and Service.
+func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
+	a := newVolumeAPI(t)
+	node := a.serviceNode(nil)
+	serviceID := uuid.New()
+	if _, err := a.s.pool.Exec(a.ctx,
+		`INSERT INTO services (id, owner_id, name, ports) VALUES ($1, $2, $3, $4)`,
+		serviceID, a.user, "dedupe-"+uuid.NewString()[:8], []int32{5432}); err != nil {
+		t.Fatal(err)
+	}
+	sandbox := func(state, address string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := a.s.pool.Exec(a.ctx,
+			`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, node_id, state, address)
+			 VALUES ($1, $2, $3, 'sha256:x', 1, 1, $4, $5, $6)`,
+			id, a.user, "sb-"+id.String(), node, state, address); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	consumerA, consumerB := sandbox("ready", "10.213.0.5"), sandbox("ready", "10.213.0.6")
+	for _, consumer := range []uuid.UUID{consumerA, consumerB} {
+		if _, err := a.s.pool.Exec(a.ctx,
+			`INSERT INTO sandbox_bindings (sandbox_id, service_id) VALUES ($1, $2)`, consumer, serviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var endpoints []uuid.UUID
+	for _, address := range []string{"10.213.0.42", "10.213.0.43"} {
+		endpoint := sandbox("ready", address)
+		if _, err := a.s.pool.Exec(a.ctx,
+			`INSERT INTO service_endpoints (service_id, sandbox_id, ready) VALUES ($1, $2, true)`,
+			serviceID, endpoint); err != nil {
+			t.Fatal(err)
+		}
+		endpoints = append(endpoints, endpoint)
+	}
+
+	all, err := a.s.q.ListNodeServices(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []store.ListNodeServicesRow
+	for _, row := range all {
+		if row.NodeID == node && row.ServiceID == serviceID {
+			rows = append(rows, row)
+		}
+	}
+	services := servicesByNode(rows)[node]
+	if len(services) != 1 {
+		t.Fatalf("Services on the Node = %d, want 1", len(services))
+	}
+	service := services[0]
+	if len(service.Endpoints) != len(endpoints) {
+		t.Fatalf("Endpoints pushed = %v, want one row each for %v", service.Endpoints, endpoints)
+	}
+	aRecords := 0
+	for _, endpoint := range service.Endpoints {
+		if !slices.Contains(endpoints, uuid.MustParse(endpoint.EndpointId)) || endpoint.Address == "" {
+			t.Fatalf("unexpected Endpoint %+v", endpoint)
+		}
+		aRecords++
+	}
+	if aRecords != len(endpoints) {
+		t.Fatalf("A records = %d, want %d", aRecords, len(endpoints))
+	}
+	consumers := slices.Clone(service.ConsumerAddresses)
+	slices.Sort(consumers)
+	if !slices.Equal(consumers, []string{"10.213.0.5", "10.213.0.6"}) {
+		t.Fatalf("consumer addresses = %v, want both consumers once", service.ConsumerAddresses)
 	}
 }
 

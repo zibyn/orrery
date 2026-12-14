@@ -333,6 +333,9 @@ message SandboxService {
   string name = 3;
   repeated uint32 ports = 4;
   repeated ServiceEndpoint endpoints = 5;
+  // The addresses of the consumer Sandboxes bound to the Service on this
+  // Node; only these sources may resolve its name (api.md §3).
+  repeated string consumer_addresses = 6;
 }
 
 message ServiceEndpoint {

@@ -215,6 +215,10 @@ WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 UPDATE snapshots SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
+-- name: PurgeServiceIdempotencyKeys :exec
+UPDATE services SET idempotency_key = NULL
+WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
+
 -- Enrollment packets and nodes
 
 -- name: CreateEnrollmentPacket :one
@@ -360,17 +364,18 @@ WHERE t.address IS NOT NULL AND t.node_id IS NOT NULL
 ORDER BY e.sandbox_id, b.sandbox_id;
 
 -- MarkSandboxLinkTargets sets the persistent link_target flag the first time
--- a Sandbox becomes a Service Endpoint; it is never cleared (schema.md).
+-- a Sandbox becomes a Service Endpoint; it is never cleared (schema.md). The
+-- distinct set keeps the sweep off a repeated full scan of service_endpoints.
 -- name: MarkSandboxLinkTargets :execrows
-UPDATE sandboxes SET link_target = true
-WHERE link_target = false
-  AND id IN (SELECT sandbox_id FROM service_endpoints);
+UPDATE sandboxes s SET link_target = true
+FROM (SELECT DISTINCT sandbox_id FROM service_endpoints) e
+WHERE s.id = e.sandbox_id AND NOT s.link_target;
 
 -- ListSandboxAccessTargets names the running Endpoints an Agent must mark
 -- with SandboxAccessTarget; CreateSandbox.link_target covers the rest
 -- (node-protocol.md).
 -- name: ListSandboxAccessTargets :many
-SELECT id, node_id, generation FROM sandboxes
+SELECT id, node_id FROM sandboxes
 WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
 ORDER BY id;
 
@@ -1413,6 +1418,11 @@ WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
 -- name: LockService :one
 SELECT * FROM services WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
 
+-- LockSandbox takes a Sandbox's row lock so concurrent Binding creates for it
+-- serialize their count and insert.
+-- name: LockSandbox :one
+SELECT * FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
+
 -- name: ListServices :many
 SELECT * FROM services
 WHERE owner_id = sqlc.arg('owner_id')
@@ -1430,6 +1440,12 @@ SELECT count(*)::bigint FROM services WHERE owner_id = $1 AND deleted_at IS NULL
 UPDATE services SET deleted_at = now(), updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL
 RETURNING *;
+
+-- PurgeServiceTombstones removes a Service tombstone a day after deletion.
+-- The handler removed its Endpoint and Binding rows with the deletion, and a
+-- Service owns no external object (api.md §3, schema.md).
+-- name: PurgeServiceTombstones :exec
+DELETE FROM services WHERE deleted_at IS NOT NULL AND deleted_at < now() - interval '24 hours';
 
 -- name: DeleteServiceEndpoints :exec
 DELETE FROM service_endpoints WHERE service_id = $1;
@@ -1532,17 +1548,23 @@ DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
 -- ListNodeServices is each Node's Services set: a Service with a consumer
 -- Binding whose Sandbox runs on that Node, with every ready Endpoint
 -- (node-protocol.md). A Service with no ready Endpoint still has one row,
--- with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN.
+-- with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+-- consumer addresses are distinct per (Node, Service): the resolver only
+-- answers them, so two Bindings cannot multiply the endpoint rows or the
+-- pushed A records (api.md §3).
 -- name: ListNodeServices :many
 SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
        sv.name, sv.ports,
-       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address
+       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
+       COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
+                ARRAY[]::text[])::text[] AS consumer_addresses
 FROM sandbox_bindings b
 JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
      AND c.state = 'ready' AND c.node_id IS NOT NULL
 JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
 LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
 LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
 ORDER BY c.node_id, sv.id, e.sandbox_id;
 
 -- SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an

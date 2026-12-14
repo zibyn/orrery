@@ -316,7 +316,7 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		writeProblem(w, "unsupported", "runtime: local does not support Services")
 		return
 	}
-	if !s.serviceDNSPlaceable(w, ctx) {
+	if !s.serviceDNSPlaceable(w, ctx, sb) {
 		return
 	}
 
@@ -418,6 +418,23 @@ func (s *Server) handleSetServiceEndpointReady(w http.ResponseWriter, r *http.Re
 			writeProblem(w, "conflict", "the Sandbox is not ready")
 			return
 		}
+		// A ready Endpoint enters DNS and the Access Edges, so a placed one
+		// must also meet creation's Node and Mesh constraints: an Endpoint may
+		// not become reachable from a consumer it cannot reach (api.md §3,
+		// runtime.md §15).
+		if !s.serviceDNSPlaceable(w, ctx, sb) {
+			return
+		}
+		if sb.NodeID != nil {
+			peers, err := s.q.ListServiceReadyConsumerNodes(ctx, svc.ID)
+			if err != nil {
+				s.internal(w, "list ready consumer Nodes", err)
+				return
+			}
+			if s.placementConflict(w, *sb.NodeID, peers) {
+				return
+			}
+		}
 	}
 	if endpoint.Ready == req.Ready {
 		writeJSON(w, http.StatusOK, s.serviceToDTO(ctx, svc))
@@ -475,9 +492,6 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, "unsupported", "runtime: local does not support Bindings")
 		return
 	}
-	if !s.serviceDNSPlaceable(w, ctx) {
-		return
-	}
 	var req createSandboxBindingRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -487,13 +501,40 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, "invalid_request", "service must be a Service id")
 		return
 	}
-	svc, err := s.q.GetService(ctx, serviceID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.internal(w, "begin transaction", err)
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	q := s.q.WithTx(tx)
+	// Locking the Service makes a concurrent delete either win (no row here)
+	// or wait for this insert and then remove the Binding with the Service.
+	svc, err := q.LockService(ctx, serviceID)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && svc.OwnerID != consumer.OwnerID) {
 		writeProblem(w, "not_found", "no such Service")
 		return
 	}
 	if err != nil {
-		s.internal(w, "get Bound Service", err)
+		s.internal(w, "lock Bound Service", err)
+		return
+	}
+	// The consumer row lock serializes Binding creates for it, so the count
+	// below cannot be exceeded and a repeat sees the first insert.
+	consumer, err = q.LockSandbox(ctx, consumer.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeProblem(w, "not_found", "no such Sandbox")
+		return
+	}
+	if err != nil {
+		s.internal(w, "lock consumer Sandbox", err)
+		return
+	}
+	if consumer.Runtime == "local" {
+		writeProblem(w, "unsupported", "runtime: local does not support Bindings")
+		return
+	}
+	if !s.serviceDNSPlaceable(w, ctx, consumer) {
 		return
 	}
 	if len(svc.AllowedConsumers) > 0 && !slices.Contains(svc.AllowedConsumers, consumer.ID) {
@@ -501,7 +542,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// The natural key makes a repeat idempotent (api.md §3).
-	if _, err := s.q.GetSandboxBinding(ctx, store.GetSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID}); err == nil {
+	if _, err := q.GetSandboxBinding(ctx, store.GetSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID}); err == nil {
 		writeJSON(w, http.StatusOK, bindingToDTO(consumer.ID, svc))
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -512,7 +553,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	// the same Node or reachable over the Mesh (runtime.md §15). A pending or
 	// stopped consumer is not placed and constrains nothing.
 	if SandboxState(consumer.State) == SandboxReady && consumer.NodeID != nil {
-		peers, err := s.q.ListServiceReadyEndpointNodes(ctx, svc.ID)
+		peers, err := q.ListServiceReadyEndpointNodes(ctx, svc.ID)
 		if err != nil {
 			s.internal(w, "list ready Endpoint Nodes", err)
 			return
@@ -521,7 +562,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	count, err := s.q.CountSandboxBindings(ctx, consumer.ID)
+	count, err := q.CountSandboxBindings(ctx, consumer.ID)
 	if err != nil {
 		s.internal(w, "count Bindings", err)
 		return
@@ -530,8 +571,24 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, "invalid_request", "a Sandbox has at most 16 Bindings")
 		return
 	}
-	if _, err := s.q.CreateSandboxBinding(ctx, store.CreateSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID}); err != nil {
+	if _, err := q.CreateSandboxBinding(ctx, store.CreateSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID}); err != nil {
+		if isUniqueViolation(err) {
+			_ = tx.Rollback(ctx)
+			_, lookupErr := s.q.GetSandboxBinding(ctx, store.GetSandboxBindingParams{
+				SandboxID: consumer.ID, ServiceID: svc.ID,
+			})
+			if lookupErr != nil {
+				s.internal(w, "look up concurrent Binding", lookupErr)
+				return
+			}
+			writeJSON(w, http.StatusOK, bindingToDTO(consumer.ID, svc))
+			return
+		}
 		s.internal(w, "create Binding", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		s.internal(w, "commit Binding", err)
 		return
 	}
 	s.audit(ctx, p, "sandbox.binding.create", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
@@ -632,8 +689,11 @@ func (r *reconciler) clearUnreadyEndpoints(ctx context.Context) {
 
 // serviceDNSPlaceable mirrors the Link create-time check: a Binding or
 // Endpoint needs a Node whose Agent enforces both service_dns and
-// sandbox_links, otherwise it can never be placed (api.md §3).
-func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context) bool {
+// sandbox_links, otherwise it can never be placed (api.md §3). A participant
+// that is already placed must run on such a Node itself, not merely share the
+// cluster with one: its Node's Agent resolves DNS and enforces the Access
+// Edge.
+func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context, participant store.Sandbox) bool {
 	nodes, err := s.q.ListAllNodes(ctx)
 	if err != nil {
 		s.internal(w, "list Nodes", err)
@@ -641,6 +701,14 @@ func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context)
 	}
 	if !slices.ContainsFunc(nodes, serviceParticipantCapable) {
 		writeProblem(w, "unsupported", "no Node enforces both service_dns and sandbox_links, so a Service Binding or Endpoint cannot be placed")
+		return false
+	}
+	if SandboxState(participant.State) != SandboxReady || participant.NodeID == nil {
+		return true
+	}
+	node := slices.IndexFunc(nodes, func(node store.Node) bool { return node.ID == *participant.NodeID })
+	if node < 0 || !serviceParticipantCapable(nodes[node]) {
+		writeProblem(w, "unsupported", "the Sandbox's Node does not enforce both service_dns and sandbox_links, so the Service Binding or Endpoint cannot be placed there")
 		return false
 	}
 	return true

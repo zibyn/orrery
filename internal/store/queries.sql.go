@@ -4025,30 +4025,37 @@ func (q *Queries) ListNodeGPUs(ctx context.Context, nodeID uuid.UUID) ([]Gpu, er
 const listNodeServices = `-- name: ListNodeServices :many
 SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
        sv.name, sv.ports,
-       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address
+       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
+       COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
+                ARRAY[]::text[])::text[] AS consumer_addresses
 FROM sandbox_bindings b
 JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
      AND c.state = 'ready' AND c.node_id IS NOT NULL
 JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
 LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
 LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+GROUP BY c.node_id, sv.id, sv.owner_id, sv.name, sv.ports, e.sandbox_id, t.address
 ORDER BY c.node_id, sv.id, e.sandbox_id
 `
 
 type ListNodeServicesRow struct {
-	NodeID     uuid.UUID
-	ServiceID  uuid.UUID
-	OwnerID    uuid.UUID
-	Name       string
-	Ports      []int32
-	EndpointID uuid.UUID
-	Address    string
+	NodeID            uuid.UUID
+	ServiceID         uuid.UUID
+	OwnerID           uuid.UUID
+	Name              string
+	Ports             []int32
+	EndpointID        uuid.UUID
+	Address           string
+	ConsumerAddresses []string
 }
 
 // ListNodeServices is each Node's Services set: a Service with a consumer
 // Binding whose Sandbox runs on that Node, with every ready Endpoint
 // (node-protocol.md). A Service with no ready Endpoint still has one row,
-// with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN.
+// with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
+// consumer addresses are distinct per (Node, Service): the resolver only
+// answers them, so two Bindings cannot multiply the endpoint rows or the
+// pushed A records (api.md §3).
 func (q *Queries) ListNodeServices(ctx context.Context) ([]ListNodeServicesRow, error) {
 	rows, err := q.db.Query(ctx, listNodeServices)
 	if err != nil {
@@ -4066,6 +4073,7 @@ func (q *Queries) ListNodeServices(ctx context.Context) ([]ListNodeServicesRow, 
 			&i.Ports,
 			&i.EndpointID,
 			&i.Address,
+			&i.ConsumerAddresses,
 		); err != nil {
 			return nil, err
 		}
@@ -4282,15 +4290,14 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 }
 
 const listSandboxAccessTargets = `-- name: ListSandboxAccessTargets :many
-SELECT id, node_id, generation FROM sandboxes
+SELECT id, node_id FROM sandboxes
 WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
 ORDER BY id
 `
 
 type ListSandboxAccessTargetsRow struct {
-	ID         uuid.UUID
-	NodeID     *uuid.UUID
-	Generation int64
+	ID     uuid.UUID
+	NodeID *uuid.UUID
 }
 
 // ListSandboxAccessTargets names the running Endpoints an Agent must mark
@@ -4305,7 +4312,7 @@ func (q *Queries) ListSandboxAccessTargets(ctx context.Context) ([]ListSandboxAc
 	items := []ListSandboxAccessTargetsRow{}
 	for rows.Next() {
 		var i ListSandboxAccessTargetsRow
-		if err := rows.Scan(&i.ID, &i.NodeID, &i.Generation); err != nil {
+		if err := rows.Scan(&i.ID, &i.NodeID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5246,6 +5253,55 @@ func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume
 	return i, err
 }
 
+const lockSandbox = `-- name: LockSandbox :one
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+// LockSandbox takes a Sandbox's row lock so concurrent Binding creates for it
+// serialize their count and insert.
+func (q *Queries) LockSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
+	row := q.db.QueryRow(ctx, lockSandbox, id)
+	var i Sandbox
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Labels,
+		&i.DesiredState,
+		&i.State,
+		&i.Cause,
+		&i.NodeID,
+		&i.SnapshotDigest,
+		&i.Cpu,
+		&i.Memory,
+		&i.GpuCount,
+		&i.IdleStopSeconds,
+		&i.LastActivityAt,
+		&i.SecretEnvCt,
+		&i.Generation,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.GpuModel,
+		&i.Conditions,
+		&i.Kind,
+		&i.Runtime,
+		&i.EgressMode,
+		&i.EgressAllow,
+		&i.Address,
+		&i.HeadGenerationID,
+		&i.CommitRequested,
+		&i.CommitDone,
+		&i.CommitIdempotencyKey,
+		&i.Stage,
+		&i.Reason,
+		&i.Disk,
+		&i.LinkTarget,
+	)
+	return i, err
+}
+
 const lockSandboxVolumes = `-- name: LockSandboxVolumes :many
 SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at, v.mode FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id
@@ -5467,13 +5523,14 @@ func (q *Queries) MarkSandboxFailed(ctx context.Context, arg MarkSandboxFailedPa
 }
 
 const markSandboxLinkTargets = `-- name: MarkSandboxLinkTargets :execrows
-UPDATE sandboxes SET link_target = true
-WHERE link_target = false
-  AND id IN (SELECT sandbox_id FROM service_endpoints)
+UPDATE sandboxes s SET link_target = true
+FROM (SELECT DISTINCT sandbox_id FROM service_endpoints) e
+WHERE s.id = e.sandbox_id AND NOT s.link_target
 `
 
 // MarkSandboxLinkTargets sets the persistent link_target flag the first time
-// a Sandbox becomes a Service Endpoint; it is never cleared (schema.md).
+// a Sandbox becomes a Service Endpoint; it is never cleared (schema.md). The
+// distinct set keeps the sweep off a repeated full scan of service_endpoints.
 func (q *Queries) MarkSandboxLinkTargets(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, markSandboxLinkTargets)
 	if err != nil {
@@ -5917,6 +5974,28 @@ WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
 
 func (q *Queries) PurgeSandboxIdempotencyKeys(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, purgeSandboxIdempotencyKeys)
+	return err
+}
+
+const purgeServiceIdempotencyKeys = `-- name: PurgeServiceIdempotencyKeys :exec
+UPDATE services SET idempotency_key = NULL
+WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
+`
+
+func (q *Queries) PurgeServiceIdempotencyKeys(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, purgeServiceIdempotencyKeys)
+	return err
+}
+
+const purgeServiceTombstones = `-- name: PurgeServiceTombstones :exec
+DELETE FROM services WHERE deleted_at IS NOT NULL AND deleted_at < now() - interval '24 hours'
+`
+
+// PurgeServiceTombstones removes a Service tombstone a day after deletion.
+// The handler removed its Endpoint and Binding rows with the deletion, and a
+// Service owns no external object (api.md §3, schema.md).
+func (q *Queries) PurgeServiceTombstones(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, purgeServiceTombstones)
 	return err
 }
 

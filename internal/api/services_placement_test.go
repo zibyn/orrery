@@ -176,8 +176,90 @@ func TestServicePlaceableEndpointAcrossNodes(t *testing.T) {
 	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": endpoint.ID}).want(t, http.StatusCreated)
 }
 
-// runtime.md §15: a consumer's placement peers are the Nodes of its Services'
-// ready Endpoints, and an Endpoint's peers are the Nodes of the ready
+// api.md §3: a placed participant's own Node must enforce service_dns and
+// sandbox_links; another capable Node in the cluster does not help it resolve
+// DNS or enforce the Access Edge. A pending participant is not placed yet and
+// may join while another Node is capable.
+func TestServicePlaceableNeedsACapableParticipantNode(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceNode(nil) // the cluster has a capable Node
+	incapable := a.serviceNode(map[string]string{nodeproto.CapServiceDNS: nodeproto.ValueUnsupported})
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "dns-poor-" + uuid.NewString()[:8], "ports": []int{5432},
+	}), http.StatusCreated)
+
+	consumer := a.containerSandbox()
+	a.placeSandbox(consumer, incapable, "10.213.0.3")
+	denied := a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID})
+	denied.want(t, http.StatusUnprocessableEntity)
+	if code, detail := problemCode(denied.body), problemDetail(denied.body); code != "unsupported" ||
+		!strings.Contains(detail, "Node") {
+		t.Fatalf("incapable consumer Node = %q %q, want 422 unsupported naming the Node", code, detail)
+	}
+
+	endpoint := a.containerSandbox()
+	a.placeSandbox(endpoint, incapable, "10.214.0.2")
+	denied = a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": endpoint.ID})
+	denied.want(t, http.StatusUnprocessableEntity)
+	if code := problemCode(denied.body); code != "unsupported" {
+		t.Fatalf("incapable Endpoint Node code = %q", code)
+	}
+
+	// A pending participant is not placed: its eventual Node constrains
+	// nothing until it is ready.
+	pendingConsumer := a.containerSandbox()
+	if _, err := a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = $2 WHERE id = $1`,
+		uuid.MustParse(pendingConsumer.ID), incapable); err != nil {
+		t.Fatal(err)
+	}
+	a.do(http.MethodPost, "/sandboxes/"+pendingConsumer.ID+"/bindings", map[string]any{"service": svc.ID}).want(t, http.StatusCreated)
+	pendingEndpoint := a.containerSandbox()
+	if _, err := a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = $2 WHERE id = $1`,
+		uuid.MustParse(pendingEndpoint.ID), incapable); err != nil {
+		t.Fatal(err)
+	}
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": pendingEndpoint.ID}).want(t, http.StatusCreated)
+
+	// Becoming ready on the incapable Node is refused too.
+	a.markReady(pendingEndpoint.ID, "10.214.0.9")
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+pendingEndpoint.ID, map[string]any{"ready": true}).want(t, http.StatusUnprocessableEntity)
+}
+
+// runtime.md §15: PATCH ready=true rechecks placement, so an Endpoint that was
+// pending when it joined cannot become reachable from a bound consumer on an
+// unreachable Node.
+func TestServicePlaceableReadyEndpointChecksPlacement(t *testing.T) {
+	a := newVolumeAPI(t)
+	nodeA, nodeB := a.serviceNode(nil), a.serviceNode(nil)
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "db-" + uuid.NewString()[:8], "ports": []int{5432},
+	}), http.StatusCreated)
+
+	consumer := a.containerSandbox()
+	a.placeSandbox(consumer, nodeA, "10.213.0.3")
+	a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID}).want(t, http.StatusCreated)
+
+	// The Endpoint joins while pending, so its later Node constrains nothing.
+	endpoint := a.containerSandbox()
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": endpoint.ID}).want(t, http.StatusCreated)
+	a.placeSandbox(endpoint, nodeB, "10.214.0.2")
+
+	denied := a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": true})
+	denied.want(t, http.StatusConflict)
+	if code := problemCode(denied.body); code != "conflict" {
+		t.Fatalf("unreachable ready Endpoint code = %q", code)
+	}
+	detail := problemDetail(denied.body)
+	if !strings.Contains(detail, nodeA.String()) || !strings.Contains(detail, nodeB.String()) {
+		t.Fatalf("unreachable ready Endpoint detail = %q, want both Nodes %s and %s", detail, nodeA, nodeB)
+	}
+
+	// A live Mesh path makes it reachable.
+	a.meshPath(nodeA, nodeB)
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+endpoint.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+}
+
+// runtime.md §15: a consumer's placement peers are the Nodes of its Services'// ready Endpoints, and an Endpoint's peers are the Nodes of the ready
 // consumers bound to any Service it belongs to. A pending or stopped Sandbox
 // constrains nothing.
 func TestServicePlaceablePeerNodes(t *testing.T) {

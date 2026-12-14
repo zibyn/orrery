@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -580,6 +581,214 @@ func TestServiceBindings(t *testing.T) {
 	}
 	if !slices.Equal(bindingActions, wantActions) {
 		t.Fatalf("Binding audit actions = %v, want %v", bindingActions, wantActions)
+	}
+}
+
+// waitForBindingWriters waits until n Binding requests are blocked on a row
+// lock, whether at the Service, the consumer or the insert.
+func waitForBindingWriters(t *testing.T, a *volumeAPI, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := a.s.pool.QueryRow(a.ctx,
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE wait_event_type = 'Lock'
+			   AND (query LIKE '%FROM services%FOR UPDATE%'
+			        OR query LIKE '%FROM sandboxes%FOR UPDATE%'
+			        OR query LIKE '%INSERT INTO sandbox_bindings%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d Binding requests blocked, want %d", waiting, n)
+		}
+	}
+}
+
+// api.md §3: a repeat Binding create is idempotent even when the requests run
+// concurrently: the consumer row lock serializes them, so one inserts and the
+// rest see the natural key and answer 200 instead of a 500.
+func TestServiceBindingConcurrentCreate(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	consumer := a.containerSandbox()
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "concurrent", "ports": []int{5432},
+	}), http.StatusCreated)
+
+	// Hold the consumer row until both requests have passed every check and
+	// are waiting for the lock, so the duplicate insert race is deterministic.
+	tx, err := a.s.pool.Begin(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(a.ctx) //nolint:errcheck // committed below
+	if _, err := tx.Exec(a.ctx,
+		`SELECT 1 FROM sandboxes WHERE id = $1 FOR UPDATE`, uuid.MustParse(consumer.ID)); err != nil {
+		t.Fatal(err)
+	}
+	const clients = 2
+	results := make(chan resp, clients)
+	for i := 0; i < clients; i++ {
+		go func() {
+			results <- a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID})
+		}()
+	}
+	waitForBindingWriters(t, a, clients)
+	if err := tx.Commit(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	created := 0
+	for i := 0; i < clients; i++ {
+		r := <-results
+		switch r.code {
+		case http.StatusCreated:
+			created++
+		case http.StatusOK:
+		default:
+			t.Fatalf("concurrent Binding create = %d: %s", r.code, r.body)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d times, want exactly once", created)
+	}
+	var rows int
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT count(*) FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2`,
+		uuid.MustParse(consumer.ID), uuid.MustParse(svc.ID)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("Binding rows = %d, want 1", rows)
+	}
+}
+
+// defaults.md: the 16-Binding limit holds under concurrent creates because the
+// count and insert share the consumer row lock.
+func TestServiceBindingLimitUnderConcurrency(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	consumer := a.containerSandbox()
+	for i := 0; i < maxSandboxBindings-1; i++ {
+		svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+			"name": "fill-" + strconv.Itoa(i), "ports": []int{1000 + i},
+		}), http.StatusCreated)
+		a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID}).want(t, http.StatusCreated)
+	}
+	// One slot is left and two Services race for it.
+	var services []string
+	for i := 0; i < 2; i++ {
+		svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+			"name": "race-" + strconv.Itoa(i), "ports": []int{2000 + i},
+		}), http.StatusCreated)
+		services = append(services, svc.ID)
+	}
+	tx, err := a.s.pool.Begin(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(a.ctx) //nolint:errcheck // committed below
+	if _, err := tx.Exec(a.ctx,
+		`SELECT 1 FROM sandboxes WHERE id = $1 FOR UPDATE`, uuid.MustParse(consumer.ID)); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan resp, len(services))
+	for _, id := range services {
+		go func(id string) {
+			results <- a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": id})
+		}(id)
+	}
+	waitForBindingWriters(t, a, len(services))
+	if err := tx.Commit(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	created, rejected := 0, 0
+	for range services {
+		r := <-results
+		switch r.code {
+		case http.StatusCreated:
+			created++
+		case http.StatusBadRequest:
+			rejected++
+		default:
+			t.Fatalf("concurrent Binding under the limit = %d: %s", r.code, r.body)
+		}
+	}
+	if created != 1 || rejected != 1 {
+		t.Fatalf("created %d and rejected %d, want 1 and 1", created, rejected)
+	}
+	var rows int
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT count(*) FROM sandbox_bindings WHERE sandbox_id = $1`, uuid.MustParse(consumer.ID)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != maxSandboxBindings {
+		t.Fatalf("Binding rows = %d, want %d", rows, maxSandboxBindings)
+	}
+}
+
+// api.md §3: a Binding create and a Service delete race. Holding the consumer
+// lock makes the create wait after it locked the Service, so the delete waits
+// behind it; the create commits and the delete then removes the Binding with
+// the Service, leaving no orphan row.
+func TestServiceBindingDeleteRaceLeavesNoOrphan(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	consumer := a.containerSandbox()
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "raced", "ports": []int{5432},
+	}), http.StatusCreated)
+
+	tx, err := a.s.pool.Begin(a.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(a.ctx) //nolint:errcheck // committed below
+	if _, err := tx.Exec(a.ctx,
+		`SELECT 1 FROM sandboxes WHERE id = $1 FOR UPDATE`, uuid.MustParse(consumer.ID)); err != nil {
+		t.Fatal(err)
+	}
+	binding := make(chan resp, 1)
+	go func() {
+		binding <- a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID})
+	}()
+	// The create has locked the Service and waits on the consumer row.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := a.s.pool.QueryRow(a.ctx,
+			`SELECT count(*) FROM pg_stat_activity
+			 WHERE wait_event_type = 'Lock' AND query LIKE '%FROM sandboxes%FOR UPDATE%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Binding create never waited on the consumer lock")
+		}
+	}
+	deleted := make(chan resp, 1)
+	go func() {
+		deleted <- a.do(http.MethodDelete, "/services/"+svc.ID, nil)
+	}()
+	if err := tx.Commit(a.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-binding; r.code != http.StatusCreated {
+		t.Fatalf("Binding create = %d: %s", r.code, r.body)
+	}
+	if r := <-deleted; r.code != http.StatusAccepted {
+		t.Fatalf("Service delete = %d: %s", r.code, r.body)
+	}
+	var rows int
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT count(*) FROM sandbox_bindings WHERE service_id = $1`, uuid.MustParse(svc.ID)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("orphan Binding rows for the deleted Service = %d, want 0", rows)
 	}
 }
 
