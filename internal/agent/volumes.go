@@ -204,6 +204,43 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 	return "", nil
 }
 
+// mountBuildContextGenerations mounts each build context's pinned Volume
+// Generation read-only and holds it for the build Sandbox's life, so a
+// concurrent mount of the same Generation keeps it (runtime.md §12, §17).
+func (r *Runtime) mountBuildContextGenerations(ctx context.Context, id uuid.UUID, contexts []*nodev1.BuildContext) error {
+	if len(contexts) == 0 {
+		return nil
+	}
+	if r.volumes == nil {
+		return errors.New("orrery-resourcefs is not configured")
+	}
+	generations := make([]string, 0, len(contexts))
+	for _, buildCtx := range contexts {
+		if !buildTokenPattern.MatchString(buildCtx.GetName()) {
+			return fmt.Errorf("invalid context name %q", buildCtx.GetName())
+		}
+		if !validVolumeGeneration(buildCtx.GetGenerationId()) {
+			return fmt.Errorf("invalid context Generation %q", buildCtx.GetGenerationId())
+		}
+		generations = append(generations, buildCtx.GetGenerationId())
+	}
+	previous := r.volumeGenerationRefs.release(id.String()) // a re-sent BuildSnapshot
+	r.volumeGenerationRefs.hold(id.String(), generations)
+	for _, generation := range previous {
+		r.unmountUnusedGeneration(ctx, generation)
+	}
+	for _, generation := range generations {
+		err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+			return r.volumes.MountGeneration(ctx, generation)
+		})
+		if err != nil {
+			r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
+			return fmt.Errorf("mount context Generation %s: %w", generation, err)
+		}
+	}
+	return nil
+}
+
 // volumeBindMounts bind-mounts each read-write Volume writable and each
 // read-only Volume's Generation read-only at its path.
 func (r *Runtime) volumeBindMounts(volumes []volumeMount) []specs.Mount {

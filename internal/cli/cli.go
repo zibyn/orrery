@@ -128,7 +128,7 @@ commands:
   snapshot import <name> <ref:tag|ref@sha256:…> [--auth-secret NAME]
                                     import an image and follow it to a terminal state
   snapshot build <name> -f Dockerfile [--base SNAPSHOT]
-                   [--context name=resource[@version] ...] [--secret id=secret ...]
+                   [--context name=volume ...] [--secret id=secret ...]
                                     build a Snapshot and follow its log
   snapshot ls
   snapshot rm <name-or-id>

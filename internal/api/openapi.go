@@ -651,7 +651,7 @@ func schemas() map[string]any {
 				"contexts": map[string]any{
 					"type":                 "object",
 					"additionalProperties": map[string]any{"type": "string"},
-					"description":          "Named context to resource[@version]; resolved to concrete versions at create time.",
+					"description":          "Named context to Volume (id or name); pinned to the Volume's head Generation at create time and mounted read-only.",
 				},
 				"secrets": map[string]any{
 					"type":                 "object",
