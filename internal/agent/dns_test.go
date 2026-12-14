@@ -209,7 +209,7 @@ func TestDNSProbeUsesTheReservedSnapshotEntry(t *testing.T) {
 	server := newDNSServer()
 	server.reserveProbe(netip.MustParseAddr("127.0.0.1"))
 	server.setServices([]*nodev1.SandboxService{{
-		ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres",
+		OwnerZone: testZone, Name: "postgres",
 		ConsumerAddresses: []string{"127.0.0.1"},
 		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
 	}})
