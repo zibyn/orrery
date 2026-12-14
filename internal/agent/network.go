@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -429,34 +430,53 @@ func (d *containerdDriver) setProbeLink(link *nodev1.SandboxLink) {
 	d.networkMu.Unlock()
 }
 
-// setLinks replaces the SandboxLinks set, records it for a restart, flushes
-// the connections of every edge that disappeared, and re-renders
-// (runtime.md §13). A failed record still renders the new set.
+// setLinks replaces the SandboxLinks set, records it for a restart, renders
+// the new tables, and only then flushes the connections of every edge that
+// disappeared (runtime.md §13). Rendering first means the new table no longer
+// accepts the removed edge, so a pair flushed after the render cannot be
+// revived by a SYN that raced it under the old table. A failed record still
+// renders the new set.
 func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.SandboxLink) error {
 	d.networkMu.Lock()
 	old := d.links
 	d.links = links
 	saveErr := saveSandboxLinks(d.r.dataRoot, links)
 	d.networkMu.Unlock()
-	for _, gone := range removedLinks(old, links) {
+	removed := removedLinks(old, links)
+	applyErr := d.applyNetwork(ctx)
+	for _, gone := range removed {
 		flushEdge(gone.SourceAddress, gone.TargetAddress)
 	}
-	return errors.Join(d.applyNetwork(ctx), saveErr)
+	return errors.Join(applyErr, saveErr)
 }
 
-// removedLinks is every old edge with no identical new edge. An address
-// change is a removal of the old pair, so its connections are flushed too.
+// linkKey is a SandboxLink's identity: the same fields, in the same order,
+// that proto.Equal compares. It lets removedLinks diff sets in O(E) instead
+// of O(E²) on every push.
+func linkKey(link *nodev1.SandboxLink) string {
+	var key strings.Builder
+	for _, field := range []string{link.TargetId, link.TargetAddress, link.SourceId, link.SourceAddress} {
+		key.WriteString(field)
+		key.WriteByte(0) // ids and addresses never contain NUL
+	}
+	for _, port := range link.Ports {
+		key.WriteString(strconv.FormatUint(uint64(port), 10))
+		key.WriteByte(',')
+	}
+	return key.String()
+}
+
+// removedLinks is every old edge with no identical new edge. An address or
+// port change is a removal of the old pair, so its connections are flushed
+// too.
 func removedLinks(old, current []*nodev1.SandboxLink) []*nodev1.SandboxLink {
+	kept := make(map[string]struct{}, len(current))
+	for _, link := range current {
+		kept[linkKey(link)] = struct{}{}
+	}
 	var removed []*nodev1.SandboxLink
 	for _, before := range old {
-		kept := false
-		for _, after := range current {
-			if proto.Equal(before, after) {
-				kept = true
-				break
-			}
-		}
-		if !kept {
+		if _, ok := kept[linkKey(before)]; !ok {
 			removed = append(removed, before)
 		}
 	}
@@ -522,8 +542,12 @@ func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 		// zone from network.json (runtime.md §13).
 		d.dns.setSources(state.sandboxes)
 	}
-	return applyTables(renderNetwork(state))
+	return applyNetworkTables(renderNetwork(state))
 }
+
+// applyNetworkTables is a variable so a unit test can observe a render
+// without touching the host.
+var applyNetworkTables = applyTables
 
 // recordedNetworks is every Sandbox's network.json in the data root.
 func recordedNetworks(dataRoot string) (map[uuid.UUID]sandboxNetwork, error) {
@@ -681,12 +705,16 @@ func (d *containerdDriver) markAccessTarget(ctx context.Context, id uuid.UUID) e
 		d.networkMu.Unlock()
 		return err
 	}
-	if !network.LinkTarget {
-		network.LinkTarget = true
-		if err := saveNetwork(dir, network); err != nil {
-			d.networkMu.Unlock()
-			return err
-		}
+	if network.LinkTarget {
+		// The Control Plane re-sends SandboxAccessTarget for every ready
+		// endpoint after a reconnect; its chain is already rendered.
+		d.networkMu.Unlock()
+		return nil
+	}
+	network.LinkTarget = true
+	if err := saveNetwork(dir, network); err != nil {
+		d.networkMu.Unlock()
+		return err
 	}
 	d.networkMu.Unlock()
 	return d.applyNetwork(ctx)

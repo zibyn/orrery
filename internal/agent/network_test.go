@@ -621,6 +621,49 @@ func TestAccessTargetMarksTheSandbox(t *testing.T) {
 	}
 }
 
+// #9: the Control Plane re-sends SandboxAccessTarget for every ready endpoint
+// after a reconnect; an already marked target must not re-render the tables.
+func TestMarkAccessTargetRendersOnlyOnTheFirstMark(t *testing.T) {
+	oldApply := applyNetworkTables
+	t.Cleanup(func() { applyNetworkTables = oldApply })
+	renders := 0
+	applyNetworkTables = func([]nftTable) error { renders++; return nil }
+
+	dataRoot := t.TempDir()
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()), subnet: "10.213.0.0/24"}
+	id := uuid.New()
+	dir := sandboxPath(dataRoot, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveNetwork(dir, sandboxNetwork{HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.markAccessTarget(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if renders != 1 {
+		t.Fatalf("the first mark rendered %d times, want 1", renders)
+	}
+	if err := d.markAccessTarget(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if renders != 1 {
+		t.Fatalf("a repeated mark rendered %d times, want no re-render", renders)
+	}
+	networks, err := recordedNetworks(dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !networks[id].LinkTarget {
+		t.Fatal("markAccessTarget did not record link_target")
+	}
+}
+
 // runtime.md §13: a consumer in Egress Mode none still reaches its bound
 // endpoint's port, because the Access Edge rules stay before the Egress
 // Policy; an unbound endpoint stays closed.
@@ -700,6 +743,66 @@ func TestConntrackFlushesRemovedAccessEdges(t *testing.T) {
 	want := [][2]string{{"10.213.0.5", "10.213.0.4"}}
 	if !slices.Equal(flushed, want) {
 		t.Fatalf("flushed pairs = %v, want %v", flushed, want)
+	}
+}
+
+// #8: removedLinks diffs by the same fields proto.Equal compares, in O(E),
+// and treats a changed address or port as a removed edge.
+func TestRemovedLinks(t *testing.T) {
+	base := func() *nodev1.SandboxLink {
+		return &nodev1.SandboxLink{TargetId: "target-id", TargetAddress: "10.213.0.2",
+			SourceId: "source-id", SourceAddress: "10.213.0.3", Ports: []uint32{5432, 8080}}
+	}
+	kept := base()
+	sourceMoved := base()
+	sourceMoved.SourceAddress = "10.213.0.4"
+	targetMoved := base()
+	targetMoved.TargetAddress = "10.213.0.5"
+	portAdded := base()
+	portAdded.Ports = []uint32{5432, 8080, 9090}
+	portRemoved := base()
+	portRemoved.Ports = []uint32{5432}
+	portsReordered := base()
+	portsReordered.Ports = []uint32{8080, 5432}
+	nilPorts := base()
+	nilPorts.Ports = nil
+	emptyPorts := base()
+	emptyPorts.Ports = []uint32{}
+	old := []*nodev1.SandboxLink{kept, sourceMoved, targetMoved, portAdded, portRemoved, portsReordered, nilPorts}
+	// A fresh pointer with the same fields is kept; nil and empty Ports are
+	// the same to proto.Equal.
+	current := []*nodev1.SandboxLink{base(), base(), base(), base(), base(), base(), emptyPorts}
+	got := removedLinks(old, current)
+	want := []*nodev1.SandboxLink{sourceMoved, targetMoved, portAdded, portRemoved, portsReordered}
+	if !slices.Equal(got, want) {
+		t.Fatalf("removedLinks = %v, want %v", got, want)
+	}
+}
+
+// runtime.md §13: setLinks renders the new tables before flushing a removed
+// edge, so a consumer SYN that raced under the old rules is flushed and the
+// new table no longer accepts the pair.
+func TestConntrackFlushFollowsTheRender(t *testing.T) {
+	oldFlush, oldApply := flushEdge, applyNetworkTables
+	t.Cleanup(func() { flushEdge, applyNetworkTables = oldFlush, oldApply })
+	var order []string
+	flushEdge = func(string, string) { order = append(order, "flush") }
+	applyNetworkTables = func([]nftTable) error { order = append(order, "render"); return nil }
+
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()), subnet: "10.213.0.0/24"}
+	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
+		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
+	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",
+		SourceId: uuid.NewString(), SourceAddress: "10.213.0.5", Ports: []uint32{8080}}
+	if err := d.setLinks(t.Context(), []*nodev1.SandboxLink{kept, removed}); err != nil {
+		t.Fatal(err)
+	}
+	order = nil
+	if err := d.setLinks(t.Context(), []*nodev1.SandboxLink{kept}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"render", "flush"}; !slices.Equal(order, want) {
+		t.Fatalf("setLinks ran %v, want %v", order, want)
 	}
 }
 
