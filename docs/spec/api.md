@@ -23,19 +23,19 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 |---|---|---|
 | `invalid_request` | 400 | 请求不合法（含保留的 Secret 名、路径穿越；Service 的 name、ports、allowed_consumers 校验） |
 | `unauthenticated` | 401 | 没有 token、token 无效、过期或已吊销 |
-| `permission_denied` | 403 | token 的 scope 不够；修改平台 Snapshot；consumer 不在 Service 的 `allowed_consumers` 里 |
+| `permission_denied` | 403 | token 的 scope 不够；修改平台 Template；consumer 不在 Service 的 `allowed_consumers` 里 |
 | `not_found` | 404 | 不存在，或不属于调用方 |
-| `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 SnapshotVersion、发布时对象缺失或 sha256 不符、所用平台 Snapshot 没有 `ready` 版本、Service name 在 owner 内重复、endpoint 置 `ready` 时 Sandbox 不在 `ready`、Service/Endpoint/Binding 的放置条件不满足 |
+| `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 TemplateVersion、发布时对象缺失或 sha256 不符、所用平台 Template 没有 `ready` 版本、Service name 在 owner 内重复、endpoint 置 `ready` 时 Sandbox 不在 `ready`、Service/Endpoint/Binding 的放置条件不满足 |
 | `precondition_failed` | 412 | 请求带的前提条件不满足（当前没有接口使用） |
 | `payload_too_large` | 413 | 单文件超过 1 TiB、Secret 超过 24 KiB |
-| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot`、Service endpoint/consumer 或 Binding；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
+| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `template`、Service endpoint/consumer 或 Binding；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
 | `quota_exceeded` | 429 | 创建时已超出 User Quota、Secret 个数上限或每 owner Service 上限；未过期的 CLI 登录达到上限 |
 | `internal` | 500 | 平台缺陷 |
 | `unavailable` | 503 | 运行中的 Sandbox 所在 Node 不可达，OIDC 登录、Back-Channel Logout 时 Polaris discovery 失败，或 import 的源 registry 在解析期限内没有响应；可以重试 |
 
 `incompatible` 只出现在 Node Agent 的 gRPC 握手里（`node-protocol.md`）。
 
-生命周期原因不是错误码：它们写在资源的 `cause` 字段里（Sandbox 的 `admission_timeout`、`unsatisfiable`、`quota_exceeded`、`runtime_create_failed`、`image_pull_failed`、`volume_fetch_failed`、`commit_failed`、`runtime_lost`、`node_lost`；Exec 见 §4；SnapshotVersion 的 `timed_out`、`build_interrupted`、`node_lost`、`import_failed`、`build_failed`）。创建时的配额判定只是预检：能确定超限时直接返回 `429`，不创建行、不入队。是否占用配额由 admission 权威判定，并发下预检通过仍可能在 admission 失败；`start` 一个 `stopped` 的 Sandbox 时重新准入，超限则以 `failed/quota_exceeded` 结束。
+生命周期原因不是错误码：它们写在资源的 `cause` 字段里（Sandbox 的 `admission_timeout`、`unsatisfiable`、`quota_exceeded`、`runtime_create_failed`、`image_pull_failed`、`volume_fetch_failed`、`commit_failed`、`runtime_lost`、`node_lost`；Exec 见 §4；TemplateVersion 的 `timed_out`、`build_interrupted`、`node_lost`、`import_failed`、`build_failed`）。创建时的配额判定只是预检：能确定超限时直接返回 `429`，不创建行、不入队。是否占用配额由 admission 权威判定，并发下预检通过仍可能在 admission 失败；`start` 一个 `stopped` 的 Sandbox 时重新准入，超限则以 `failed/quota_exceeded` 结束。
 
 ## 3. 资源与路径
 
@@ -104,7 +104,7 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 name?, labels?
 runtime?: container|local       # 默认 container；调用方分不出 runc Node 和 runsc Node
 volumes?: [{volume, path}]        # 最多 16 个，创建后不变；卷 id 或名字；挂载时按卷的 mode 持有或只读挂载，见下
-snapshot?: SnapshotVersion id 或 Snapshot 名   # 名字解析到 current 版本，先找自己的再找平台的；container 不写就用 `platform_snapshots` 的默认项（`gpu.count > 0` 时用 `default_gpu` 项，没有则退回 `default`），local 没有 Snapshot
+template?: TemplateVersion id 或 Template 名   # 名字解析到 current 版本，先找自己的再找平台的；container 不写就用 `platform_templates` 的默认项（`gpu.count > 0` 时用 `default_gpu` 项，没有则退回 `default`），local 没有 Template
 secrets?: {ENV_NAME: secret_name}
 cpu, memory, gpu?: {count, model?}
 disk?: 非负整数字节                # 单 Sandbox 本地磁盘硬上限；下文定义默认值
@@ -126,12 +126,12 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 - 卷的 `mode` 在创建时确定：`rw` 卷同一时间只被一个 Sandbox 持有，总是读写，从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时 `rw` 卷被别人持有返回 `409`。`ro` 卷可被任意多个 Sandbox 同时挂载，挂载只读并钉住创建或 `start` 时的 head Generation。
 - 卷不增加放置约束。卷的写入每 60 秒、停止时和 `POST /sandboxes/{id}/commit` 时提交，Node 丢失时丢掉最近一次提交之后的写入；`fsync` 过的写入能扛住守护进程崩溃和 Node 重启（`runtime.md` §17）。
 
-响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
+响应字段另有 `template`（创建时解析到的 TemplateVersion digest）、`runtime`、`egress`（不写时也回 `{mode: open}`）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
 
 `runtime`：
 
 - `container` 只放到 containerd Node 上（runc 和 runsc 都算），`local` 只放到 Local Node 上；重启后仍作为准入约束。Isolation Runtime 不能在请求里选；要全部跑在 gVisor 下，就只注册 runsc Node。
-- `local` 带了 `snapshot` 时返回 `422 unsupported`。
+- `local` 带了 `template` 时返回 `422 unsupported`。
 - Local 上没有 `/workspace`：cwd 是 Sandbox 工作目录在宿主上的路径，也写在环境变量 `ORRERY_WORKSPACE` 里；Exec 的 `cwd` 相对于这个路径，停止后保留的只有这个目录。卷不挂到 `path`，而是 `ORRERY_VOLUMES` 指向的目录下每个卷名一个子目录；只读挂载同样以只读方式出现。
 - Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之间没有隔离（文件、信号、loopback 端口都互通），只给可信的内部用户用。GPU 可见性为 `best_effort` 时也接受。
 
@@ -228,30 +228,31 @@ Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经
 - 删除后的 Node 不出现在 `GET /nodes` 和 `/capacity` 里。
 - 还连着的 Agent 收到 `UNAUTHENTICATED`，流被关闭。
 
-**Snapshot**
+**Template**
 
 | 方法与路径 | 说明 |
 |---|---|
-| `POST /snapshots` · `GET /snapshots` · `GET /snapshots/{id}` · `DELETE /snapshots/{id}` | |
-| `POST /snapshots/{id}/versions` | `{import: {ref, auth_secret?}}` 或 `{build: {dockerfile, base?, contexts?, secrets?}}`，见下；接受 `Idempotency-Key` |
-| `GET /snapshots/{id}/versions` · `GET /snapshots/{id}/versions/{v}` · `DELETE /snapshots/{id}/versions/{v}` | current 版本、有 Sandbox（含 stopped）引用、或 build 来源且仍在 `building`（先 cancel）时删除返回 `409`；否则写墓碑，见下 |
-| `PUT /snapshots/{id}/current` | `{version}`，用于回滚；版本变成 `ready` 时指针自动移过去 |
-| `POST /snapshots/{id}/versions/{v}/cancel` | 取消构建或导入 |
+| `POST /templates` · `GET /templates` · `GET /templates/{id}` · `DELETE /templates/{id}` | `POST` 接受 `{name, description?}`；`description` 可选，trim 后最多 1024 字符，空串表示没有，用户 Template 创建后不可改。Template 响应（列表与详情）始终包含 `description`（空时为空串）、`default`（布尔）、`default_gpu`（布尔）；`default` / `default_gpu` 只在平台 Template 且名字等于配置中的默认项时为真，用户 Template 恒假 |
+| `POST /templates/{id}/versions` | `{import: {ref, auth_secret?}}` 或 `{build: {dockerfile, base?, contexts?, secrets?}}`，见下；接受 `Idempotency-Key` |
+| `GET /templates/{id}/versions` · `GET /templates/{id}/versions/{v}` · `DELETE /templates/{id}/versions/{v}` | current 版本、有 Sandbox（含 stopped）引用、或 build 来源且仍在 `building`（先 cancel）时删除返回 `409`；否则写墓碑，见下 |
+| `PUT /templates/{id}/current` | `{version}`，用于回滚；版本变成 `ready` 时指针自动移过去 |
+| `POST /templates/{id}/versions/{v}/cancel` | 取消构建或导入 |
 
 - **状态**：`building → ready | failed | cancelled`，导入和构建共用。
-- **request**：SnapshotVersion 带上创建它的请求体 `request`（`{import}` 或 `{build}`，原样保存，Secret 只有名字），用来从某个版本开始填新版本；原样再提交一次即重新构建，tag 导入会重新解析 tag。
-- **删除 Snapshot**：写墓碑；被引用的版本保留到最后一个引用消失，然后删掉 registry 里的 manifest。名字只在未删除的 Snapshot 间唯一。
-- **删除 SnapshotVersion**：写墓碑，返回 `202`，此后它不出现在 API 里。purge 删掉 registry 里的 manifest，再删这一行；同一 Snapshot 的其他版本仍用同一 digest 时保留 manifest。删除 manifest 失败时下一轮重试。
-- **平台 Snapshot**：来自部署配置的 `platform_snapshots`（`defaults.md`），出现在每个 User 的 `GET /snapshots` 里；对它增删改返回 `403`。
-- **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_snapshots` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像。
+- **request**：TemplateVersion 带上创建它的请求体 `request`（`{import}` 或 `{build}`，原样保存，Secret 只有名字），用来从某个版本开始填新版本；原样再提交一次即重新构建，tag 导入会重新解析 tag。
+- **删除 Template**：写墓碑；被引用的版本保留到最后一个引用消失，然后删掉 registry 里的 manifest。名字只在未删除的 Template 间唯一。
+- **删除 TemplateVersion**：写墓碑，返回 `202`，此后它不出现在 API 里。purge 删掉 registry 里的 manifest，再删这一行；同一 Template 的其他版本仍用同一 digest 时保留 manifest。删除 manifest 失败时下一轮重试。
+- **平台 Template**：来自部署配置的 `platform_templates`（`defaults.md`），出现在每个 User 的 `GET /templates` 里；对它增删改返回 `403`。`description` 来自配置，Control Plane 每次启动按配置同步（即使 digest 未变也更新）；环境变量模式没有 `description`，为空串。
+- **审计**：Template 与 TemplateVersion 的变更写 Audit Record，`action` 为 `template.create`、`template.delete`、`template.current`、`template.version.create`、`template.version.cancel`、`template.version.delete`、`template.version.build`、`template.version.build.failed`，target 是 `template`。
+- **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_templates` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像。
 - **build**：
   - `dockerfile` 是文本；没有默认构建上下文。
   - `contexts?: {name: volume}`，创建时钉住该卷的 head Generation，作为命名上下文只读传入。
-  - `base?` 是平台内的 Snapshot 引用（同 Sandbox 的 `snapshot`），以命名上下文 `base` 注入；`FROM` 也可以写外部镜像 `ref:tag` 或 `ref@sha256:…`，tag 由 BuildKit 在构建时解析，provenance 记录解析出的 digest。
+  - `base?` 是平台内的 Template 引用（同 Sandbox 的 `template`），以命名上下文 `base` 注入；`FROM` 也可以写外部镜像 `ref:tag` 或 `ref@sha256:…`，tag 由 BuildKit 在构建时解析，provenance 记录解析出的 digest。
   - `secrets?: {id: secret_name}`，Dockerfile 用 `RUN --mount=type=secret,id=<id>` 读取；带 `secrets` 的构建不用缓存。
-  - 构建以 `system` 优先级准入，资源上限和超时见 `defaults.md`，不计入 User Quota；只放到 `snapshot_build` 为 `enforced` 的 Node 上，与 Node 用哪种 Runtime 无关。provenance 记录 BuildKit 实际解析出的 FROM digest 和各 context 钉住的 Generation。执行细节见 `runtime.md` §12。
+  - 构建以 `system` 优先级准入，资源上限和超时见 `defaults.md`，不计入 User Quota；只放到 `template_build` 为 `enforced` 的 Node 上，与 Node 用哪种 Runtime 无关。provenance 记录 BuildKit 实际解析出的 FROM digest 和各 context 钉住的 Generation。执行细节见 `runtime.md` §12。
 
-构建中的 SnapshotVersion 带 `build_exec_id`，构建日志用 `GET /execs/{id}/output` 读。
+构建中的 TemplateVersion 带 `build_exec_id`，构建日志用 `GET /execs/{id}/output` 读。
 
 **Secret**：`PUT /secrets/{name}`（创建或覆盖，只写）· `GET /secrets`（只返回名字和更新时间）· `DELETE /secrets/{name}`。
 
@@ -413,13 +414,13 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 |---|---|
 | 登录 `/login?return=` | `GET /oidc/login`，只有「使用 Polaris 登录」 |
 | CLI 授权 `/cli-auth?code=` | `POST /cli-logins/approve`：页面预填 `code`，提示与终端核对，点「授权」才调用；打开或刷新页面不生成任何东西，token 不在页面上出现。不在侧边栏里，只由 `orrery login` 打印的链接进入 |
-| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、disk（留空取部署默认，0 在部署默认不限时表示不限）、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。详情另显示 `GET /sandboxes/{id}/usage` 的采样与新鲜度，并把单沙箱已用/上限和节点剩余空间分开展示。secrets、labels 用 CLI |
+| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、template（`GET /templates`，自己的和平台的；选项显示名称和描述）、“部署默认”（显示解析到的 Template 名称和描述，按是否请求 GPU 取 `default_gpu` 或 `default`）、cpu、memory、disk（留空取部署默认，0 在部署默认不限时表示不限）、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。详情另显示 `GET /sandboxes/{id}/usage` 的采样与新鲜度，并把单沙箱已用/上限和节点剩余空间分开展示。secrets、labels 用 CLI |
 | Exec | `GET /sandboxes/{id}/execs`、`output?follow=true` 跟随、`POST /execs/{id}/cancel` |
 | 终端 | `POST /sandboxes/{id}/execs` 带 `pty`，argv 默认 `["/bin/sh", "-l"]`，可改；然后 `GET /execs/{id}/pty`。不提供非 PTY 的运行表单 |
 | 文件 | §5 的列目录；单文件上传 `PUT files/content`；下载走同源链接，文件用 `files/content`，目录用 `files/archive`。不做浏览器内 tar 上传、删除、移动、mkdir、编辑 |
 | 卷 | 列表与详情：`GET /volumes`、`GET /volumes/{id}`，显示名字、模式、state、持有它的 Sandbox、最近一次提交时间、大小；`POST /volumes` 新建（可选 `rw`/`ro`）；删除（`rw` 被持有时禁用并说明原因）。详情页用 §5 同样的浏览组件只读浏览 `GET /volumes/{id}/files`（标明「截至最近一次提交」），经 `POST /volumes/{id}/uploads` 上传文件和目录并提交，下载文件和目录归档，另有「用这个卷新建 Sandbox」 |
 | 端口 | 详情页输入端口号，`POST /sandboxes/{id}/ports/{port}/ticket` 后打开返回的 URL |
-| Snapshot | 列表、创建、删除；版本：构建（dockerfile、base、secrets）、导入、cancel、删除、设为 current；构建日志。构建的 contexts 用 CLI |
+| Template | 列表、创建（可填 description）、删除；列表与详情显示 description 和平台 Template 的 default / default_gpu 徽标；版本：构建（dockerfile、base、secrets）、导入、cancel、删除、设为 current；构建日志。构建的 contexts 用 CLI |
 | Secret | 名字列表、覆盖写入、删除 |
 | 我的 token 与 Session | `/users/me/tokens` 的列表（带 `kind`、`last_used_at`）、创建（明文只显示一次）、吊销；`DELETE /sessions/current`；非机器 User 有链到 `GET /oidc/account` 的「编辑资料」 |
 | admin | User：列表（标出 Polaris 关联或机器 User）、Quota、删除。Node：`/nodes` 和 `/capacity` 列表、pause/resume、删除。`GET /audit` 按 actor、action、target、时间区间过滤并分页。declare-lost 和 Enrollment Packet 用 CLI |

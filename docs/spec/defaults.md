@@ -14,7 +14,7 @@
 | 宿主预留 | 1 CPU + 2 GiB | Node | 从总量里扣掉，不参与分配 |
 | 每 GPU 份额 | 可分配量 × 3/4 ÷ 卡数 | Node | CPU 和内存各算一份；剩下的 1/4 给无 GPU 的 Sandbox |
 | containerd socket | `/run/orrery/containerd/containerd.sock` | Node | `--containerd`，Agent 私有的 containerd（`runtime.md` §9）；改它只用于开发和测试 |
-| BuildKit 端点 | `unix:///run/orrery/buildkit/buildkitd.sock` | Node | `--buildkit`，捆绑的 buildkitd（`runtime.md` §12）；`--buildkit=` 关掉 Snapshot 构建 |
+| BuildKit 端点 | `unix:///run/orrery/buildkit/buildkitd.sock` | Node | `--buildkit`，捆绑的 buildkitd（`runtime.md` §12）；`--buildkit=` 关掉 Template 构建 |
 | Sandbox 子网 | `10.213.0.0/24` | Node | `--sandbox-subnet`，containerd Node 的 CNI 地址池（`runtime.md` §13）。多台 Node 必须各用一段、互不重叠，例如都从 `10.213.0.0/16` 里各取一个 `/24`；默认值只适合单 Node。重叠的两台 Node 不会互为 Mesh peer |
 | 平台 DNS 网关 | `--sandbox-subnet` 的第一个地址 | Node | 网桥 `orrery0` 的网关，也是 Sandbox `/etc/resolv.conf` 的第一个 nameserver；Agent 在它的 UDP/TCP 53 上跑平台 DNS resolver（`runtime.md` §13）。默认子网 `10.213.0.0/24` 时为 `10.213.0.1` |
 | DNS TTL | 5 秒 | 常量 | Service 的 ready endpoint A 记录（`api.md` §3） |
@@ -211,14 +211,14 @@ egress:
 | `username` | 空 | `ORRERY_REGISTRY_USERNAME` | 与 password 一起拼出 auth JSON |
 | `password` | 空 | `ORRERY_REGISTRY_PASSWORD` | 与 username 一起拼出 auth JSON |
 
-### `platform_snapshots`
+### `platform_templates`
 
-列表，每项 `{name, ref, default, default_gpu}`。`ref` 形如 `…@sha256:…`，`name` 是 registry 里的 `platform/<name>`。Control Plane 启动时导入其中还没导入的条目；导入失败不影响启动，只让用到它的 Sandbox 创建失败。平台 Snapshot 所有 User 可读，API 不能增删。`default: true` 最多一项，多于一项启动失败；它是不带 `snapshot` 的 `runtime: container` 创建请求的默认值；没有默认项时该请求返回错误，`runtime: local` 不用 Snapshot。`default_gpu: true` 同样最多一项，多于一项启动失败；`gpu.count > 0` 且不带 `snapshot` 的创建请求用它，没有这一项时退回 `default`。名字描述镜像内容（如 `ubuntu-24.04`），是否默认只看这两个标志。空列表表示没有平台 Snapshot。
+列表，每项 `{name, ref, description?, default, default_gpu}`。`ref` 形如 `…@sha256:…`，`name` 是 registry 里的 `platform/<name>`。`description` 可选，简述镜像内容；不写时为空串。Control Plane 每次启动按配置同步平台 Template：导入还没导入的条目，并把配置中的 `description` 写入已有行（即使 digest 未变也更新）；导入失败不影响启动，只让用到它的 Sandbox 创建失败。平台 Template 所有 User 可读，API 不能增删。`default: true` 最多一项，多于一项启动失败；它是不带 `template` 的 `runtime: container` 创建请求的默认值；没有默认项时该请求返回错误，`runtime: local` 不用 Template。`default_gpu: true` 同样最多一项，多于一项启动失败；`gpu.count > 0` 且不带 `template` 的创建请求用它，没有这一项时退回 `default`。是否默认只看这两个标志。空列表表示没有平台 Template。
 
-`install.sh server` 首次安装写两项，都按 digest 固定到该版本发布的 Orrery 沙箱镜像（`deploy/sandbox/Dockerfile`）：`ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox`，Ubuntu 24.04 加 bash、git、openssh-client、curl、jq、ripgrep、build-essential、python3、uv、nodejs 等工具，`default: true`）和 `cuda-12.8-ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox-cuda`，同样的工具层，基于 `nvidia/cuda:12.8.1-runtime-ubuntu24.04`，仅 amd64，`default_gpu: true`）。digest 在安装时向 ghcr 查询，查不到则安装失败。
+`install.sh server` 首次安装写两项，都按 digest 固定到该版本发布的 Orrery 沙箱镜像（`deploy/sandbox/Dockerfile`），并各带一段简述镜像内容的 `description`：`ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox`，Ubuntu 24.04 加 bash、git、openssh-client、curl、jq、ripgrep、build-essential、python3、uv、nodejs 等工具，`default: true`）和 `cuda-12.8-ubuntu-24.04`（`ghcr.io/zibyn/orrery-sandbox-cuda`，同样的工具层，基于 `nvidia/cuda:12.8.1-runtime-ubuntu24.04`，仅 amd64，`default_gpu: true`）。digest 在安装时向 ghcr 查询，查不到则安装失败。
 
 **不出现在 `config.yaml` 的键**。`api_addr`、`node_addr`、`node_tls_cert`、`node_tls_key` 由代码默认值给出，只可用环境变量（`ORRERY_API_ADDR`、`ORRERY_NODE_ADDR`、`ORRERY_NODE_TLS_CERT`、`ORRERY_NODE_TLS_KEY`）覆盖。
 
-**环境变量模式**。`ORRERY_CONFIG_FILE` 未设置时保留现有变量名，包括 `ORRERY_ENCRYPTION_KEYS_FILE`、`ORRERY_OIDC_CLIENT_SECRET_FILE`、`ORRERY_PLATFORM_SNAPSHOTS`、`ORRERY_DEFAULT_SNAPSHOT`、`ORRERY_DEFAULT_GPU_SNAPSHOT`，用于测试和 CI。`ORRERY_TEST_PURGE_INTERVAL` 和 Agent 读取的 `ORRERY_TEST_VOLUME_COMMIT_INTERVAL`、`ORRERY_TEST_SANDBOX_COMMIT_INTERVAL` 是测试钩子，不属于部署配置。
+**环境变量模式**。`ORRERY_CONFIG_FILE` 未设置时保留现有变量名，包括 `ORRERY_ENCRYPTION_KEYS_FILE`、`ORRERY_OIDC_CLIENT_SECRET_FILE`、`ORRERY_PLATFORM_TEMPLATES`、`ORRERY_DEFAULT_TEMPLATE`、`ORRERY_DEFAULT_GPU_TEMPLATE`，用于测试和 CI；此模式下平台 Template 的 `description` 为空串。`ORRERY_TEST_PURGE_INTERVAL` 和 Agent 读取的 `ORRERY_TEST_VOLUME_COMMIT_INTERVAL`、`ORRERY_TEST_SANDBOX_COMMIT_INTERVAL` 是测试钩子，不属于部署配置。
 
-**对象存储布局**。只用一个 bucket：CAS 对象在 `cas/<owner_id>/sha256/<hex>`，manifest 在 `manifests/<owner_id>/<address>`，registry 的 s3 driver 用 `rootdirectory: /registry`。registry 里用户 Snapshot 在 `snapshots/<snapshot_id>`，平台 Snapshot 在 `platform/<name>`，一律按 digest 引用，不打 tag。e2e 和参考部署用 RustFS 1.0.2；安装脚本用一个一次性容器建 bucket。
+**对象存储布局**。只用一个 bucket：CAS 对象在 `cas/<owner_id>/sha256/<hex>`，manifest 在 `manifests/<owner_id>/<address>`，registry 的 s3 driver 用 `rootdirectory: /registry`。registry 里用户 Template 在 `templates/<template_id>`，平台 Template 在 `platform/<name>`，一律按 digest 引用，不打 tag。e2e 和参考部署用 RustFS 1.0.2；安装脚本用一个一次性容器建 bucket。

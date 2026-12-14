@@ -29,10 +29,10 @@ minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后�
 `AgentMessage`（oneof）：
 - `Hello{node_id, agent_version, proto_major, proto_minor, mesh?{public_key, sandbox_subnet, endpoint?}}`；`mesh` 只在 containerd Node 且内核有 WireGuard 时带，`endpoint` 是 `--mesh-endpoint`（`runtime.md` §15）
 - `Heartbeat{runtime_health, disk_free, disk_total, disk_watermark, disk_regions[{areas[], total, free, available}], gpu_health[]}`；`disk_regions` 是可选的增量字段，区域名与旧标量的代表值口径见 `api.md` §3 容量。区域观测覆盖上次样本，存入现有 Node 硬件观测；没有该字段的旧 Agent 继续使用旧标量。
-- `Capabilities{runtime_provider, entries[{name, value: enforced|best_effort|unsupported}], gpus[{uuid, model}]}`；`runtime_provider` 是这台 Node 唯一的 Runtime Provider（`containerd`、`local`，由 Agent 的 `--runtime` 选定）；`entries` 含 `snapshot_build`、`kernel_isolation`、`egress_policy`、`sandbox_links` 和 `service_dns`；`sandbox_links` 由注册时的 Access Edge 自检决定，Local 上为 `unsupported`，这个 wire 名指编译后的 Access Edge，不是用户资源；`service_dns` 由注册时的网关 DNS 自检决定，Local 上为 `unsupported`；`kernel_isolation` 在 runsc Node 上为 `enforced`，runc 和 Local 上为 `unsupported`；`egress_policy` 由注册时的出网自检决定，Local 上为 `unsupported`（`runtime.md` §13）；`snapshot_build` 由 BuildKit 端点的自检决定，与 Runtime 无关
+- `Capabilities{runtime_provider, entries[{name, value: enforced|best_effort|unsupported}], gpus[{uuid, model}]}`；`runtime_provider` 是这台 Node 唯一的 Runtime Provider（`containerd`、`local`，由 Agent 的 `--runtime` 选定）；`entries` 含 `template_build`、`kernel_isolation`、`egress_policy`、`sandbox_links` 和 `service_dns`；`sandbox_links` 由注册时的 Access Edge 自检决定，Local 上为 `unsupported`，这个 wire 名指编译后的 Access Edge，不是用户资源；`service_dns` 由注册时的网关 DNS 自检决定，Local 上为 `unsupported`；`kernel_isolation` 在 runsc Node 上为 `enforced`，runc 和 Local 上为 `unsupported`；`egress_policy` 由注册时的出网自检决定，Local 上为 `unsupported`（`runtime.md` §13）；`template_build` 由 BuildKit 端点的自检决定，与 Runtime 无关
 - `SandboxObserved{sandbox_id, generation, phase: running|committing|gone|create_failed|commit_failed|disk_dropped, cause?, address?, commit_retrying?, stage?, reason?}`；`address` 随 `running` 上报，是 CNI 分给这次 Create 的地址，Control Plane 存为 Sandbox 的 `address`，`gone` 时清空；`create_failed` 的 cause 可以是 `volume_fetch_failed`，即卷的 manifest 读不到（`runtime.md` §11）。Runtime 结束后（`StopSandbox` 或 Runtime 死亡），Agent 先报 `committing`，文件系统和所挂卷的 Generation 都提交成功后才报 `gone`；`commit_retrying` 为真时 Control Plane 挂上 `commit_stalled`（运行中的提交在重试时，Agent 报 `running` 并带 `commit_retrying`，`runtime.md` §16）；upperdir 读不出时报 `commit_failed`（`runtime.md` §16）；`disk_dropped` 不带 `generation`，是 Agent 按磁盘水位淘汰了停止 Sandbox 的缓存差异，Control Plane 在该 Sandbox 没有 Allocation、`node_id` 仍是这台 Node 时把 `node_id` 置空，放置不再偏好这台 Node（不按 generation 过滤：有 Allocation 就说明已经重新放置）；消息丢了只多一次恢复
 - `ExecObserved{exec_id, started_at, sandbox_id}`（结果不走这里，见 ExecOutput）
-- `BuildObserved{version_id, digest?, from_digests[], cause?}`：构建结束时上报，见下文「构建」
+- `BuildObserved{version_id, digest?, from_digests[], cause?}`：TemplateVersion 构建结束时上报，见下文「构建」
 - `MeshReport{peers[{node_id, last_handshake_at}]}`：每个上报间隔一次，Control Plane 据此维护内存里的连通矩阵（`runtime.md` §15）
 - `SandboxUsage{samples[{sandbox_id, generation, sampled_at, cpu_cores?, memory_bytes?, memory_limit_bytes?, gpus[{uuid, utilization_percent?, memory_used_bytes?, memory_total_bytes?}], disk_bytes?}]}`：字段 10，随采样节奏（15 秒）上报，与 `Heartbeat` 分开，采样慢或失败不拖慢心跳。只包含本 Agent 能归属的 Sandbox；`sample` 缺失或字段 absent 分别表示无样本与该项未知，任何消费者都不得当作 0。`cpu_cores` 是两次样本间 CPU 时间差除以间隔的平均核数，本次运行的第一次采样没有差值时省略；`memory_bytes` 是实际用量，`memory_limit_bytes` 是实例上限，`max`（不限）或读不到时省略。`gpus` 只列分配给该 Sandbox 的整卡，按平台 UUID 匹配每轮一次批量 `nvidia-smi` 的结果；批量未返回的卡只带 `uuid`。`disk_bytes` 来自该 Sandbox 有限项目的内核已分配块（共享同一项目的 upperdir 与持有卷本地写缓存），不是 Allocation 或整盘数字；不限、能力缺失或读数不可靠时省略，absent 是未知而不是 0。该消息不新增 minor，旧 Control Plane 必须已经理解它（升级顺序为先 Control Plane 后 Agent）。
 - `CommandResult{command_id, error?}`
@@ -49,7 +49,7 @@ minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后�
 - `StartExec{exec_id, sandbox_id, generation, argv, env, secret_env, cwd, timeout, log_cap, stdin?, pty?}`
 - `CancelExec{exec_id, sandbox_id}`
 - `CommitSandbox{sandbox_id, generation, request}`：只对运行中的 Sandbox。`request` 是 `sandboxes.commit_requested`；`command_id` 由 (`sandbox_id`, `request`) 派生，所以重发不会多提交一次。Agent 收到后冻结 Sandbox 取时间点，提交文件系统和它持有的每个卷（`runtime.md` §16、§17）。都成为 head 后回 `CommandResult`，Control Plane 据此把 `commit_done` 推进到 `request`。同一个 Sandbox 已有提交在进行时，Agent 等它结束后再为这个 `request` 提交一次；已经为不小于 `request` 的请求提交过的，直接回成功。Reconciler 在 `commit_done < commit_requested` 且 Sandbox 为 `ready` 时反复下发
-- `BuildSnapshot{version_id, sandbox_id, exec_id, dockerfile, base_digest?, contexts[{name, address}], secrets[{id, value}], limits, timeout, push_repository}`
+- `BuildTemplate{version_id, sandbox_id, exec_id, dockerfile, base_digest?, contexts[{name, address}], secrets[{id, value}], limits, timeout, push_repository}`（`ControlMessage` 的 oneof 字段 `build_template`，字段编号 10 不变）
 - `OpenTunnel{tunnel_id, target: agent_http | sandbox_port{sandbox_id, port}}`
 
 每条命令都带 `command_id`，并且是幂等的。`generation` 就是 fencing token：对于比当前代数旧的命令，Agent 一律拒绝。命令由 Reconciler 根据期望状态反复下发，所以单条命令丢了也没关系。
@@ -81,7 +81,7 @@ Volumes。Sandbox 的文件系统和卷都按 Generation 提交，流程相同�
 
 ## 构建
 
-`BuildSnapshot` 由 Reconciler 在构建准入、拿到 Allocation 之后下发。`sandbox_id` 是承载 Allocation 的 `kind=build` 行，`exec_id` 是构建 Exec，构建输出按普通 Exec 写进 Log Spool，经 `ExecOutput` 上送。`contexts` 是 Node 上只读挂载的卷 Generation（`runtime.md` §11）；`base_digest` 和 `push_repository` 都指向平台 registry，拉取和推送用 `HelloAck` 的 registry 凭据。`secrets` 的值与 `StartExec.secret_env` 一样，由 Control Plane 解密后下发。Agent 推送成功后发 `BuildObserved{digest, from_digests}`，失败发 `cause`。`CancelExec{exec_id}` 中止构建会话。执行细节见 `runtime.md` §12。
+`BuildTemplate` 由 Reconciler 在构建准入、拿到 Allocation 之后下发。`version_id` 是 TemplateVersion id，`sandbox_id` 是承载 Allocation 的 `kind=build` 行，`exec_id` 是构建 Exec，构建输出按普通 Exec 写进 Log Spool，经 `ExecOutput` 上送。`contexts` 是 Node 上只读挂载的卷 Generation（`runtime.md` §11）；`base_digest` 和 `push_repository` 都指向平台 registry，拉取和推送用 `HelloAck` 的 registry 凭据。`secrets` 的值与 `StartExec.secret_env` 一样，由 Control Plane 解密后下发。Agent 推送成功后发 `BuildObserved{digest, from_digests}`，失败发 `cause`。`CancelExec{exec_id}` 中止构建会话。执行细节见 `runtime.md` §12。
 
 ## ExecOutput：每个 Exec 一条
 

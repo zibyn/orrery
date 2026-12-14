@@ -5,7 +5,7 @@
 - **Workspace**：可变工作目录，永久绑定一个 Node，可以是持久的，也可以随 Sandbox 一起删除（临时 Workspace）。
 - **Sandbox**：短期隔离执行实例，挂载一个 Workspace 和若干只读 Resource，按 CPU、内存、GPU 分配。
 - **Exec**：持久执行意图。输出按序落盘，Node Agent 重启后可重新接上；另有可重连的 PTY。
-- **Snapshot**：可复用的环境模板，支持按 digest 导入和 BuildKit 构建。
+- **Template**：可复用的软件环境定义，支持按 digest 导入和 BuildKit 构建。
 - **Resource**：内容寻址的稳定产物，由 Workspace `publish` 或 CLI 上传产生。
 - **多用户与凭据**：API Token、Session、OIDC、User Quota、Secret 和审计记录。
 
@@ -36,13 +36,13 @@
 
 部署是 pull 式的：服务器从 release tag 取 `deploy/install.sh` 执行，GitHub 不持有服务器凭据。详见 [`docs/deploy.md`](docs/deploy.md)（前置条件、TLS、Node 注册、升级与回滚），所有配置项见 [`docs/spec/defaults.md`](docs/spec/defaults.md)。
 
-首次安装后还需要：配置平台 Snapshot、在 Polaris 里配好 Orrery（见 `docs/deploy.md`），用 `orrery-server user-token` 给第一个 admin 签 token、签发 Enrollment Packet 注册 Node。Node 只需要 root、systemd 和 cgroup v2：containerd、runc、buildkitd 和 runsc 都在 node 包里，见 [`docs/deploy.md`](docs/deploy.md)。
+首次安装后还需要：配置平台 Template、在 Polaris 里配好 Orrery（见 `docs/deploy.md`），用 `orrery-server user-token` 给第一个 admin 签 token、签发 Enrollment Packet 注册 Node。Node 只需要 root、systemd 和 cgroup v2：containerd、runc、buildkitd 和 runsc 都在 node 包里，见 [`docs/deploy.md`](docs/deploy.md)。
 
 ## 客户端
 
 ### Web 控制台
 
-与 API 同源，由 `orrery-server` 在 `/` 下提供；Sandbox 创建、终端、文件浏览、Snapshot、用户与节点管理都在这里。控制台支持中文和英文，可在侧栏、移动端顶栏或登录页切换；偏好存在浏览器本地（`PARAGLIDE_LOCALE`），不进入 URL。
+与 API 同源，由 `orrery-server` 在 `/` 下提供；Sandbox 创建、终端、文件浏览、Template、用户与节点管理都在这里。控制台支持中文和英文，可在侧栏、移动端顶栏或登录页切换；偏好存在浏览器本地（`PARAGLIDE_LOCALE`），不进入 URL。
 
 ### CLI
 
@@ -66,7 +66,7 @@ orrery sandbox bind <sandbox-id> <service-id>
 
 Sandbox Service 是连接依赖服务的推荐入口：应用先运行，之后再创建 Service、加入 ready Endpoint，消费者用 `sandbox bind` 授权并按服务名连接；解绑、移除 endpoint 或删除 Service 会按 (source, target) flush conntrack，已建立的连接也立即断开。授权由 Service Binding 编译出的内部 Access Edge 执行，没有用户面的 raw Link。
 
-`orrery` 还覆盖 Snapshot 导入/构建、Resource 上传/发布、Secret、token、用户和节点管理；`orrery` 无参数时打印全部命令。
+`orrery` 还覆盖 Template 导入/构建、Resource 上传/发布、Secret、token、用户和节点管理；`orrery` 无参数时打印全部命令。
 
 ### REST API
 

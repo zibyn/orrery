@@ -16,17 +16,17 @@ _Avoid_: Workspace, persistent Workspace, Drive, Resource
 An immutable committed state of a Sandbox's filesystem or of a Volume, kept in object storage. A Sandbox or Volume restores from its head Generation on any Node; what was written after it is lost with the Node.
 _Avoid_: checkpoint, backup, Snapshot
 
-**Snapshot**:
-An immutable, reusable software-environment template. It excludes what a Sandbox writes to its filesystem, Volumes, Secrets, and running processes.
-_Avoid_: Generation, process checkpoint
+**Template**:
+An immutable, reusable software-environment definition. It excludes what a Sandbox writes to its filesystem, Volumes, Secrets, and running processes.
+_Avoid_: Snapshot, Generation, process checkpoint
 
-**SnapshotVersion**:
-An immutable image of a Snapshot, built from a base and declared build inputs or imported by digest. Its inputs are traceable; rebuilding them is not promised to yield the same result.
-_Avoid_: Generation, running Sandbox
+**TemplateVersion**:
+An immutable image of a Template, built from a base and declared build inputs or imported by digest. Its inputs are traceable; rebuilding them is not promised to yield the same result.
+_Avoid_: SnapshotVersion, Generation, running Sandbox
 
-**Platform Snapshot**:
-A Snapshot given by deployment configuration and readable by every User. It is a recommended starting point for Sandboxes and builds, not a restriction.
-_Avoid_: platform base image, base layer, approved image
+**Platform Template**:
+A Template given by deployment configuration and readable by every User. It is a recommended starting point for Sandboxes and builds, not a restriction.
+_Avoid_: Platform Snapshot, platform base image, base layer, approved image
 
 ## Execution and infrastructure
 
@@ -273,9 +273,9 @@ The console's Chinese locale (`web/messages/zh.json`) uses these names for the t
 | Term | 中文 |
 | --- | --- |
 | Sandbox | 沙箱 |
-| Snapshot | 快照 (an environment template, never a Generation) |
-| SnapshotVersion | 快照版本 |
-| Platform Snapshot | 平台快照 |
+| Template | 模板 (an environment definition, never a Generation) |
+| TemplateVersion | 模板版本 |
+| Platform Template | 平台模板 |
 | Volume | 卷 |
 | Secret | 密钥 |
 | Node | 节点 |
