@@ -409,6 +409,17 @@ func (q *Queries) CountRunningExecs(ctx context.Context, sandboxID uuid.UUID) (i
 	return count, err
 }
 
+const countSandboxBindings = `-- name: CountSandboxBindings :one
+SELECT count(*)::bigint FROM sandbox_bindings WHERE sandbox_id = $1
+`
+
+func (q *Queries) CountSandboxBindings(ctx context.Context, sandboxID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSandboxBindings, sandboxID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxSnapshotReferences = `-- name: CountSandboxSnapshotReferences :one
 SELECT count(*)::bigint FROM sandboxes
 WHERE state <> 'deleted' AND (kind = 'user' OR state <> 'stopped')
@@ -431,6 +442,28 @@ SELECT count(*)::bigint FROM secrets WHERE owner_id = $1
 
 func (q *Queries) CountSecrets(ctx context.Context, ownerID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSecrets, ownerID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countServiceEndpoints = `-- name: CountServiceEndpoints :one
+SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1
+`
+
+func (q *Queries) CountServiceEndpoints(ctx context.Context, serviceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countServiceEndpoints, serviceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countServices = `-- name: CountServices :one
+SELECT count(*)::bigint FROM services WHERE owner_id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) CountServices(ctx context.Context, ownerID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countServices, ownerID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1033,6 +1066,26 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 	return i, err
 }
 
+const createSandboxBinding = `-- name: CreateSandboxBinding :one
+
+INSERT INTO sandbox_bindings (sandbox_id, service_id)
+VALUES ($1, $2)
+RETURNING sandbox_id, service_id
+`
+
+type CreateSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+// Bindings.
+func (q *Queries) CreateSandboxBinding(ctx context.Context, arg CreateSandboxBindingParams) (SandboxBinding, error) {
+	row := q.db.QueryRow(ctx, createSandboxBinding, arg.SandboxID, arg.ServiceID)
+	var i SandboxBinding
+	err := row.Scan(&i.SandboxID, &i.ServiceID)
+	return i, err
+}
+
 const createSandboxVolume = `-- name: CreateSandboxVolume :exec
 INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held, mode, generation_id)
 VALUES ($1, $2, $3, $4 = 'rw', $4, $5)
@@ -1055,6 +1108,67 @@ func (q *Queries) CreateSandboxVolume(ctx context.Context, arg CreateSandboxVolu
 		arg.GenerationID,
 	)
 	return err
+}
+
+const createService = `-- name: CreateService :one
+
+INSERT INTO services (id, owner_id, name, ports, allowed_consumers, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at
+`
+
+type CreateServiceParams struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	Name             string
+	Ports            []int32
+	AllowedConsumers []uuid.UUID
+	IdempotencyKey   *string
+}
+
+// Sandbox Services (api.md §3 "Sandbox Service").
+func (q *Queries) CreateService(ctx context.Context, arg CreateServiceParams) (Service, error) {
+	row := q.db.QueryRow(ctx, createService,
+		arg.ID,
+		arg.OwnerID,
+		arg.Name,
+		arg.Ports,
+		arg.AllowedConsumers,
+		arg.IdempotencyKey,
+	)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const createServiceEndpoint = `-- name: CreateServiceEndpoint :one
+
+INSERT INTO service_endpoints (service_id, sandbox_id)
+VALUES ($1, $2)
+RETURNING service_id, sandbox_id, ready
+`
+
+type CreateServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+// Endpoints.
+func (q *Queries) CreateServiceEndpoint(ctx context.Context, arg CreateServiceEndpointParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, createServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
+	return i, err
 }
 
 const createSnapshot = `-- name: CreateSnapshot :one
@@ -1459,6 +1573,23 @@ func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, err
 	return i, err
 }
 
+const deleteSandboxBinding = `-- name: DeleteSandboxBinding :execrows
+DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2
+`
+
+type DeleteSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+func (q *Queries) DeleteSandboxBinding(ctx context.Context, arg DeleteSandboxBindingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSandboxBinding, arg.SandboxID, arg.ServiceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSecret = `-- name: DeleteSecret :one
 DELETE FROM secrets WHERE owner_id = $1 AND name = $2 RETURNING id, owner_id, name, ciphertext, key_id, size, created_at, updated_at
 `
@@ -1482,6 +1613,41 @@ func (q *Queries) DeleteSecret(ctx context.Context, arg DeleteSecretParams) (Sec
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteServiceBindings = `-- name: DeleteServiceBindings :exec
+DELETE FROM sandbox_bindings WHERE service_id = $1
+`
+
+func (q *Queries) DeleteServiceBindings(ctx context.Context, serviceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteServiceBindings, serviceID)
+	return err
+}
+
+const deleteServiceEndpoint = `-- name: DeleteServiceEndpoint :execrows
+DELETE FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2
+`
+
+type DeleteServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+func (q *Queries) DeleteServiceEndpoint(ctx context.Context, arg DeleteServiceEndpointParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteServiceEndpoints = `-- name: DeleteServiceEndpoints :exec
+DELETE FROM service_endpoints WHERE service_id = $1
+`
+
+func (q *Queries) DeleteServiceEndpoints(ctx context.Context, serviceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteServiceEndpoints, serviceID)
+	return err
 }
 
 const deleteSessionsBySid = `-- name: DeleteSessionsBySid :many
@@ -2262,6 +2428,22 @@ func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error)
 	return i, err
 }
 
+const getSandboxBinding = `-- name: GetSandboxBinding :one
+SELECT sandbox_id, service_id FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2
+`
+
+type GetSandboxBindingParams struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+}
+
+func (q *Queries) GetSandboxBinding(ctx context.Context, arg GetSandboxBindingParams) (SandboxBinding, error) {
+	row := q.db.QueryRow(ctx, getSandboxBinding, arg.SandboxID, arg.ServiceID)
+	var i SandboxBinding
+	err := row.Scan(&i.SandboxID, &i.ServiceID)
+	return i, err
+}
+
 const getSandboxByIdempotencyKey = `-- name: GetSandboxByIdempotencyKey :one
 SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
 WHERE owner_id = $1 AND kind = 'user' AND idempotency_key = $2 AND state <> 'deleted'
@@ -2390,6 +2572,70 @@ func (q *Queries) GetSecretByName(ctx context.Context, arg GetSecretByNameParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getService = `-- name: GetService :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) GetService(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, getService, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getServiceByIdempotencyKey = `-- name: GetServiceByIdempotencyKey :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services
+WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
+`
+
+type GetServiceByIdempotencyKeyParams struct {
+	OwnerID        uuid.UUID
+	IdempotencyKey *string
+}
+
+func (q *Queries) GetServiceByIdempotencyKey(ctx context.Context, arg GetServiceByIdempotencyKeyParams) (Service, error) {
+	row := q.db.QueryRow(ctx, getServiceByIdempotencyKey, arg.OwnerID, arg.IdempotencyKey)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getServiceEndpoint = `-- name: GetServiceEndpoint :one
+SELECT service_id, sandbox_id, ready FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2
+`
+
+type GetServiceEndpointParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+func (q *Queries) GetServiceEndpoint(ctx context.Context, arg GetServiceEndpointParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, getServiceEndpoint, arg.ServiceID, arg.SandboxID)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
 	return i, err
 }
 
@@ -3950,6 +4196,57 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 	return items, nil
 }
 
+const listSandboxBindings = `-- name: ListSandboxBindings :many
+SELECT b.sandbox_id, b.service_id, s.name, s.ports
+FROM sandbox_bindings b
+JOIN services s ON s.id = b.service_id
+WHERE b.sandbox_id = $1
+  AND s.deleted_at IS NULL
+  AND ($2::uuid IS NULL OR b.service_id > $2)
+ORDER BY b.service_id
+LIMIT $3
+`
+
+type ListSandboxBindingsParams struct {
+	SandboxID uuid.UUID
+	After     *uuid.UUID
+	Limit     int32
+}
+
+type ListSandboxBindingsRow struct {
+	SandboxID uuid.UUID
+	ServiceID uuid.UUID
+	Name      string
+	Ports     []int32
+}
+
+// ListSandboxBindings joins the Service so the response names what the
+// Binding authorises.
+func (q *Queries) ListSandboxBindings(ctx context.Context, arg ListSandboxBindingsParams) ([]ListSandboxBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSandboxBindings, arg.SandboxID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBindingsRow{}
+	for rows.Next() {
+		var i ListSandboxBindingsRow
+		if err := rows.Scan(
+			&i.SandboxID,
+			&i.ServiceID,
+			&i.Name,
+			&i.Ports,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxGPUs = `-- name: ListSandboxGPUs :many
 SELECT gpu_uuid FROM gpu_allocations WHERE sandbox_id = $1 ORDER BY gpu_uuid
 `
@@ -4226,6 +4523,95 @@ func (q *Queries) ListSecrets(ctx context.Context, arg ListSecretsParams) ([]Sec
 			&i.Size,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceEndpoints = `-- name: ListServiceEndpoints :many
+SELECT e.service_id, e.sandbox_id, e.ready, s.state AS state, COALESCE(s.address, '')::text AS address
+FROM service_endpoints e
+JOIN sandboxes s ON s.id = e.sandbox_id
+WHERE e.service_id = $1
+ORDER BY e.sandbox_id
+`
+
+type ListServiceEndpointsRow struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+	Ready     bool
+	State     string
+	Address   string
+}
+
+// ListServiceEndpoints carries the Sandbox's current state and address for
+// the Service response (api.md §3).
+func (q *Queries) ListServiceEndpoints(ctx context.Context, serviceID uuid.UUID) ([]ListServiceEndpointsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceEndpoints, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListServiceEndpointsRow{}
+	for rows.Next() {
+		var i ListServiceEndpointsRow
+		if err := rows.Scan(
+			&i.ServiceID,
+			&i.SandboxID,
+			&i.Ready,
+			&i.State,
+			&i.Address,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServices = `-- name: ListServices :many
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services
+WHERE owner_id = $1
+  AND deleted_at IS NULL
+  AND ($2::uuid IS NULL OR id > $2)
+ORDER BY id
+LIMIT $3
+`
+
+type ListServicesParams struct {
+	OwnerID uuid.UUID
+	After   *uuid.UUID
+	Limit   int32
+}
+
+func (q *Queries) ListServices(ctx context.Context, arg ListServicesParams) ([]Service, error) {
+	rows, err := q.db.Query(ctx, listServices, arg.OwnerID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Service{}
+	for rows.Next() {
+		var i Service
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Ports,
+			&i.AllowedConsumers,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -4720,6 +5106,29 @@ func (q *Queries) LockSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 	return items, nil
 }
 
+const lockService = `-- name: LockService :one
+SELECT id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at FROM services WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+// LockService serializes Endpoint creation so two requests cannot both pass
+// the per-Service Endpoint limit.
+func (q *Queries) LockService(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, lockService, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const lockSnapshot = `-- name: LockSnapshot :one
 SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots WHERE id = $1 FOR UPDATE
 `
@@ -4937,6 +5346,31 @@ func (q *Queries) MarkSandboxStopped(ctx context.Context, arg MarkSandboxStopped
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markServiceDeleted = `-- name: MarkServiceDeleted :one
+UPDATE services SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING id, owner_id, name, ports, allowed_consumers, idempotency_key, created_at, updated_at, deleted_at
+`
+
+// MarkServiceDeleted tombstones the Service and frees its name at once; the
+// handler removes its Endpoint and Binding rows in the same transaction.
+func (q *Queries) MarkServiceDeleted(ctx context.Context, id uuid.UUID) (Service, error) {
+	row := q.db.QueryRow(ctx, markServiceDeleted, id)
+	var i Service
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Ports,
+		&i.AllowedConsumers,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const markSnapshotVersionFailed = `-- name: MarkSnapshotVersionFailed :one
@@ -5717,6 +6151,25 @@ func (q *Queries) SetSandboxStopping(ctx context.Context, id uuid.UUID) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setServiceEndpointReady = `-- name: SetServiceEndpointReady :one
+UPDATE service_endpoints SET ready = $3
+WHERE service_id = $1 AND sandbox_id = $2
+RETURNING service_id, sandbox_id, ready
+`
+
+type SetServiceEndpointReadyParams struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+	Ready     bool
+}
+
+func (q *Queries) SetServiceEndpointReady(ctx context.Context, arg SetServiceEndpointReadyParams) (ServiceEndpoint, error) {
+	row := q.db.QueryRow(ctx, setServiceEndpointReady, arg.ServiceID, arg.SandboxID, arg.Ready)
+	var i ServiceEndpoint
+	err := row.Scan(&i.ServiceID, &i.SandboxID, &i.Ready)
+	return i, err
 }
 
 const setSnapshotCurrentVersion = `-- name: SetSnapshotCurrentVersion :one

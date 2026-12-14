@@ -160,6 +160,21 @@ func responsesFor(rt route) map[string]any {
 	case "createVolumeUpload":
 		responses["413"] = problemResponse("payload_too_large")
 		responses["503"] = problemResponse("unavailable")
+	case "createService":
+		// An Idempotency-Key replay returns the existing Service.
+		responses["200"] = map[string]any{
+			"description": "The Service created by an earlier request with the same Idempotency-Key",
+			"content":     map[string]any{"application/json": map[string]any{"schema": schemaRef(rt.Response)}},
+		}
+		responses["422"] = problemResponse("unsupported")
+		responses["429"] = problemResponse("quota_exceeded")
+	case "createServiceEndpoint", "createSandboxBinding":
+		// The natural key makes a repeat return the existing row.
+		responses["200"] = map[string]any{
+			"description": "The existing Endpoint or Binding; creation is idempotent on its natural key",
+			"content":     map[string]any{"application/json": map[string]any{"schema": schemaRef(rt.Response)}},
+		}
+		responses["422"] = problemResponse("unsupported")
 	case "commitVolumeUpload", "getVolumeManifest", "createVolumeDownloads":
 		responses["503"] = problemResponse("unavailable")
 	}
@@ -580,6 +595,84 @@ func schemas() map[string]any {
 			"required": []string{"sha256"},
 			"properties": map[string]any{
 				"sha256": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Object digests: a small file's sha256, or one 4 MiB block of a large file."},
+			},
+		},
+		"ServiceEndpoint": map[string]any{
+			"type":     "object",
+			"required": []string{"sandbox_id", "state", "address", "ready"},
+			"properties": map[string]any{
+				"sandbox_id": map[string]any{"type": "string", "format": "uuid"},
+				"state":      map[string]any{"type": "string", "enum": sandboxStateNames, "description": "The Sandbox's current state."},
+				"address":    map[string]any{"type": "string", "description": "The Sandbox's current IPv4 address; empty while it is not running."},
+				"ready":      map[string]any{"type": "boolean", "description": "Only a ready Endpoint enters DNS and the Access Edge."},
+			},
+		},
+		"Service": map[string]any{
+			"type":        "object",
+			"description": "A stable owner-scoped service name and port set; it owns no Sandbox.",
+			"required":    []string{"id", "name", "ports", "allowed_consumers", "endpoints"},
+			"properties": map[string]any{
+				"id":                map[string]any{"type": "string", "format": "uuid"},
+				"name":              map[string]any{"type": "string", "description": "An RFC 1123 label, unique among the owner's undeleted Services and fixed at creation."},
+				"ports":             map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "description": "Non-empty and fixed at creation; the whole authorisation a Binding grants."},
+				"allowed_consumers": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "When non-empty, only these same-owner Sandboxes may Bind; empty allows any same-owner Sandbox."},
+				"endpoints":         map[string]any{"type": "array", "items": schemaRef("ServiceEndpoint")},
+			},
+		},
+		"ServiceList": map[string]any{
+			"type":     "object",
+			"required": []string{"items", "next_cursor"},
+			"properties": map[string]any{
+				"items":       map[string]any{"type": "array", "items": schemaRef("Service")},
+				"next_cursor": nullableString,
+			},
+		},
+		"CreateServiceRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"name", "ports"},
+			"properties": map[string]any{
+				"name":              map[string]any{"type": "string", "description": "An RFC 1123 label, at most 63 characters."},
+				"ports":             map[string]any{"type": "array", "maxItems": maxServicePorts, "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}},
+				"allowed_consumers": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "Optional same-owner Sandbox ids; empty allows any same-owner Sandbox."},
+			},
+		},
+		"CreateServiceEndpointRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"sandbox_id"},
+			"properties": map[string]any{
+				"sandbox_id": map[string]any{"type": "string", "format": "uuid", "description": "A same-owner, non-local Sandbox."},
+			},
+		},
+		"UpdateServiceEndpointRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"ready"},
+			"properties": map[string]any{
+				"ready": map[string]any{"type": "boolean", "description": "Setting it true requires the Sandbox to be ready, else 409 conflict."},
+			},
+		},
+		"SandboxBinding": map[string]any{
+			"type":     "object",
+			"required": []string{"sandbox_id", "service_id", "service_name", "ports"},
+			"properties": map[string]any{
+				"sandbox_id":   map[string]any{"type": "string", "format": "uuid"},
+				"service_id":   map[string]any{"type": "string", "format": "uuid"},
+				"service_name": map[string]any{"type": "string"},
+				"ports":        map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "description": "The Service's ports: a Binding stores no ports."},
+			},
+		},
+		"SandboxBindingList": map[string]any{
+			"type":     "object",
+			"required": []string{"items", "next_cursor"},
+			"properties": map[string]any{
+				"items":       map[string]any{"type": "array", "items": schemaRef("SandboxBinding")},
+				"next_cursor": nullableString,
+			},
+		},
+		"CreateSandboxBindingRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"service"},
+			"properties": map[string]any{
+				"service": map[string]any{"type": "string", "format": "uuid", "description": "The same-owner Service to bind. The Service's ports are the whole grant."},
 			},
 		},
 		"SandboxVolume": map[string]any{

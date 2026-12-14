@@ -1374,6 +1374,107 @@ FOR SHARE OF v;
 
 
 
+-- Sandbox Services (api.md §3 "Sandbox Service").
+
+-- name: CreateService :one
+INSERT INTO services (id, owner_id, name, ports, allowed_consumers, idempotency_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: GetService :one
+SELECT * FROM services WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: GetServiceByIdempotencyKey :one
+SELECT * FROM services
+WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
+
+-- LockService serializes Endpoint creation so two requests cannot both pass
+-- the per-Service Endpoint limit.
+-- name: LockService :one
+SELECT * FROM services WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
+
+-- name: ListServices :many
+SELECT * FROM services
+WHERE owner_id = sqlc.arg('owner_id')
+  AND deleted_at IS NULL
+  AND (sqlc.narg('after')::uuid IS NULL OR id > sqlc.narg('after'))
+ORDER BY id
+LIMIT sqlc.arg('limit');
+
+-- name: CountServices :one
+SELECT count(*)::bigint FROM services WHERE owner_id = $1 AND deleted_at IS NULL;
+
+-- MarkServiceDeleted tombstones the Service and frees its name at once; the
+-- handler removes its Endpoint and Binding rows in the same transaction.
+-- name: MarkServiceDeleted :one
+UPDATE services SET deleted_at = now(), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING *;
+
+-- name: DeleteServiceEndpoints :exec
+DELETE FROM service_endpoints WHERE service_id = $1;
+
+-- name: DeleteServiceBindings :exec
+DELETE FROM sandbox_bindings WHERE service_id = $1;
+
+-- Endpoints.
+
+-- name: CreateServiceEndpoint :one
+INSERT INTO service_endpoints (service_id, sandbox_id)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: GetServiceEndpoint :one
+SELECT * FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2;
+
+-- ListServiceEndpoints carries the Sandbox's current state and address for
+-- the Service response (api.md §3).
+-- name: ListServiceEndpoints :many
+SELECT e.service_id, e.sandbox_id, e.ready, s.state AS state, COALESCE(s.address, '')::text AS address
+FROM service_endpoints e
+JOIN sandboxes s ON s.id = e.sandbox_id
+WHERE e.service_id = $1
+ORDER BY e.sandbox_id;
+
+-- name: CountServiceEndpoints :one
+SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1;
+
+-- name: SetServiceEndpointReady :one
+UPDATE service_endpoints SET ready = $3
+WHERE service_id = $1 AND sandbox_id = $2
+RETURNING *;
+
+-- name: DeleteServiceEndpoint :execrows
+DELETE FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2;
+
+-- Bindings.
+
+-- name: CreateSandboxBinding :one
+INSERT INTO sandbox_bindings (sandbox_id, service_id)
+VALUES ($1, $2)
+RETURNING *;
+
+-- name: GetSandboxBinding :one
+SELECT * FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
+
+-- ListSandboxBindings joins the Service so the response names what the
+-- Binding authorises.
+-- name: ListSandboxBindings :many
+SELECT b.sandbox_id, b.service_id, s.name, s.ports
+FROM sandbox_bindings b
+JOIN services s ON s.id = b.service_id
+WHERE b.sandbox_id = sqlc.arg('sandbox_id')
+  AND s.deleted_at IS NULL
+  AND (sqlc.narg('after')::uuid IS NULL OR b.service_id > sqlc.narg('after'))
+ORDER BY b.service_id
+LIMIT sqlc.arg('limit');
+
+-- name: CountSandboxBindings :one
+SELECT count(*)::bigint FROM sandbox_bindings WHERE sandbox_id = $1;
+
+-- name: DeleteSandboxBinding :execrows
+DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
+
 -- Legacy directories (#279, migration 000035): Node-local directories from
 -- before Volumes that their Node merges at the Sandbox's next Create there.
 
