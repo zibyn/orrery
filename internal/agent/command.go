@@ -123,7 +123,6 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				memory:      cmd.Limits.GetMemory(),
 				disk:        cmd.Limits.GetDisk(),
 				gpuUUIDs:    cmd.GpuUuids,
-				resources:   resourceMounts(cmd.Resources),
 				volumes:     volumeMounts(cmd.Volumes),
 				egress:      egressModeOf(cmd.Egress),
 				linkTarget:  cmd.LinkTarget,
@@ -199,20 +198,6 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 		}
 		go c.run("exec:"+cmd.ExecId, cmd.CommandId, noGenerationFence, func() error {
 			return c.rt.cancelExec(c.ctx, sandboxID, execID)
-		})
-	case *nodev1.ControlMessage_PublishSandbox:
-		cmd := m.PublishSandbox
-		if _, err := uuid.Parse(cmd.VersionId); err != nil {
-			c.result(cmd.CommandId, "invalid version id")
-			return
-		}
-		sandboxID, err := uuid.Parse(cmd.SandboxId)
-		if err != nil {
-			c.result(cmd.CommandId, "invalid sandbox id")
-			return
-		}
-		go c.run("publish:"+cmd.VersionId, cmd.CommandId, noGenerationFence, func() error {
-			return c.rt.publishSandbox(c.ctx, sandboxID, cmd)
 		})
 	case *nodev1.ControlMessage_BuildSnapshot:
 		cmd := m.BuildSnapshot
@@ -331,15 +316,6 @@ func commandFailed(commandID string, err error) {
 	if err != nil {
 		slog.Warn("command failed", "command_id", commandID, "error", err)
 	}
-}
-
-// resourceMounts copies the wire form into the adapter's mount table.
-func resourceMounts(in []*nodev1.ResourceMount) []resourceMount {
-	mounts := make([]resourceMount, 0, len(in))
-	for _, mount := range in {
-		mounts = append(mounts, resourceMount{address: mount.GetAddress(), mount: mount.GetMount()})
-	}
-	return mounts
 }
 
 // observeSandbox reports a phase; `running` carries the address recorded at

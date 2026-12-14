@@ -27,26 +27,6 @@ const purgeLockID = 724002
 // is skipped and a later tick retries it.
 var errPurgeLocked = errors.New("purge: another replica holds the lock")
 
-// resourceVersionRetention is the decision input for ResourceVersion expiry
-// a version lives while it is current or a Sandbox still names
-// it, and a pending publish is in flight rather than stale.
-type resourceVersionRetention struct {
-	State      string
-	CreatedAt  time.Time
-	Current    bool
-	Referenced bool
-}
-
-// resourceVersionExpired reports whether a version has outlived the deployment
-// TTL with no reason to stay. A zero TTL keeps versions forever (defaults.md:
-// purge configuration 0 means "do not delete").
-func resourceVersionExpired(now time.Time, ttl time.Duration, r resourceVersionRetention) bool {
-	if ttl <= 0 || r.Current || r.Referenced || r.State == "pending" {
-		return false
-	}
-	return r.CreatedAt.Before(now.Add(-ttl))
-}
-
 // casObjectKey is the owner-scoped CAS address. References must be
 // matched per owner: knowing a hash must not protect another owner's object.
 type casObjectKey struct {
@@ -104,8 +84,6 @@ func (s *Server) purgeExpiredRows(ctx context.Context) {
 			{"Volume idempotency keys", func() error { return q.PurgeVolumeIdempotencyKeys(ctx) }},
 			{"expired Volume uploads", func() error { _, err := q.DeleteExpiredVolumeUploads(ctx); return err }},
 			{"Snapshot idempotency keys", func() error { return q.PurgeSnapshotIdempotencyKeys(ctx) }},
-			{"Resource idempotency keys", func() error { return q.PurgeResourceIdempotencyKeys(ctx) }},
-			{"ResourceVersion idempotency keys", func() error { return q.PurgeResourceVersionIdempotencyKeys(ctx) }},
 			{"Enrollment Packets", func() error { return q.PurgeEnrollmentPackets(ctx) }},
 			{"expired tokens", func() error { return q.PurgeExpiredTokens(ctx) }},
 			{"CLI logins", func() error { return q.PurgeCLILogins(ctx) }},
@@ -147,12 +125,8 @@ func (s *Server) purgeGC(ctx context.Context, now time.Time) {
 		what string
 		run  func(context.Context) error
 	}{
-		{"release deleted Sandbox references", s.purgeDeletedSandboxResources},
-		{"expire uploads", s.purgeExpiredUploads},
-		{"ResourceVersions", func(ctx context.Context) error { return s.purgeResourceVersions(ctx, now) }},
 		{"Generations", s.purgeGenerations},
 		{"CAS objects", func(ctx context.Context) error { return s.purgeCASObjects(ctx, now) }},
-		{"Resource tombstones", s.purgeResourceTombstones},
 		{"SnapshotVersion tombstones", s.purgeSnapshotVersionTombstones},
 		{"Snapshot tombstones", s.purgeSnapshotTombstones},
 	}
@@ -209,92 +183,6 @@ func deleteObjectsThenRows[T any](ctx context.Context, items []T,
 	return deleteRows(ctx)
 }
 
-// purgeDeletedSandboxResources releases the Resource references of deleted
-// Sandboxes. Their sandbox_resources rows outlive the Sandbox, and the
-// resource_versions delete below hits the RESTRICT foreign key until they go.
-func (s *Server) purgeDeletedSandboxResources(ctx context.Context) error {
-	return s.purgeTx(ctx, func(q *store.Queries) error {
-		_, err := q.DeleteDeletedSandboxResources(ctx)
-		return err
-	})
-}
-
-func (s *Server) purgeExpiredUploads(ctx context.Context) error {
-	return s.purgeTx(ctx, func(q *store.Queries) error {
-		_, err := q.DeleteExpiredUploads(ctx)
-		return err
-	})
-}
-
-// purgeResourceVersions expires non-current versions with no Sandbox
-// reference. The manifests go before the rows; a retry after a partial
-// failure re-deletes objects that are already gone, which is a no-op.
-func (s *Server) purgeResourceVersions(ctx context.Context, now time.Time) error {
-	if s.cfg.ResourceVersionTTL <= 0 || s.objects == nil {
-		return nil
-	}
-	cutoff := pgtype.Timestamptz{Time: now.Add(-s.cfg.ResourceVersionTTL), Valid: true}
-	for {
-		rows, err := s.q.ListExpiredResourceVersions(ctx, store.ListExpiredResourceVersionsParams{
-			Cutoff: cutoff, Limit: gcBatch,
-		})
-		if err != nil {
-			return fmt.Errorf("list expired ResourceVersions: %w", err)
-		}
-		expired := make([]store.ListExpiredResourceVersionsRow, 0, len(rows))
-		for _, row := range rows {
-			if resourceVersionExpired(now, s.cfg.ResourceVersionTTL, resourceVersionRetention{
-				State: row.State, CreatedAt: row.CreatedAt.Time, Current: row.Current,
-			}) {
-				expired = append(expired, row)
-			}
-		}
-		if len(expired) == 0 {
-			return nil
-		}
-		err = deleteObjectsThenRows(ctx, expired,
-			func(ctx context.Context, row store.ListExpiredResourceVersionsRow) error {
-				if row.Address == nil {
-					return nil
-				}
-				// Manifests are content-addressed: an identical version that
-				// is still alive keeps the object.
-				others, err := s.q.CountResourceManifestReferences(ctx, store.CountResourceManifestReferencesParams{
-					OwnerID: row.OwnerID, Address: row.Address, ID: row.ID,
-				})
-				if err != nil {
-					return fmt.Errorf("count manifest references: %w", err)
-				}
-				if others > 0 {
-					return nil
-				}
-				if err := s.objects.DeleteManifest(ctx, row.OwnerID.String(), *row.Address); err != nil {
-					return fmt.Errorf("delete ResourceVersion manifest: %w", err)
-				}
-				return nil
-			},
-			func(ctx context.Context) error {
-				return s.purgeTx(ctx, func(q *store.Queries) error {
-					for _, row := range expired {
-						if err := q.DeleteResourceVersionObjects(ctx, row.ID); err != nil {
-							return fmt.Errorf("delete ResourceVersion objects: %w", err)
-						}
-						if err := q.DeleteResourceVersion(ctx, row.ID); err != nil {
-							return fmt.Errorf("delete ResourceVersion: %w", err)
-						}
-					}
-					return nil
-				})
-			})
-		if err != nil {
-			return err
-		}
-		if len(rows) < gcBatch {
-			return nil
-		}
-	}
-}
-
 // purgeCASObjects removes unreferenced objects past the grace window, object
 // first and then the row. The owner-scoped reference query is what
 // keeps one owner's version from protecting another owner's identical hash.
@@ -346,94 +234,6 @@ func (s *Server) purgeCASObjects(ctx context.Context, now time.Time) error {
 			return nil
 		}
 	}
-}
-
-// purgeResourceTombstones physically removes a deleted Resource's versions
-// once no Sandbox references them, then the row. Versions that are still
-// referenced stay (schema.md: the reference retains them).
-func (s *Server) purgeResourceTombstones(ctx context.Context) error {
-	if s.objects == nil {
-		return nil
-	}
-	resources, err := s.q.ListDeletedResources(ctx, gcBatch)
-	if err != nil {
-		return fmt.Errorf("list deleted Resources: %w", err)
-	}
-	for _, resource := range resources {
-		if err := s.purgeResourceTombstone(ctx, resource.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Server) purgeResourceTombstone(ctx context.Context, resourceID uuid.UUID) error {
-	versions, err := s.q.ListResourceVersionsForCleanup(ctx, store.ListResourceVersionsForCleanupParams{
-		ResourceID: resourceID, Limit: gcBatch,
-	})
-	if err != nil {
-		return fmt.Errorf("list Resource versions for cleanup: %w", err)
-	}
-	err = deleteObjectsThenRows(ctx, versions,
-		func(ctx context.Context, version store.ListResourceVersionsForCleanupRow) error {
-			if version.Address == nil {
-				return nil
-			}
-			others, err := s.q.CountResourceManifestReferences(ctx, store.CountResourceManifestReferencesParams{
-				OwnerID: version.OwnerID, Address: version.Address, ID: version.ID,
-			})
-			if err != nil {
-				return fmt.Errorf("count tombstoned manifest references: %w", err)
-			}
-			if others > 0 {
-				return nil
-			}
-			if err := s.objects.DeleteManifest(ctx, version.OwnerID.String(), *version.Address); err != nil {
-				return fmt.Errorf("delete tombstoned manifest: %w", err)
-			}
-			return nil
-		},
-		func(ctx context.Context) error {
-			return s.purgeTx(ctx, func(q *store.Queries) error {
-				// Resource-level tombstone: the current pointer no longer
-				// retains anything once the Resource is gone.
-				if err := q.ClearResourceCurrent(ctx, resourceID); err != nil {
-					return fmt.Errorf("clear Resource current: %w", err)
-				}
-				for _, version := range versions {
-					if err := q.DeleteResourceVersionObjects(ctx, version.ID); err != nil {
-						return fmt.Errorf("delete tombstoned version objects: %w", err)
-					}
-					if err := q.DeleteResourceVersion(ctx, version.ID); err != nil {
-						return fmt.Errorf("delete tombstoned version: %w", err)
-					}
-				}
-				return nil
-			})
-		})
-	if err != nil {
-		return err
-	}
-	remaining, err := s.q.CountResourceVersions(ctx, resourceID)
-	if err != nil {
-		return fmt.Errorf("count Resource versions: %w", err)
-	}
-	if remaining > 0 {
-		return nil
-	}
-	uploads, err := s.q.CountResourceUploads(ctx, resourceID)
-	if err != nil {
-		return fmt.Errorf("count Resource uploads: %w", err)
-	}
-	if uploads > 0 {
-		return nil // expired uploads are removed by the sweep above
-	}
-	return s.purgeTx(ctx, func(q *store.Queries) error {
-		if err := q.DeleteDeletedResource(ctx, resourceID); err != nil {
-			return fmt.Errorf("delete Resource row: %w", err)
-		}
-		return nil
-	})
 }
 
 // snapshotVersionCleanable reports whether a tombstoned Snapshot's version may

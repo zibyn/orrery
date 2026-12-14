@@ -65,40 +65,6 @@ func TestDeleteObjectsThenRows(t *testing.T) {
 	})
 }
 
-func TestResourceVersionExpired(t *testing.T) {
-	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
-	ttl := 30 * 24 * time.Hour
-	old := now.Add(-31 * 24 * time.Hour)
-	fresh := now.Add(-29 * 24 * time.Hour)
-	cases := []struct {
-		name       string
-		state      string
-		createdAt  time.Time
-		current    bool
-		referenced bool
-		ttl        time.Duration
-		want       bool
-	}{
-		{"non-current unreferenced past the TTL", "ready", old, false, false, ttl, true},
-		{"the current version never expires", "ready", old, true, false, ttl, false},
-		{"a Sandbox reference retains the version", "ready", old, false, true, ttl, false},
-		{"a fresh version survives", "ready", fresh, false, false, ttl, false},
-		{"a pending publish is in flight", "pending", old, false, false, ttl, false},
-		{"an unavailable version still expires", "unavailable", old, false, false, ttl, true},
-		{"a zero TTL disables expiry", "ready", old, false, false, 0, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := resourceVersionExpired(now, c.ttl, resourceVersionRetention{
-				State: c.state, CreatedAt: c.createdAt, Current: c.current, Referenced: c.referenced,
-			})
-			if got != c.want {
-				t.Fatalf("expired = %v, want %v", got, c.want)
-			}
-		})
-	}
-}
-
 func TestSnapshotVersionCleanable(t *testing.T) {
 	// A Snapshot deleted mid-build keeps its building version so the build
 	// sweep can still release the Sandbox and Allocation; terminal

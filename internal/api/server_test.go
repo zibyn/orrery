@@ -47,6 +47,38 @@ func TestUnknownEndpointsReturnProblemJSON(t *testing.T) {
 	}
 }
 
+// Resource and publish endpoints are gone; Volumes are the only persistent
+// data plane (ticket 05).
+func TestResourceEndpointsRemoved(t *testing.T) {
+	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h := s.Handler()
+	const id = "0197a6c0-0000-7000-8000-000000000000"
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/resources"},
+		{http.MethodGet, "/api/v1/resources"},
+		{http.MethodGet, "/api/v1/resources/" + id},
+		{http.MethodDelete, "/api/v1/resources/" + id},
+		{http.MethodPost, "/api/v1/resources/" + id + "/uploads"},
+		{http.MethodPost, "/api/v1/resources/" + id + "/versions"},
+		{http.MethodGet, "/api/v1/resources/" + id + "/versions"},
+		{http.MethodGet, "/api/v1/resources/" + id + "/versions/" + id},
+		{http.MethodGet, "/api/v1/resources/" + id + "/versions/" + id + "/manifest"},
+		{http.MethodPost, "/api/v1/resources/" + id + "/versions/" + id + "/downloads"},
+		{http.MethodPut, "/api/v1/resources/" + id + "/current"},
+		{http.MethodPost, "/api/v1/volumes/" + id + "/publish"},
+		{http.MethodPost, "/api/v1/sandboxes/" + id + "/publish"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s = %d, want 404", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
 // Every $ref in the document names a schema it defines.
 func TestOpenAPIRefsResolve(t *testing.T) {
 	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil))}

@@ -41,9 +41,6 @@ type Config struct {
 	ExecLogRetention time.Duration
 	// AuditRetention keeps Audit Records this long (defaults.md, 0 = forever).
 	AuditRetention time.Duration
-	// ResourceVersionTTL expires a non-current, unreferenced ResourceVersion
-	// this long after creation (defaults.md, 30 days; 0 keeps it forever).
-	ResourceVersionTTL time.Duration
 	// CASGrace keeps an unreferenced CAS object this long after upload
 	// (defaults.md, 24 hours; 0 disables the sweep).
 	CASGrace time.Duration
@@ -212,9 +209,6 @@ func ConfigFromEnv() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.AuditRetention, err = envRetention("ORRERY_AUDIT_RETENTION", 0); err != nil {
-		return Config{}, err
-	}
-	if cfg.ResourceVersionTTL, err = envRetention("ORRERY_RESOURCE_VERSION_TTL", 30*24*time.Hour); err != nil {
 		return Config{}, err
 	}
 	if cfg.CASGrace, err = envRetention("ORRERY_CAS_GRACE", 24*time.Hour); err != nil {

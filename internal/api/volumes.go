@@ -251,7 +251,7 @@ func mountPathProblem(p string) string {
 	if p == "/" {
 		return "volumes[].path cannot be /"
 	}
-	for _, reserved := range []string{"/resources", "/.orrery", "/proc", "/sys", "/dev"} {
+	for _, reserved := range []string{"/.orrery", "/proc", "/sys", "/dev"} {
 		if pathWithin(p, reserved) {
 			return "volumes[].path cannot lie under " + reserved
 		}

@@ -135,10 +135,10 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 		return "", nil
 	}
 	if r.volumes == nil {
-		return "resource_fetch_failed", errors.New("orrery-resourcefs is not configured")
+		return "volume_fetch_failed", errors.New("orrery-resourcefs is not configured")
 	}
 	for _, v := range volumes {
-		if _, err := uuid.Parse(v.ID); err != nil || !validResourceMount(v.Name) {
+		if _, err := uuid.Parse(v.ID); err != nil || !validVolumeName(v.Name) {
 			return "runtime_create_failed", fmt.Errorf("invalid Volume %q (%q)", v.ID, v.Name)
 		}
 		if !validVolumeMode(v.Mode) {
@@ -181,19 +181,19 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 	for _, v := range volumes {
 		var target string
 		if v.readOnly() {
-			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+			err := retryVolumeFetch(ctx, volumeFetchBackoff, func() error {
 				return r.volumes.MountGeneration(ctx, v.Head)
 			})
 			if err != nil {
-				return "resource_fetch_failed", fmt.Errorf("mount Volume %s Generation %s: %w", v.ID, v.Head, err)
+				return "volume_fetch_failed", fmt.Errorf("mount Volume %s Generation %s: %w", v.ID, v.Head, err)
 			}
 			target = volumeGenerationPath(r.dataRoot, v.Head)
 		} else {
-			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+			err := retryVolumeFetch(ctx, volumeFetchBackoff, func() error {
 				return r.volumes.MountVolume(ctx, v.ID, v.Head)
 			})
 			if err != nil {
-				return "resource_fetch_failed", fmt.Errorf("mount Volume %s: %w", v.ID, err)
+				return "volume_fetch_failed", fmt.Errorf("mount Volume %s: %w", v.ID, err)
 			}
 			target = volumeDaemonPath(r.dataRoot, v.ID)
 		}
@@ -230,7 +230,7 @@ func (r *Runtime) mountBuildContextGenerations(ctx context.Context, id uuid.UUID
 		r.unmountUnusedGeneration(ctx, generation)
 	}
 	for _, generation := range generations {
-		err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+		err := retryVolumeFetch(ctx, volumeFetchBackoff, func() error {
 			return r.volumes.MountGeneration(ctx, generation)
 		})
 		if err != nil {
@@ -297,7 +297,7 @@ func (r *Runtime) rebuildVolumeGenerationRefs(ctx context.Context) {
 			continue
 		}
 		for _, generation := range generations {
-			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+			err := retryVolumeFetch(ctx, volumeFetchBackoff, func() error {
 				return r.volumes.MountGeneration(ctx, generation)
 			})
 			if err != nil {

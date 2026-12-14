@@ -180,7 +180,7 @@ func TestObjectStoreOutage(t *testing.T) {
 	composeService(t, "start", "rustfs")
 	waitForSandboxState(t, admin, first.ID, "ready", 180*time.Second)
 
-	// Kept down past the backoff, the mount fails with resource_fetch_failed:
+	// Kept down past the backoff, the mount fails with volume_fetch_failed:
 	// TestRetryResourceFetch (internal/agent); an Agent cause reaching the
 	// Sandbox is TestSandboxLifecycle's runtime_create_failed.
 }

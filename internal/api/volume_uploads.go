@@ -24,6 +24,33 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
+// uploadTTL is how long an upload session resumes (defaults.md, 24 hours).
+const uploadTTL = 24 * time.Hour
+
+// maxManifestBytes bounds the manifest body. One million entries need well
+// over the shared 1 MiB JSON limit (defaults.md).
+const maxManifestBytes = 256 << 20
+
+// writeManifestError maps a manifest validation failure to a problem code.
+func (s *Server) writeManifestError(w http.ResponseWriter, err error) {
+	if errors.Is(err, manifest.ErrTooLarge) || errors.Is(err, manifest.ErrTooManyEntries) {
+		writeProblem(w, "payload_too_large", err.Error())
+		return
+	}
+	writeProblem(w, "invalid_request", err.Error())
+}
+
+type uploadPut struct {
+	SHA256 string `json:"sha256"`
+	URL    string `json:"url"`
+}
+
+type uploadDTO struct {
+	UploadID  string      `json:"upload_id"`
+	ExpiresAt time.Time   `json:"expires_at"`
+	Puts      []uploadPut `json:"puts"`
+}
+
 // volumeUploadRequest is POST /volumes/{id}/uploads: the entries to add or
 // replace and the paths to delete, applied to base_generation_id.
 type volumeUploadRequest struct {

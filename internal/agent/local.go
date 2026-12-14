@@ -226,8 +226,7 @@ func findSliceDir(root, name string) string {
 
 // localCapabilities is the Local posture in the Runtime Provider contract. Only facts the
 // self-check verified are `enforced`; GPU visibility degrades to best_effort
-// when the DevicePolicy probe was rejected, and Local reports Resource mounts
-// unsupported.
+// when the DevicePolicy probe was rejected.
 func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, devicePolicy bool) nodeproto.CapabilityReport {
 	value := func(ok bool) string {
 		if ok {
@@ -624,7 +623,7 @@ func (d *localDriver) workdir(id uuid.UUID) string {
 }
 
 // filesystem is the working directory: every path is relative to it, an
-// absolute one included (api.md §5). Volumes and Resources live outside it.
+// absolute one included (api.md §5). Volumes live outside it.
 func (d *localDriver) filesystem(ctx context.Context, id uuid.UUID) (sandboxFS, error) {
 	if active, _, _ := localUnitState(ctx, localPlaceholderService(id)); !active {
 		return sandboxFS{}, errNotRunning

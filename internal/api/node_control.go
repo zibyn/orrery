@@ -149,9 +149,6 @@ func (n *nodeService) Control(stream nodev1.Node_ControlServer) error {
 				// receive loop so a slow write never delays the heartbeat.
 				go n.recordSandboxUsage(ctx, node.ID, conn, m.SandboxUsage)
 			case *nodev1.AgentMessage_CommandResult:
-				// A Sandbox publish is finalized from its CommandResult: success
-				// verifies the objects, failure ends the version (node-protocol.md).
-				n.handlePublishCommandResult(ctx, node, m.CommandResult)
 				n.handleCommitCommandResult(ctx, node, m.CommandResult)
 				if m.CommandResult.Error != "" {
 					n.s.log.Warn("command failed on Agent",

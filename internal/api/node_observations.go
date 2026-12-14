@@ -77,7 +77,7 @@ func (n *nodeService) recordSandboxObserved(ctx context.Context, nodeID uuid.UUI
 		if nodeproto.SandboxPhase(obs.Phase) == nodeproto.SandboxPhaseCreateFailed {
 			cause = "runtime_create_failed"
 			switch obs.Cause {
-			case "runtime_create_failed", "image_pull_failed", "resource_fetch_failed":
+			case "runtime_create_failed", "image_pull_failed", "volume_fetch_failed":
 				cause = obs.Cause
 			}
 		}

@@ -304,7 +304,6 @@ func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandbox
 			return "runtime_create_failed", err
 		}
 	}
-	resources := d.r.resourceBindMounts(cmd.resources)
 	if _, err = d.setupNetwork(id, sandboxPath(d.r.dataRoot, id), policy, cmd.linkTarget); err == nil {
 		err = d.applyNetwork(ctx)
 	}
@@ -320,7 +319,6 @@ func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandbox
 		bindMount(filepath.Join(etc, "hosts"), "/etc/hosts", "ro"),
 		bindMount(filepath.Join(etc, "hostname"), "/etc/hostname", "ro"),
 	}
-	mounts = append(mounts, resources...)
 	mounts = append(mounts, d.r.volumeBindMounts(cmd.volumes)...)
 	opts := append([]oci.SpecOpts{
 		oci.WithProcessArgs(supervisorBin, "init"),
@@ -588,7 +586,7 @@ func (d *containerdDriver) stopSandbox(ctx context.Context, sandboxID uuid.UUID)
 
 // sandboxOwnedPaths are platform directories whose mounts the commit skips
 // whole, not only the mount points inside them (runtime.md §16).
-var sandboxOwnedPaths = []string{".orrery", "resources"}
+var sandboxOwnedPaths = []string{".orrery"}
 
 // commitTarget is the containerd snapshot's upperdir, without the container's mount
 // points. No container means nothing is left to commit.

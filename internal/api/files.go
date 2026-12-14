@@ -12,7 +12,7 @@ import (
 
 // fileHandler reverse-proxies one Sandbox file endpoint to the Sandbox's Node
 // over an agent_http Tunnel (api.md §5). The Agent resolves the path in the
-// Sandbox's own filesystem and refuses Volume and Resource mounts.
+// Sandbox's own filesystem and refuses Volume mounts.
 func (s *Server) fileHandler(suffix string) handlerFunc {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) {
 		id, err := uuid.Parse(r.PathValue("id"))

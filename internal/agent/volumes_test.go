@@ -313,6 +313,18 @@ func TestStopCommitsVolumesBeforeReleasingThem(t *testing.T) {
 	}
 }
 
+// A Volume that cannot reach orrery-resourcefs fails the Create with the
+// volume_fetch_failed cause (the Resource name is gone; ticket 05).
+func TestVolumeMountFailureIsVolumeFetchFailed(t *testing.T) {
+	rt := newRuntime(ProviderContainerd, t.TempDir(), "node")
+	cause, err := rt.mountVolumes(context.Background(), uuid.New(), []volumeMount{
+		{ID: uuid.NewString(), Path: "/data", Name: "data"},
+	})
+	if err == nil || cause != "volume_fetch_failed" {
+		t.Fatalf("cause = %q, err = %v", cause, err)
+	}
+}
+
 // A read-only Volume mounts its pinned Generation read-only, and two
 // Sandboxes sharing that Generation keep it mounted until the last stops
 // (runtime.md §17).
@@ -399,7 +411,7 @@ func TestRebuildVolumeGenerationRefs(t *testing.T) {
 // for the build and keeping it while another Sandbox still uses it.
 func TestMountBuildContextGenerations(t *testing.T) {
 	volumes := &fakeVolumes{}
-	r := &Runtime{dataRoot: t.TempDir(), volumes: volumes, volumeGenerationRefs: &resourceRefs{}}
+	r := &Runtime{dataRoot: t.TempDir(), volumes: volumes, volumeGenerationRefs: &generationRefs{}}
 	id := uuid.New()
 	generation := uuid.New().String()
 	contexts := []*nodev1.BuildContext{
