@@ -39,10 +39,6 @@ func TestLocalRuntime(t *testing.T) {
 	if values["process_mount_namespace"] != "unsupported" {
 		t.Errorf("process_mount_namespace = %q, want unsupported", values["process_mount_namespace"])
 	}
-	// resource_mount is the volumefs self-check, on Local as on containerd.
-	if values["resource_mount"] != "enforced" {
-		t.Errorf("resource_mount = %q, want enforced", values["resource_mount"])
-	}
 	// No netns, so Egress Rules do not apply.
 	if values["egress_policy"] != "unsupported" {
 		t.Errorf("egress_policy = %q, want unsupported", values["egress_policy"])
@@ -245,7 +241,12 @@ func startRemoteHost(t *testing.T, name string, runArgs func(h *localHost) []str
 		_ = daemon.Process.Kill()
 		_ = daemon.Wait()
 		tryRemote(t, "pkill", "-f", control)
-		tryRemote(t, "sh", "-c", "for m in "+h.dir+"/data/resources/*; do umount -l \"$m\"; done")
+		// Read-only Volumes are mounted at generations/<id> (the empty
+		// Generation at generations/empty); writable Volumes at volumes/<id>/mnt.
+		// Skip a pattern that matched nothing: an expanded path never contains
+		// a glob character, while test -e would stat the dead mount and fail.
+		tryRemote(t, "sh", "-c",
+			"for m in "+h.dir+"/data/generations/* "+h.dir+"/data/volumes/*/mnt; do case \"$m\" in *'*'*) continue;; esac; umount -l \"$m\"; done")
 	})
 
 	args := h.rootPrefix()
