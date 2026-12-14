@@ -13,7 +13,6 @@ service Node {
   rpc ExecOutput(stream OutputBatch) returns (stream OutputAck);
   rpc Tunnel(stream TunnelFrame) returns (stream TunnelFrame);
   rpc Presign(PresignRequest) returns (PresignResponse);
-  rpc SubmitManifest(stream ManifestChunk) returns (ManifestAck);
   rpc SubmitGeneration(stream GenerationChunk) returns (GenerationAck);
   rpc CommitGeneration(CommitGenerationRequest) returns (CommitGenerationResponse);
 }
@@ -47,7 +46,6 @@ minor 9 起 `Limits.disk = 3`（非负整数字节，0 不限）表达创建后�
 - `SandboxLinks{links[{target_id, target_address, source_id, source_address, ports[]}]}`：一端在本机的全部 Sandbox Link，只含目标有地址的条目；来源不在运行或已删除时 `source_address` 为空，Agent 不为它渲染放行规则，目标的入站链照样以丢弃结尾；整份下发，任一端地址变化时重发。Agent 收到后重新渲染 `orrery` 和 `orrery_mesh` 两张表（`runtime.md` §13、§15）。这两种消息只发一次，Agent 应用失败时自己按退避重新应用最新一份，直到成功、被新的一份取代或流断开（`defaults.md`）
 - `StartExec{exec_id, sandbox_id, generation, argv, env, secret_env, cwd, timeout, log_cap, stdin?, pty?}`
 - `CancelExec{exec_id, sandbox_id}`
-- `PublishSandbox{version_id, sandbox_id, path}`：只对运行中的 Sandbox，见下文「Sandbox publish」
 - `CommitSandbox{sandbox_id, generation, request}`：只对运行中的 Sandbox。`request` 是 `sandboxes.commit_requested`；`command_id` 由 (`sandbox_id`, `request`) 派生，所以重发不会多提交一次。Agent 收到后冻结 Sandbox 取时间点，提交文件系统和它持有的每个卷（`runtime.md` §16、§17）。都成为 head 后回 `CommandResult`，Control Plane 据此把 `commit_done` 推进到 `request`。同一个 Sandbox 已有提交在进行时，Agent 等它结束后再为这个 `request` 提交一次；已经为不小于 `request` 的请求提交过的，直接回成功。Reconciler 在 `commit_done < commit_requested` 且 Sandbox 为 `ready` 时反复下发
 - `BuildSnapshot{version_id, sandbox_id, exec_id, dockerfile, base_digest?, contexts[{name, address}], secrets[{id, value}], limits, timeout, push_repository}`
 - `OpenTunnel{tunnel_id, target: agent_http | sandbox_port{sandbox_id, port}}`

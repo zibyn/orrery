@@ -26,7 +26,7 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 | `permission_denied` | 403 | token 的 scope 不够；修改平台 Snapshot |
 | `not_found` | 404 | 不存在，或不属于调用方 |
 | `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 SnapshotVersion、发布时对象缺失或 sha256 不符、所用平台 Snapshot 没有 `ready` 版本 |
-| `precondition_failed` | 412 | `If-Match` 不匹配 |
+| `precondition_failed` | 412 | 请求带的前提条件不满足（当前没有接口使用） |
 | `payload_too_large` | 413 | 单文件超过 1 TiB、Secret 超过 24 KiB |
 | `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot`；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
 | `quota_exceeded` | 429 | 创建时已超出 User Quota 或 Secret 个数上限；未过期的 CLI 登录达到上限 |

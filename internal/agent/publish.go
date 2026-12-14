@@ -14,7 +14,7 @@ import (
 	"github.com/zibyn/orrery/internal/manifest"
 )
 
-// publishChunkEntries bounds one SubmitManifest message (well under gRPC's
+// publishChunkEntries bounds one SubmitGeneration message (well under gRPC's
 // default 4 MiB frame limit).
 const publishChunkEntries = 500
 

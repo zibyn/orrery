@@ -187,7 +187,7 @@ func TestFilePathsStayInsideTheSandbox(t *testing.T) {
 }
 
 // api.md §5: a relative path is under /workspace, an absolute one is in the
-// root filesystem, and Volume and Resource mounts are refused.
+// root filesystem, and Volume mounts are refused.
 func TestFilePathsAddressTheSandboxFilesystem(t *testing.T) {
 	srv, sid, _ := newFilesEnv(t)
 	resp := doReq(t, http.MethodGet, fileURL(srv.URL, sid, "content", "/etc/os-release"), nil, nil)
