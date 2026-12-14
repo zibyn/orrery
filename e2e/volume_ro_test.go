@@ -53,8 +53,10 @@ func TestVolumeReadOnlyMultiMount(t *testing.T) {
 	if got, _, code := execInSandbox(t, admin, first, "cat", "/data/nested/data.bin"); code != 0 || got != nested {
 		t.Fatalf("nested file = %q code %d, want %q", got, code, nested)
 	}
-	if mode, _, code := execInSandbox(t, admin, first, "stat", "-c", "%a", "/data/bin/run.sh"); code != 0 || strings.TrimSpace(mode) != "755" {
-		t.Fatalf("run.sh mode = %q code %d, want 755", mode, code)
+	// The Generation stores 0755 (executable), but a read-only FUSE mount
+	// clears the write bits, so the mount shows 0555.
+	if mode, _, code := execInSandbox(t, admin, first, "stat", "-c", "%a", "/data/bin/run.sh"); code != 0 || strings.TrimSpace(mode) != "555" {
+		t.Fatalf("run.sh mode = %q code %d, want 555", mode, code)
 	}
 
 	// The mount is read-only: a write through it must fail.
