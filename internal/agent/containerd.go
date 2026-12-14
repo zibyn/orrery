@@ -52,14 +52,19 @@ const containerdNamespace = "orrery"
 type containerdDriver struct {
 	r      *Runtime
 	client *containerd.Client
-	subnet string
+	// subnet and gateway are the bridge prefix and its first address, parsed
+	// once from --sandbox-subnet (runtime.md §13).
+	subnet  netip.Prefix
+	gateway netip.Addr
 	// runscConfig is the runsc options TOML on a runsc Node; empty under runc.
 	runscConfig string
 	// probing is the name of the probe container now running (a string), which
 	// adopt, running alongside the self-check, must leave alone.
 	probing atomic.Value
 	// networkMu serialises renders of the nftables table and guards probes,
-	// the self-check's networks, which are never recorded on disk.
+	// the self-check's networks, which are never recorded on disk. It also
+	// makes network.json reads, saves and removals atomic against
+	// markAccessTarget.
 	networkMu sync.Mutex
 	probes    map[uuid.UUID]sandboxNetwork
 	// links is the latest SandboxLinks set, in memory only: the Control
@@ -68,11 +73,8 @@ type containerdDriver struct {
 	// probeLink is the sandbox_links self-check's Link, rendered beside links
 	// while it runs. Guarded by networkMu.
 	probeLink *nodev1.SandboxLink
-	// dns answers Service names on the bridge gateway; dnsMu serialises its
-	// one-time start.
-	dns   *dnsServer
-	dnsMu sync.Mutex
-	dnsUp bool
+	// dns answers Service names on the bridge gateway.
+	dns *dnsServer
 	// addrs is every address this Agent handed out and has not released, and
 	// lastAddr the latest; see allocateAddress. Guarded by networkMu.
 	addrs    map[netip.Addr]uuid.UUID
@@ -87,6 +89,10 @@ func (d *containerdDriver) runsc() bool { return d.runscConfig != "" }
 
 // newContainerdRuntime is the explicit constructor for --runtime containerd.
 func newContainerdRuntime(socket, subnet, isolation, dataRoot, nodeID string) (*Runtime, error) {
+	prefix, gateway, err := sandboxGateway(subnet)
+	if err != nil {
+		return nil, err
+	}
 	client, err := containerd.New(socket, containerd.WithDefaultNamespace(containerdNamespace))
 	if err != nil {
 		return nil, fmt.Errorf("connect to containerd: %w", err)
@@ -97,7 +103,7 @@ func newContainerdRuntime(socket, subnet, isolation, dataRoot, nodeID string) (*
 		return nil, fmt.Errorf("configure CDI: %w", err)
 	}
 	rt := newRuntime(ProviderContainerd, dataRoot, nodeID)
-	driver := &containerdDriver{r: rt, client: client, subnet: subnet, dns: newDNSServer()}
+	driver := &containerdDriver{r: rt, client: client, subnet: prefix, gateway: gateway, dns: newDNSServer()}
 	if isolation == IsolationRunsc {
 		// The guest has no OOM counter; the Agent reads the host's (§9).
 		rt.hostCgroup = "/sys/fs/cgroup"
@@ -111,6 +117,9 @@ func newContainerdRuntime(socket, subnet, isolation, dataRoot, nodeID string) (*
 		}
 	}
 	sweepOrphanNetworks(dataRoot)
+	if err := driver.startNetwork(); err != nil {
+		slog.Warn("start the Sandbox network", "error", err)
+	}
 	rt.driver = driver
 	return rt, nil
 }
@@ -953,12 +962,11 @@ func probeDialDropped(code int, stderr string, err error) bool {
 // Mode none the probe cannot reach a port the Agent listens on at the bridge
 // gateway, and under an allowlist of just that port it can.
 func (d *containerdDriver) egressEnforced(ctx context.Context, c containerd.Container, id uuid.UUID, network sandboxNetwork) bool {
-	subnet, err := netip.ParsePrefix(d.subnet)
-	if err != nil {
+	if !d.gateway.IsValid() {
 		return false
 	}
 	// The bridge holds the gateway (runtime.md §13).
-	listener, err := net.Listen("tcp", netip.AddrPortFrom(subnet.Masked().Addr().Next(), 0).String())
+	listener, err := net.Listen("tcp", netip.AddrPortFrom(d.gateway, 0).String())
 	if err != nil {
 		slog.Warn("egress self-check: listen on the bridge gateway", "error", err)
 		return false

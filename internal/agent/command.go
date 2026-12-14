@@ -34,7 +34,7 @@ type commandRunner struct {
 	// checked is closed once the startup self-check has reported Capabilities.
 	checked chan struct{}
 	// The Control Plane sends each set once, so a failed apply is retried here.
-	peers, links, services latestApply
+	peers, links latestApply
 }
 
 // networkRetryMin and networkRetryMax bound the backoff between re-applies of
@@ -252,7 +252,9 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 	case *nodev1.ControlMessage_Services:
 		// Inline: each set replaces the last whole, and the resolver reads the
 		// latest snapshot per query (node-protocol.md).
-		c.services.apply(c.ctx, "services", func() error { return c.rt.driver.setServices(m.Services.Services) })
+		if d, ok := c.rt.driver.(serviceDNSDriver); ok {
+			d.setServices(m.Services.Services)
+		}
 	case *nodev1.ControlMessage_SandboxAccessTarget:
 		cmd := m.SandboxAccessTarget
 		sbID, err := uuid.Parse(cmd.SandboxId)
@@ -260,9 +262,16 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 			slog.Warn("SandboxAccessTarget with an invalid sandbox id", "sandbox_id", cmd.SandboxId)
 			return
 		}
-		if err := c.rt.driver.markAccessTarget(c.ctx, sbID); err != nil {
-			slog.Warn("mark Access Edge target", "sandbox_id", sbID, "error", err)
-		}
+		// Serialized with the Sandbox's other commands so a Stop cannot race the
+		// mark; there is no command id, so nothing is reported back.
+		go func() {
+			err := c.serialize("sandbox:"+cmd.SandboxId, noGenerationFence, func() error {
+				return c.rt.driver.markAccessTarget(c.ctx, sbID)
+			})
+			if err != nil {
+				slog.Warn("mark Access Edge target", "sandbox_id", sbID, "error", err)
+			}
+		}()
 	}
 }
 
@@ -299,14 +308,18 @@ var (
 	errSuperseded      = errors.New("superseded by a newer generation")
 )
 
-// serialize runs fn under key's lock unless a newer generation was seen.
+// serialize runs fn under key's lock unless a newer generation was seen. A
+// noGenerationFence command shares the lock but neither checks nor updates the
+// generation fence.
 func (c *commandRunner) serialize(key string, generation int64, fn func() error) error {
 	c.mu.Lock()
-	if generation < c.gens[key] {
-		c.mu.Unlock()
-		return errStaleGeneration
+	if generation != noGenerationFence {
+		if generation < c.gens[key] {
+			c.mu.Unlock()
+			return errStaleGeneration
+		}
+		c.gens[key] = generation
 	}
-	c.gens[key] = generation
 	lock := c.locks[key]
 	if lock == nil {
 		lock = &sync.Mutex{}
@@ -316,11 +329,13 @@ func (c *commandRunner) serialize(key string, generation int64, fn func() error)
 
 	lock.Lock()
 	defer lock.Unlock()
-	c.mu.Lock()
-	stale := c.gens[key] != generation // a newer command arrived while waiting
-	c.mu.Unlock()
-	if stale {
-		return errSuperseded
+	if generation != noGenerationFence {
+		c.mu.Lock()
+		stale := c.gens[key] != generation // a newer command arrived while waiting
+		c.mu.Unlock()
+		if stale {
+			return errSuperseded
+		}
 	}
 	return fn()
 }
