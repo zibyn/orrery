@@ -250,7 +250,7 @@ def services(client: Orrery) -> None:
         check(connected.result is not None and connected.result.exit_code == 0,
               "the app could not connect to the Service by name")
 
-        # Unbinding cuts new connections; deleting the Service removes the name.
+        # Unbinding flushes conntrack, so existing connections are cut too; deleting the Service removes the name.
         client.delete_sandbox_binding(app.id, service.id)
         deadline = time.monotonic() + 60
         while True:
