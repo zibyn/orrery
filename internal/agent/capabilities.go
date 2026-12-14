@@ -51,7 +51,7 @@ func withSelfCheck(report nodeproto.CapabilityReport, name string, ok bool) node
 
 // probeChecks are the probe's checks beyond the Supervisor's readback.
 type probeChecks struct {
-	limits, gpuVisible, egress, links, runsc, diskQuota bool
+	limits, gpuVisible, egress, links, serviceDNS, runsc, diskQuota bool
 }
 
 // capabilities is the containerd Node's Runtime report from its probe.
@@ -82,6 +82,7 @@ func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityR
 			{Name: nodeproto.CapKernelIsolation, Value: value(checks.runsc)},
 			{Name: nodeproto.CapEgressPolicy, Value: value(checks.egress)},
 			{Name: nodeproto.CapSandboxLinks, Value: value(checks.links)},
+			{Name: nodeproto.CapServiceDNS, Value: value(checks.serviceDNS)},
 			// snapshot_build is added by the Agent from the BuildKit endpoint
 			// self-check, independent of the Runtime (runtime.md §12).
 		},

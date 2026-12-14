@@ -3998,6 +3998,61 @@ func (q *Queries) ListNodeGPUs(ctx context.Context, nodeID uuid.UUID) ([]Gpu, er
 	return items, nil
 }
 
+const listNodeServices = `-- name: ListNodeServices :many
+SELECT c.node_id::uuid AS node_id, sv.id AS service_id, sv.owner_id,
+       sv.name, sv.ports,
+       e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+     AND c.state = 'ready' AND c.node_id IS NOT NULL
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+LEFT JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+ORDER BY c.node_id, sv.id, e.sandbox_id
+`
+
+type ListNodeServicesRow struct {
+	NodeID     uuid.UUID
+	ServiceID  uuid.UUID
+	OwnerID    uuid.UUID
+	Name       string
+	Ports      []int32
+	EndpointID uuid.UUID
+	Address    string
+}
+
+// ListNodeServices is each Node's Services set: a Service with a consumer
+// Binding whose Sandbox runs on that Node, with every ready Endpoint
+// (node-protocol.md). A Service with no ready Endpoint still has one row,
+// with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN.
+func (q *Queries) ListNodeServices(ctx context.Context) ([]ListNodeServicesRow, error) {
+	rows, err := q.db.Query(ctx, listNodeServices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNodeServicesRow{}
+	for rows.Next() {
+		var i ListNodeServicesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ServiceID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Ports,
+			&i.EndpointID,
+			&i.Address,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodes = `-- name: ListNodes :many
 SELECT id, name, token_hash, paused, lost_at, agent_version, proto_major, proto_minor, last_seen_at, runtime_health, capabilities, hardware, created_at, reserved_cpu, reserved_memory, cpu_per_gpu, memory_per_gpu, deleted_at, mesh_public_key, mesh_endpoint, sandbox_subnet FROM nodes
 WHERE deleted_at IS NULL
@@ -6061,6 +6116,21 @@ func (q *Queries) ReusableVolumeUpload(ctx context.Context, arg ReusableVolumeUp
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const sandboxNeedsServiceDNS = `-- name: SandboxNeedsServiceDNS :one
+SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
+    OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1)
+`
+
+// SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
+// Endpoint, which limits its placement to Nodes that enforce service_dns
+// (api.md §3).
+func (q *Queries) SandboxNeedsServiceDNS(ctx context.Context, sandboxID uuid.UUID) (*bool, error) {
+	row := q.db.QueryRow(ctx, sandboxNeedsServiceDNS, sandboxID)
+	var column_1 *bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const sandboxPlaced = `-- name: SandboxPlaced :one

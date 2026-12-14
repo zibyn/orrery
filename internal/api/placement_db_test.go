@@ -102,7 +102,7 @@ func (f *placementFixture) get(id uuid.UUID) store.Sandbox {
 // Node it was placed on, or nil.
 func (f *placementFixture) admit(sb store.Sandbox, pinned *uuid.UUID, nodes []store.Node) *uuid.UUID {
 	f.t.Helper()
-	placed, err := f.r.tryAdmit(f.ctx, f.s.q, sb, pinned, nodes, time.Now())
+	placed, err := f.r.tryAdmit(f.ctx, f.s.q, sb, pinned, false, nodes, time.Now())
 	if err != nil {
 		f.t.Fatal(err)
 	}

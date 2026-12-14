@@ -42,6 +42,9 @@ type sandboxNetwork struct {
 	// LinkTarget is CreateSandbox.link_target: the inbound chain is rendered
 	// before any SandboxLinks names this Sandbox (node-protocol.md).
 	LinkTarget bool `json:"link_target,omitempty"`
+	// DNSZone is CreateSandbox.dns_zone, the owner zone this Sandbox's
+	// queries are answered for (runtime.md §13).
+	DNSZone string `json:"dns_zone,omitempty"`
 }
 
 // recordedAddress is the address in the Sandbox's network.json, or empty when
@@ -314,7 +317,7 @@ var liveAddresses = func() map[netip.Addr]bool {
 // into dir network.json (veth, address, Egress Policy and Link target flag,
 // which a render reads) and the files mounted over /etc (runtime.md §2, §13).
 // The caller renders.
-func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egressRule, linkTarget bool) (sandboxNetwork, error) {
+func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egressRule, linkTarget bool, dnsZone string) (sandboxNetwork, error) {
 	subnet, gateway, err := sandboxGateway(d.subnet)
 	if err != nil {
 		return sandboxNetwork{}, err
@@ -327,7 +330,10 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 	if err != nil {
 		return sandboxNetwork{}, err
 	}
-	network := sandboxNetwork{HostVeth: hostVethName(id), Address: addr.String(), Policy: policy, LinkTarget: linkTarget}
+	network := sandboxNetwork{
+		HostVeth: hostVethName(id), Address: addr.String(), Policy: policy,
+		LinkTarget: linkTarget, DNSZone: dnsZone,
+	}
 	if err := os.MkdirAll(filepath.Dir(netnsMarker(d.r.dataRoot, id)), 0o755); err != nil {
 		return sandboxNetwork{}, err
 	}
@@ -340,7 +346,7 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 	if err := saveNetwork(dir, network); err != nil {
 		return sandboxNetwork{}, err
 	}
-	if err := writeSandboxEtc(filepath.Join(dir, "etc"), id.String(), network.Address); err != nil {
+	if err := writeSandboxEtc(filepath.Join(dir, "etc"), id.String(), network.Address, gateway.String(), dnsZone); err != nil {
 		return sandboxNetwork{}, err
 	}
 	return network, nil
@@ -511,6 +517,11 @@ func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 	if d.probeLink != nil {
 		state.links = append(slices.Clone(d.links), d.probeLink)
 	}
+	if d.dns != nil {
+		// The resolver answers by source address: record each Sandbox's owner
+		// zone from network.json (runtime.md §13).
+		d.dns.setSources(state.sandboxes)
+	}
 	return applyTables(renderNetwork(state))
 }
 
@@ -553,30 +564,53 @@ func hostResolvConf() string {
 	return ""
 }
 
-// sandboxResolvConf drops loopback nameservers: the Sandbox's loopback is not
-// the host's.
-func sandboxResolvConf(host string) string {
-	var out strings.Builder
+// sandboxResolvConf puts the owner zone first in search and the bridge
+// gateway first in nameserver, then keeps the host's upstreams; the Sandbox's
+// loopback is not the host's, so loopback nameservers are dropped
+// (runtime.md §2). A Local Sandbox passes no zone and keeps today's file.
+func sandboxResolvConf(host, gateway, zone string) string {
+	var search []string
+	if zone != "" {
+		search = append(search, zone)
+	}
+	var rest strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(host, "\n"), "\n") {
-		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "nameserver" {
-			if addr, err := netip.ParseAddr(fields[1]); err == nil && addr.IsLoopback() {
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			switch fields[0] {
+			case "search", "domain":
+				search = append(search, fields[1:]...)
 				continue
+			case "nameserver":
+				if len(fields) >= 2 {
+					if addr, err := netip.ParseAddr(fields[1]); err == nil && addr.IsLoopback() {
+						continue
+					}
+				}
 			}
 		}
-		if line == "" && out.Len() == 0 {
+		if line == "" && rest.Len() == 0 {
 			continue
 		}
-		out.WriteString(line + "\n")
+		rest.WriteString(line + "\n")
 	}
+	var out strings.Builder
+	if len(search) > 0 {
+		out.WriteString("search " + strings.Join(search, " ") + "\n")
+	}
+	if gateway != "" {
+		out.WriteString("nameserver " + gateway + "\n")
+	}
+	out.WriteString(rest.String())
 	return out.String()
 }
 
-func writeSandboxEtc(dir, hostname, address string) error {
+func writeSandboxEtc(dir, hostname, address, gateway, zone string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	files := map[string]string{
-		"resolv.conf": sandboxResolvConf(hostResolvConf()),
+		"resolv.conf": sandboxResolvConf(hostResolvConf(), gateway, zone),
 		"hosts":       "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" + address + "\t" + hostname + "\n",
 		"hostname":    hostname + "\n",
 	}

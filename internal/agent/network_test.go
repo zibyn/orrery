@@ -702,3 +702,41 @@ func TestConntrackFlushesRemovedAccessEdges(t *testing.T) {
 		t.Fatalf("flushed pairs = %v, want %v", flushed, want)
 	}
 }
+
+// runtime.md §13: every Sandbox may reach the bridge gateway's UDP/TCP 53
+// even under Mode none, after the Access Edge accepts and before its Egress
+// Policy; external DNS stays blocked.
+func TestRenderNetworkAllowsTheGatewayDNS(t *testing.T) {
+	none, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subnet, gateway, err := sandboxGateway("10.213.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := uuid.New()
+	tables := renderNetwork(networkState{
+		subnet: subnet,
+		sandboxes: map[uuid.UUID]sandboxNetwork{
+			sb: {HostVeth: "vethnone", Address: "10.213.0.3", Policy: none},
+		},
+	})
+	query := func(proto, dst string, port uint16) packet {
+		return packet{hook: "input", iif: "vethnone", src: "10.213.0.3", dst: dst, proto: proto, port: port}
+	}
+	for _, proto := range []string{"udp", "tcp"} {
+		if !evaluate(t, tables, query(proto, gateway.String(), 53)) {
+			t.Errorf("%s to the gateway:53 was dropped under Mode none", proto)
+		}
+	}
+	if evaluate(t, tables, query("udp", gateway.String(), 54)) {
+		t.Error("a non-DNS port on the gateway was accepted")
+	}
+	if evaluate(t, tables, query("udp", "8.8.8.8", 53)) {
+		t.Error("external UDP DNS was accepted under Mode none")
+	}
+	if evaluate(t, tables, query("tcp", "8.8.8.8", 53)) {
+		t.Error("external TCP DNS was accepted under Mode none")
+	}
+}

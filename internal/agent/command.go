@@ -34,7 +34,7 @@ type commandRunner struct {
 	// checked is closed once the startup self-check has reported Capabilities.
 	checked chan struct{}
 	// The Control Plane sends each set once, so a failed apply is retried here.
-	peers, links latestApply
+	peers, links, services latestApply
 }
 
 // networkRetryMin and networkRetryMax bound the backoff between re-applies of
@@ -126,6 +126,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				volumes:     volumeMounts(cmd.Volumes),
 				egress:      egressModeOf(cmd.Egress),
 				linkTarget:  cmd.LinkTarget,
+				dnsZone:     cmd.DnsZone,
 				restore:     cmd.GetRestore().GetGenerationId(),
 			})
 			if err != nil {
@@ -248,6 +249,10 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 	case *nodev1.ControlMessage_SandboxLinks:
 		// Inline for the same reason: each set replaces the last whole.
 		c.links.apply(c.ctx, "sandbox links", func() error { return c.rt.driver.setLinks(c.ctx, m.SandboxLinks.Links) })
+	case *nodev1.ControlMessage_Services:
+		// Inline: each set replaces the last whole, and the resolver reads the
+		// latest snapshot per query (node-protocol.md).
+		c.services.apply(c.ctx, "services", func() error { return c.rt.driver.setServices(m.Services.Services) })
 	case *nodev1.ControlMessage_SandboxAccessTarget:
 		cmd := m.SandboxAccessTarget
 		sbID, err := uuid.Parse(cmd.SandboxId)

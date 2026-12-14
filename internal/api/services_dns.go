@@ -1,0 +1,81 @@
+package api
+
+import (
+	"strings"
+
+	"github.com/google/uuid"
+
+	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/nodeproto"
+	"github.com/zibyn/orrery/internal/store"
+)
+
+// servicesMinor is the protocol minor that carries Services,
+// CreateSandbox.dns_zone and the service_dns capability (node-protocol.md).
+const servicesMinor = 10
+
+// serviceZone is an owner's DNS zone: the UUID without hyphens, then .orrery
+// (api.md §3).
+func serviceZone(owner uuid.UUID) string {
+	return strings.ReplaceAll(owner.String(), "-", "") + ".orrery"
+}
+
+// servicesByNode cuts each Node's Services set from the Binding × ready
+// Endpoint rows (node-protocol.md). Several Bindings or Endpoints of one
+// Service on a Node collapse into one entry.
+func servicesByNode(rows []store.ListNodeServicesRow) map[uuid.UUID][]*nodev1.SandboxService {
+	out := map[uuid.UUID][]*nodev1.SandboxService{}
+	index := map[uuid.UUID]map[uuid.UUID]*nodev1.SandboxService{}
+	for _, row := range rows {
+		byService := index[row.NodeID]
+		if byService == nil {
+			byService = map[uuid.UUID]*nodev1.SandboxService{}
+			index[row.NodeID] = byService
+		}
+		service := byService[row.ServiceID]
+		if service == nil {
+			service = &nodev1.SandboxService{
+				ServiceId: row.ServiceID.String(), OwnerZone: serviceZone(row.OwnerID), Name: row.Name,
+			}
+			for _, port := range row.Ports {
+				service.Ports = append(service.Ports, uint32(port))
+			}
+			byService[row.ServiceID] = service
+			out[row.NodeID] = append(out[row.NodeID], service)
+		}
+		// A Service with no ready Endpoint has one row with a zero id.
+		if row.EndpointID != uuid.Nil {
+			service.Endpoints = append(service.Endpoints, &nodev1.ServiceEndpoint{
+				EndpointId: row.EndpointID.String(), Address: row.Address,
+			})
+		}
+	}
+	return out
+}
+
+// serviceDNSCapable reports whether a Node may run a Service consumer or
+// endpoint: the Agent understands minor 10 and its self-check enforces
+// service_dns (api.md §3, node-protocol.md).
+func serviceDNSCapable(node store.Node) bool {
+	return node.ProtoMinor != nil && *node.ProtoMinor >= servicesMinor &&
+		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapServiceDNS)
+}
+
+// pushServices sends each Node its whole Services set under a content-derived
+// command id, like SandboxLinks (links.go). An Agent older than minor 10 is
+// never sent it.
+func (r *reconciler) pushServices(nodes []store.Node, rows []store.ListNodeServicesRow) {
+	byNode := servicesByNode(rows)
+	if r.servicesSent == nil {
+		r.servicesSent = map[uuid.UUID]string{}
+	}
+	forgetOthers(r.servicesSent, nodes)
+	for _, node := range nodes {
+		if node.ProtoMinor == nil || *node.ProtoMinor < servicesMinor {
+			continue
+		}
+		r.pushSet(r.servicesSent, node.ID, "services", &nodev1.ControlMessage{
+			Message: &nodev1.ControlMessage_Services{Services: &nodev1.Services{Services: byNode[node.ID]}},
+		})
+	}
+}

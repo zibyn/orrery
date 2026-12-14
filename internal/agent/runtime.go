@@ -502,6 +502,8 @@ type createSandboxSpec struct {
 	volumes     []volumeMount
 	egress      egressMode
 	linkTarget  bool
+	// dnsZone is CreateSandbox.dns_zone, empty for the Local Runtime.
+	dnsZone string
 	// restore is the head Generation, empty before the first commit.
 	restore string
 }

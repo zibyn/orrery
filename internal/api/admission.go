@@ -201,8 +201,9 @@ func diskQuotaCapable(node store.Node) bool {
 // admissionExhausted reports whether every usable Node is too small for the
 // request, so waiting for capacity cannot help. Unknown hardware (a Node that
 // has not reported yet) is not proof either way. A Sandbox pinned to a Node
-// can only go there. gpus is each Node's reported inventory.
-func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID) bool {
+// can only go there. gpus is each Node's reported inventory. A Sandbox with a
+// Binding or an Endpoint needs service_dns enforced (api.md §3).
+func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID, needsServiceDNS bool) bool {
 	if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
 		return false // A capable Node may connect before the admission deadline.
 	}
@@ -213,6 +214,10 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 	known, unknown := false, false
 	for _, node := range nodes {
 		if sb.Disk > 0 && !diskQuotaCapable(node) {
+			continue
+		}
+		if needsServiceDNS && !serviceDNSCapable(node) {
+			known = true
 			continue
 		}
 		if pinned != nil && node.ID != *pinned {
@@ -318,7 +323,12 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 				pinned = &legacy[0]
 			}
 		}
-		placed, err := r.tryAdmit(ctx, q, sb, pinned, nodes, now)
+		needsDNS, err := q.SandboxNeedsServiceDNS(ctx, sb.ID)
+		if err != nil {
+			return err
+		}
+		needsServiceDNS := needsDNS != nil && *needsDNS
+		placed, err := r.tryAdmit(ctx, q, sb, pinned, needsServiceDNS, nodes, now)
 		if err != nil {
 			return err
 		}
@@ -326,7 +336,7 @@ func (r *reconciler) admit(ctx context.Context, tx pgx.Tx) error {
 			r.endAdmission(ctx, q, sb.ID, "admitted")
 			continue
 		}
-		if admissionExhausted(nodes, inventory, sb, pinned) {
+		if admissionExhausted(nodes, inventory, sb, pinned, needsServiceDNS) {
 			r.failAdmission(ctx, q, sb, "unsatisfiable")
 		}
 	}
@@ -394,7 +404,7 @@ func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
 // last ran on is only a preference; a pinned one goes only to
 // pinned. A GPU Sandbox claims whole cards; their primary key keeps the cards
 // exclusive.
-func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, nodes []store.Node, now time.Time) (bool, error) {
+func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, needsServiceDNS bool, nodes []store.Node, now time.Time) (bool, error) {
 	isBuild := sb.Kind == string(SandboxKindBuild)
 	var linkNodes []uuid.UUID
 	if !isBuild {
@@ -410,6 +420,9 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 	var candidates []placementNode
 	for _, node := range nodes {
 		if sb.Disk > 0 && !diskQuotaCapable(node) {
+			continue
+		}
+		if needsServiceDNS && !serviceDNSCapable(node) {
 			continue
 		}
 		if pinned != nil && node.ID != *pinned {

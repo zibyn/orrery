@@ -22,7 +22,7 @@ func TestCapabilitiesFollowTheProbe(t *testing.T) {
 		MountNamespace:  "mnt:[different]",
 		NvidiaDevices:   []string{"/dev/nvidia0", "/dev/nvidiactl"},
 		WorkdirWritable: true,
-	}, probeChecks{limits: true, gpuVisible: true, egress: true, links: true, runsc: true})
+	}, probeChecks{limits: true, gpuVisible: true, egress: true, links: true, serviceDNS: true, runsc: true})
 	values := map[string]string{}
 	for _, entry := range caps.Entries {
 		values[entry.Name] = entry.Value
@@ -30,7 +30,7 @@ func TestCapabilitiesFollowTheProbe(t *testing.T) {
 	for _, name := range []string{
 		"process_mount_namespace", "cpu_memory_pid_limits", "workdir_writable",
 		"exec_supervisor", "gpu_device_visibility",
-		"kernel_isolation", "egress_policy", "sandbox_links",
+		"kernel_isolation", "egress_policy", "sandbox_links", "service_dns",
 	} {
 		if values[name] != nodeproto.ValueEnforced {
 			t.Errorf("%s = %q, want enforced", name, values[name])

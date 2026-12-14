@@ -264,6 +264,10 @@ func renderNetwork(state networkState) []nftTable {
 	input := nftChain{name: "input", hook: "input"}
 	output := nftChain{name: "output", hook: "output"}
 	var egressJumps []nftRule
+	var gateway netip.Addr
+	if state.subnet.IsValid() {
+		gateway = state.subnet.Masked().Addr().Next()
+	}
 	table := nftTable{family: egressFamily, name: egressTableName}
 	for _, id := range ids {
 		guard := antiSpoof(state.sandboxes[id])
@@ -300,6 +304,12 @@ func renderNetwork(state networkState) []nftTable {
 			output.rules = append(output.rules, in)
 			rules := append(chainPrelude(), inbound...)
 			table.chains = append(table.chains, nftChain{name: linkChain(id), rules: append(rules, nftRule{verdict: "drop"})})
+		}
+		// The platform resolver is an internal address: every Sandbox may query
+		// it even when its Egress Policy would drop it, and before that Policy
+		// decides (runtime.md §13).
+		if gateway.IsValid() {
+			chain.rules = append(chain.rules, nftRule{daddr: netip.PrefixFrom(gateway, 32), port: 53, verdict: "accept"})
 		}
 		for _, rule := range network.Policy {
 			verdict := "drop"

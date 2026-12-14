@@ -107,8 +107,14 @@ func (r *reconciler) sandboxLinks(ctx context.Context) {
 		r.s.log.Warn("reconcile: list nodes for sandbox links", "error", err)
 		return
 	}
+	services, err := r.s.q.ListNodeServices(ctx)
+	if err != nil {
+		r.s.log.Warn("reconcile: list node services", "error", err)
+		return
+	}
 	r.pushSandboxLinks(nodes, rows, access)
 	r.pushSandboxAccessTargets(ctx, nodes)
+	r.pushServices(nodes, services)
 }
 
 // serviceAccessByNode cuts each Node's Access Edges from the Binding × ready

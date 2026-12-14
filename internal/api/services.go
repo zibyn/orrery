@@ -314,6 +314,9 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		writeProblem(w, "unsupported", "runtime: local does not support Services")
 		return
 	}
+	if !s.serviceDNSPlaceable(w, ctx) {
+		return
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -457,6 +460,9 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, "unsupported", "runtime: local does not support Bindings")
 		return
 	}
+	if !s.serviceDNSPlaceable(w, ctx) {
+		return
+	}
 	var req createSandboxBindingRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -571,6 +577,22 @@ func (s *Server) handleDeleteSandboxBinding(w http.ResponseWriter, r *http.Reque
 	s.audit(ctx, p, "sandbox.binding.delete", "sandbox", consumer.ID.String(), map[string]any{"service_id": svc.ID.String()})
 	s.changed(ctx)
 	writeJSON(w, http.StatusAccepted, bindingToDTO(consumer.ID, svc))
+}
+
+// serviceDNSPlaceable mirrors the Link create-time check: a Binding or
+// Endpoint needs a Node whose Agent enforces service_dns, otherwise it can
+// never be placed (api.md §3).
+func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context) bool {
+	nodes, err := s.q.ListAllNodes(ctx)
+	if err != nil {
+		s.internal(w, "list Nodes", err)
+		return false
+	}
+	if !slices.ContainsFunc(nodes, serviceDNSCapable) {
+		writeProblem(w, "unsupported", "no Node enforces service_dns, so a Service Binding or Endpoint cannot be placed")
+		return false
+	}
+	return true
 }
 
 // serviceFromPath loads the {id} Service, hiding another owner's behind 404.

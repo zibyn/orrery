@@ -135,7 +135,7 @@ func TestAdmissionExhausted(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := admissionExhausted(tt.nodes, nil, tt.sb, tt.pinned); got != tt.want {
+			if got := admissionExhausted(tt.nodes, nil, tt.sb, tt.pinned, false); got != tt.want {
 				t.Fatalf("admissionExhausted = %v, want %v", got, tt.want)
 			}
 		})
@@ -243,29 +243,29 @@ func TestAdmissionExhaustedGPU(t *testing.T) {
 	}}
 	request := store.Sandbox{Cpu: 1.5, Memory: 6 * gib, GpuCount: 1}
 
-	if admissionExhausted([]store.Node{gpuNode}, gpus, request, nil) {
+	if admissionExhausted([]store.Node{gpuNode}, gpus, request, nil, false) {
 		t.Fatal("a Node with a free card of the model must not be exhausted")
 	}
 	if !admissionExhausted([]store.Node{gpuNode}, gpus, store.Sandbox{
 		Cpu: 1.5, Memory: 6 * gib, GpuCount: 3,
-	}, nil) {
+	}, nil, false) {
 		t.Fatal("three cards on a two-card Node must be exhausted")
 	}
 	if !admissionExhausted([]store.Node{gpuNode}, gpus, store.Sandbox{
 		Cpu: 1.5, Memory: 6 * gib, GpuCount: 1, GpuModel: strPtr("A100"),
-	}, nil) {
+	}, nil, false) {
 		t.Fatal("a model no Node reports must be exhausted")
 	}
 
 	// Without the CDI capability the cards exist but cannot be attached.
 	noCDI := gpuNode
 	noCDI.Capabilities = json.RawMessage(`{"runtime_provider":"containerd","entries":[{"name":"gpu_device_visibility","value":"unsupported"}]}`)
-	if !admissionExhausted([]store.Node{noCDI}, gpus, request, nil) {
+	if !admissionExhausted([]store.Node{noCDI}, gpus, request, nil, false) {
 		t.Fatal("a Node without CDI must be exhausted for GPU requests")
 	}
 	noReport := gpuNode
 	noReport.Capabilities = nil
-	if admissionExhausted([]store.Node{noReport}, gpus, request, nil) {
+	if admissionExhausted([]store.Node{noReport}, gpus, request, nil, false) {
 		t.Fatal("a Node that has not reported capabilities is not proof either way")
 	}
 }
@@ -504,16 +504,16 @@ func TestAdmissionExhaustedRuntime(t *testing.T) {
 	localSB := store.Sandbox{Cpu: 1, Memory: gib, Runtime: "local"}
 	containerSB := store.Sandbox{Cpu: 1, Memory: gib, Runtime: "container"}
 
-	if !admissionExhausted([]store.Node{containerNode}, nil, localSB, nil) {
+	if !admissionExhausted([]store.Node{containerNode}, nil, localSB, nil, false) {
 		t.Fatal("a local Sandbox among containerd Nodes is not provably unsatisfiable")
 	}
-	if admissionExhausted([]store.Node{containerNode, localNode}, nil, localSB, nil) {
+	if admissionExhausted([]store.Node{containerNode, localNode}, nil, localSB, nil, false) {
 		t.Fatal("a local Sandbox with a Local Node is not exhausted")
 	}
-	if !admissionExhausted([]store.Node{localNode}, nil, containerSB, nil) {
+	if !admissionExhausted([]store.Node{localNode}, nil, containerSB, nil, false) {
 		t.Fatal("a container Sandbox among Local Nodes is not provably unsatisfiable")
 	}
-	if admissionExhausted([]store.Node{containerNode, localNode}, nil, containerSB, nil) {
+	if admissionExhausted([]store.Node{containerNode, localNode}, nil, containerSB, nil, false) {
 		t.Fatal("a container Sandbox with a Docker Node is not exhausted")
 	}
 }
@@ -552,7 +552,7 @@ func TestAdmissionExhaustedEgress(t *testing.T) {
 		{"none", []store.Node{unfiltered, filtered}, false},
 		{"allowlist", []store.Node{filtered}, false},
 	} {
-		if got := admissionExhausted(tt.nodes, nil, sandbox(tt.mode), nil); got != tt.want {
+		if got := admissionExhausted(tt.nodes, nil, sandbox(tt.mode), nil, false); got != tt.want {
 			t.Errorf("admissionExhausted(mode %q, %d Nodes) = %v, want %v", tt.mode, len(tt.nodes), got, tt.want)
 		}
 	}
@@ -590,8 +590,53 @@ func TestAdmissionExhaustedLinks(t *testing.T) {
 		{"links, no enforcing Node", sandbox(source), []store.Node{unsupported}, true},
 		{"links, one enforcing Node", sandbox(source), []store.Node{unsupported, enforced}, false},
 	} {
-		if got := admissionExhausted(tt.nodes, nil, tt.sb, nil); got != tt.want {
+		if got := admissionExhausted(tt.nodes, nil, tt.sb, nil, false); got != tt.want {
 			t.Errorf("%s: admissionExhausted = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// api.md §3: a Sandbox with a Binding or an Endpoint only goes to a Node that
+// is minor >= 10 and enforces service_dns, on restart too.
+func TestAdmissionExhaustedServiceDNS(t *testing.T) {
+	const gib = int64(1) << 30
+	hw := mustHardware(t, nodeHardware{
+		CPUCores: 8, MemoryBytes: 32 * gib, DiskFree: 50, DiskTotal: 100,
+	})
+	minor := func(v int32) *int32 { return &v }
+	node := func(protoMinor int32, dns string) store.Node {
+		values := map[string]string{nodeproto.CapServiceDNS: dns}
+		for _, name := range nodeproto.RequiredFor("containerd") {
+			values[name] = nodeproto.ValueEnforced
+		}
+		return store.Node{
+			ID: uuid.New(), ProtoMinor: minor(protoMinor), Hardware: hw,
+			Capabilities: capabilitySnapshot(t, "containerd", values),
+			ReservedCpu:  1, ReservedMemory: 2 * gib,
+		}
+	}
+	capable := node(10, nodeproto.ValueEnforced)
+	incapable := node(10, nodeproto.ValueUnsupported)
+	outdated := node(9, nodeproto.ValueEnforced)
+	sb := store.Sandbox{Cpu: 1, Memory: gib, Runtime: "container"}
+	for _, tt := range []struct {
+		name  string
+		nodes []store.Node
+		needs bool
+		want  bool
+	}{
+		{"no Service use, no enforcing Node", []store.Node{incapable}, false, false},
+		{"a Binding or Endpoint, no enforcing Node", []store.Node{incapable}, true, true},
+		{"a Binding or Endpoint, an enforcing Node", []store.Node{incapable, capable}, true, false},
+		{"minor 9 is not enough", []store.Node{outdated}, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := admissionExhausted(tt.nodes, nil, sb, nil, tt.needs); got != tt.want {
+				t.Fatalf("admissionExhausted = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	if !serviceDNSCapable(capable) || serviceDNSCapable(incapable) || serviceDNSCapable(outdated) {
+		t.Fatal("serviceDNSCapable must require minor >= 10 and service_dns enforced")
 	}
 }
