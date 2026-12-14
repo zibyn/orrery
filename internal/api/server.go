@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -75,6 +76,14 @@ func New(cfg Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
 }
 
 func (s *Server) Serve(ctx context.Context) error {
+	// Resource is gone; every Resource becomes a read-only Volume before the
+	// Control Plane serves. It is idempotent, so ticket 08 re-runs it before
+	// dropping the Resource tables.
+	if s.generations == nil {
+		s.log.Warn("Resource migration skipped: object storage is not configured")
+	} else if err := MigrateResourcesToVolumes(ctx, s.pool, s.generations); err != nil {
+		return fmt.Errorf("migrate Resources to Volumes: %w", err)
+	}
 	go s.purgeExpired(ctx)
 	go s.reconcile.run(ctx)
 	// An import runs inside this process; one left building by a previous

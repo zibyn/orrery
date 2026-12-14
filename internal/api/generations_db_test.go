@@ -123,6 +123,16 @@ func (f *fakeGenerationStore) PutManifest(_ context.Context, owner, address stri
 	return nil
 }
 
+func (f *fakeGenerationStore) GetManifest(_ context.Context, owner, address string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	data, ok := f.manifests[owner+"/"+address]
+	if !ok {
+		return nil, objectstore.ErrNotFound
+	}
+	return data, nil
+}
+
 type generationFixture struct {
 	t       *testing.T
 	ctx     context.Context
