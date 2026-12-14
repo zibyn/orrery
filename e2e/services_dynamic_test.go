@@ -56,7 +56,7 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 
 	// The application is already running when the Endpoint joins and becomes
 	// ready; the name resolves and the Access Edge opens without a restart.
-	if status, data := call(t, http.MethodPost, "/services/"+svc.ID+"/endpoints", admin,
+	if status, data := call(t, http.MethodPost, "/api/v1/services/"+svc.ID+"/endpoints", admin,
 		map[string]any{"sandbox_id": endpoint}); status != http.StatusCreated {
 		t.Fatalf("add Endpoint: %d %s", status, data)
 	}
