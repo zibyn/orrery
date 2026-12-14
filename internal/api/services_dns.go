@@ -19,8 +19,9 @@ func serviceZone(owner uuid.UUID) string {
 // servicesByNode cuts each Node's Services set from the Binding × ready
 // Endpoint rows (node-protocol.md). Several Bindings or Endpoints of one
 // Service on a Node collapse into one entry, and an Endpoint appears once
-// however many Bindings repeat its row. A Service is identified by its owner
-// and name, the same pair that identifies it in owner_zone.
+// however many Bindings repeat its row. Consumer addresses arrive distinct and
+// ordered from SQL. A Service is identified by its owner and name, the same
+// pair that identifies it in owner_zone.
 func servicesByNode(rows []store.ListNodeServicesRow) map[uuid.UUID][]*nodev1.SandboxService {
 	type serviceSet struct {
 		service   *nodev1.SandboxService
@@ -39,25 +40,13 @@ func servicesByNode(rows []store.ListNodeServicesRow) map[uuid.UUID][]*nodev1.Sa
 		set.endpoints[id] = true
 		return true
 	}
-	distinct := func(values []string) []string {
-		seen := make(map[string]bool, len(values))
-		out := make([]string, 0, len(values))
-		for _, value := range values {
-			if value == "" || seen[value] {
-				continue
-			}
-			seen[value] = true
-			out = append(out, value)
-		}
-		return out
-	}
 	for _, row := range rows {
 		key := serviceKey{nodeID: row.NodeID, ownerID: row.OwnerID, name: row.Name}
 		set := index[key]
 		if set == nil {
 			service := &nodev1.SandboxService{
 				OwnerZone: serviceZone(row.OwnerID), Name: row.Name,
-				ConsumerAddresses: distinct(row.ConsumerAddresses),
+				ConsumerAddresses: row.ConsumerAddresses,
 			}
 			set = &serviceSet{service: service, endpoints: map[uuid.UUID]bool{}}
 			index[key] = set

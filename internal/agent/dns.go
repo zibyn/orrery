@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/net/dns/dnsmessage"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
@@ -46,7 +45,7 @@ type dnsSnapshot struct {
 // dnsServer answers Service names on the bridge gateway's UDP and TCP 53. Its
 // query path reads one immutable snapshot: no lock, no I/O (ticket 04's spike).
 type dnsServer struct {
-	mu sync.Mutex // writers only: setServices, setSources, reserveProbe, startAt and Close
+	mu sync.Mutex // writers only: replace, reserveProbe, startAt and Close
 	// snapshot is the published immutable query state.
 	snapshot atomic.Pointer[dnsSnapshot]
 	// services and sources are the latest writer inputs; publishLocked adds the
@@ -112,8 +111,9 @@ func (s *dnsServer) reserveProbe(addr netip.Addr) {
 	s.publishLocked()
 }
 
-// setServices replaces the whole Services set, keeping the source zones.
-func (s *dnsServer) setServices(services []*nodev1.SandboxService) {
+// replace replaces the whole Services set and the source zone table and
+// publishes one fresh snapshot.
+func (s *dnsServer) replace(services []*nodev1.SandboxService, sources map[netip.Addr]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	table := make(map[string]map[string]dnsService, len(services))
@@ -142,22 +142,7 @@ func (s *dnsServer) setServices(services []*nodev1.SandboxService) {
 		table[zone][name] = entry
 	}
 	s.services = table
-	s.publishLocked()
-}
-
-// setSources records which owner zone each Sandbox address belongs to.
-func (s *dnsServer) setSources(networks map[uuid.UUID]sandboxNetwork) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sources := make(map[netip.Addr]string, len(networks))
-	for _, network := range networks {
-		zone := dnsName(network.DNSZone)
-		addr, err := netip.ParseAddr(network.Address)
-		if err != nil || !addr.Is4() || zone == "" {
-			continue
-		}
-		sources[addr.Unmap()] = zone
-	}
+	// sources is owned by the caller and never mutated after it is passed.
 	s.sources = sources
 	s.publishLocked()
 }

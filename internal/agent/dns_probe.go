@@ -53,10 +53,12 @@ func (d *containerdDriver) dnsEnforced() bool {
 
 // setServices replaces the resolver's whole Services snapshot in memory.
 func (d *containerdDriver) setServices(services []*nodev1.SandboxService) {
-	if d.dns == nil {
-		return
+	d.networkMu.Lock()
+	defer d.networkMu.Unlock()
+	d.dnsServices = services
+	if d.dns != nil {
+		d.dns.replace(services, d.dnsSources)
 	}
-	d.dns.setServices(services)
 }
 
 // dnsProbe sends the reserved probe query from source and requires the A
