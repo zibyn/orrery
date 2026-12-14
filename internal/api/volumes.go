@@ -38,13 +38,14 @@ func validVolumeMode(mode string) bool {
 }
 
 type volumeDTO struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	State       string     `json:"state"`
-	Mode        string     `json:"mode"`
-	HeldBy      *string    `json:"held_by"`
-	CommittedAt *time.Time `json:"committed_at"`
-	Size        int64      `json:"size"`
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	State            string     `json:"state"`
+	Mode             string     `json:"mode"`
+	HeadGenerationID *string    `json:"head_generation_id"`
+	HeldBy           *string    `json:"held_by"`
+	CommittedAt      *time.Time `json:"committed_at"`
+	Size             int64      `json:"size"`
 	// PendingMigration: the Volume came from a Workspace whose directory is
 	// still on its Node, uploaded by a commit after the next start there.
 	PendingMigration bool       `json:"pending_migration"`
@@ -221,7 +222,8 @@ func (s *Server) volumeFromPath(w http.ResponseWriter, r *http.Request, p *princ
 func (s *Server) volumeToDTO(ctx context.Context, v store.Volume) volumeDTO {
 	dto := volumeDTO{
 		ID: v.ID.String(), Name: v.Name, State: v.State, Mode: v.Mode,
-		CreatedAt: v.CreatedAt.Time.UTC(), DeletedAt: timePtr(v.DeletedAt),
+		HeadGenerationID: uuidPtr(v.HeadGenerationID),
+		CreatedAt:        v.CreatedAt.Time.UTC(), DeletedAt: timePtr(v.DeletedAt),
 	}
 	if pending, err := s.q.VolumePendingMigration(ctx, &v.ID); err == nil {
 		dto.PendingMigration = pending

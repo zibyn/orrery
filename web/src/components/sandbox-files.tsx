@@ -3,7 +3,15 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUp, Download, File, Folder, PackagePlus, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 
-import { api, apiRaw, type FileEntry, type ResourceVersion } from '@/api'
+import {
+  api,
+  apiRaw,
+  type FileEntry,
+  type ManifestEntry,
+  type ResourceVersion,
+  type VolumeCommit,
+  type VolumeUpload,
+} from '@/api'
 import { ListPager, paginate } from '@/components/list-pager'
 import { StatusBadge } from '@/components/status-badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -43,10 +51,18 @@ import { formatLocalDateTime } from '@/lib/tokens'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 
-// Browses `source`'s files: `/sandboxes/{id}` (writable) or `/volumes/{id}`
-// (readOnly: its head Generation, no write API). Both publish via
-// `${source}/publish` (docs/spec/api.md §3, §8).
-export function SandboxFiles({ source, readOnly = false }: { source: string; readOnly?: boolean }) {
+// Browses `source`'s files: `/sandboxes/{id}` (writable, publishes a
+// Resource) or `/volumes/{id}` (its head Generation; uploading commits a new
+// head through the Volume upload API). Both list and download the head
+// (docs/spec/api.md §3, §8).
+export function SandboxFiles({
+  source,
+  baseGenerationId = null,
+}: {
+  source: string
+  baseGenerationId?: string | null
+}) {
+  const isVolume = source.startsWith('/volumes/')
   const [path, setPath] = useState('')
   // The page belongs to the directory it was picked in; opening another starts at 1.
   const [pageAt, setPageAt] = useState({ path, page: 1 })
@@ -59,11 +75,14 @@ export function SandboxFiles({ source, readOnly = false }: { source: string; rea
   })
   const paged = paginate(listing.data?.items ?? [], pageAt.path === path ? pageAt.page : 1)
 
-  const upload = useMutation({
+  const upload = useMutation<VolumeCommit | void, Error, File>({
     mutationFn: (file: File) =>
-      apiRaw('PUT', fileContentPath(source, joinPath(path, file.name)), file),
+      isVolume
+        ? uploadVolumeFile(source, path, file, baseGenerationId)
+        : apiRaw('PUT', fileContentPath(source, joinPath(path, file.name)), file),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['files', source] })
+      if (isVolume) queryClient.invalidateQueries({ queryKey: ['volume'] })
     },
   })
 
@@ -90,42 +109,40 @@ export function SandboxFiles({ source, readOnly = false }: { source: string; rea
       <CardHeader className="flex-row items-start justify-between gap-3">
         <CardTitle>{m.files_title()}</CardTitle>
         <div className="flex gap-2">
+          {!isVolume && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={publish.isPending}
+              data-testid="files-publish-dir"
+              onClick={() => startPublish(path, path.split('/').pop() ?? '')}
+            >
+              <PackagePlus data-icon="inline-start" />
+              {m.files_publish_dir()}
+            </Button>
+          )}
+          <input
+            ref={inputRef}
+            type="file"
+            aria-label={m.files_upload_aria()}
+            className="sr-only"
+            disabled={upload.isPending}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) upload.mutate(file)
+              // Allow uploading the same name again.
+              event.target.value = ''
+            }}
+          />
           <Button
             variant="outline"
             size="sm"
-            disabled={publish.isPending}
-            data-testid="files-publish-dir"
-            onClick={() => startPublish(path, path.split('/').pop() ?? '')}
+            disabled={upload.isPending}
+            onClick={() => inputRef.current?.click()}
           >
-            <PackagePlus data-icon="inline-start" />
-            {m.files_publish_dir()}
+            <Upload data-icon="inline-start" />
+            {upload.isPending ? m.files_uploading() : m.files_upload()}
           </Button>
-          {!readOnly && (
-            <>
-              <input
-                ref={inputRef}
-                type="file"
-                aria-label={m.files_upload_aria()}
-                className="sr-only"
-                disabled={upload.isPending}
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) upload.mutate(file)
-                  // Allow uploading the same name again.
-                  event.target.value = ''
-                }}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={upload.isPending}
-                onClick={() => inputRef.current?.click()}
-              >
-                <Upload data-icon="inline-start" />
-                {upload.isPending ? m.files_uploading() : m.files_upload()}
-              </Button>
-            </>
-          )}
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -251,7 +268,7 @@ export function SandboxFiles({ source, readOnly = false }: { source: string; rea
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    {(entry.type === 'file' || entry.type === 'dir') && (
+                    {!isVolume && (entry.type === 'file' || entry.type === 'dir') && (
                       <Button
                         variant="ghost"
                         size="xs"
@@ -285,8 +302,7 @@ export function SandboxFiles({ source, readOnly = false }: { source: string; rea
   )
 }
 
-function PublishStatus({ version: accepted, name }: { version: ResourceVersion; name: string }) {
-  const version = useQuery({
+function PublishStatus({ version: accepted, name }: { version: ResourceVersion; name: string }) {  const version = useQuery({
     queryKey: ['resource-version', accepted.resource_id, accepted.id],
     queryFn: () =>
       api<ResourceVersion>('GET', `/resources/${accepted.resource_id}/versions/${accepted.id}`),
@@ -308,4 +324,71 @@ function PublishStatus({ version: accepted, name }: { version: ResourceVersion; 
       </Link>
     </p>
   )
+}
+
+// Uploading into a Volume commits a new head Generation: the browser hashes
+// the file (or each 4 MiB block), PUTs the missing objects to their presigned
+// URLs and commits the session (docs/spec/api.md §3 "Volume").
+const volumeBlockSize = 4 * 1024 * 1024
+
+async function sha256Hex(data: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function checksumBase64(digest: string): string {
+  const bytes = digest.match(/.{2}/g) ?? []
+  return btoa(String.fromCharCode(...bytes.map((pair) => parseInt(pair, 16))))
+}
+
+async function uploadVolumeFile(
+  source: string,
+  dir: string,
+  file: File,
+  baseGenerationId: string | null,
+): Promise<VolumeCommit> {
+  const target = joinPath(dir, file.name)
+  const entries: ManifestEntry[] = []
+  const segments = target.split('/')
+  segments.pop()
+  let ancestor = ''
+  for (const segment of segments) {
+    ancestor = ancestor ? `${ancestor}/${segment}` : segment
+    entries.push({ path: ancestor, type: 'dir' })
+  }
+  const contents = new Map<string, ArrayBuffer>()
+  if (file.size > volumeBlockSize) {
+    const blocks: string[] = []
+    for (let offset = 0; offset < file.size; offset += volumeBlockSize) {
+      const bytes = await file
+        .slice(offset, Math.min(file.size, offset + volumeBlockSize))
+        .arrayBuffer()
+      const digest = await sha256Hex(bytes)
+      blocks.push(digest)
+      contents.set(digest, bytes)
+    }
+    entries.push({ path: target, type: 'file', size: file.size, blocks })
+  } else {
+    const bytes = await file.arrayBuffer()
+    const digest = await sha256Hex(bytes)
+    contents.set(digest, bytes)
+    entries.push({ path: target, type: 'file', size: file.size, sha256: digest })
+  }
+  const upload = await api<VolumeUpload>('POST', `${source}/uploads`, {
+    base_generation_id: baseGenerationId,
+    entries,
+  })
+  for (const put of upload.puts) {
+    const bytes = contents.get(put.sha256)
+    if (!bytes) throw new Error(`the server asked for an unknown object ${put.sha256}`)
+    const response = await fetch(put.url, {
+      method: 'PUT',
+      body: bytes,
+      headers: { 'x-amz-checksum-sha256': checksumBase64(put.sha256) },
+    })
+    if (!response.ok) throw new Error(`upload failed: HTTP ${response.status}`)
+  }
+  return api<VolumeCommit>('POST', `${source}/uploads/${upload.upload_id}/commit`)
 }

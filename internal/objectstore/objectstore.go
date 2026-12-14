@@ -204,6 +204,18 @@ func (s *Store) GetGeneration(ctx context.Context, ownerID, id string) ([]byte, 
 	return s.get(ctx, GenerationKey(ownerID, id))
 }
 
+// PutGeneration stores a Generation manifest the Control Plane committed
+// itself (a Volume upload). Agents upload theirs through a presigned URL.
+func (s *Store) PutGeneration(ctx context.Context, ownerID, id string, data []byte) error {
+	_, err := s.ops.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(GenerationKey(ownerID, id)),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String("application/json"),
+	})
+	return err
+}
+
 // GetObject reads a CAS object over the internal endpoint and rejects bytes
 // whose SHA-256 is not sha256hex. It is for the Control Plane's own reads
 // (Volume files): presigned URLs name the public endpoint, which the Control

@@ -223,15 +223,19 @@ type DownloadURLs struct {
 	URLs []string `json:"urls"`
 }
 
-// Volume is a named, writable directory in object storage, held by at most
-// one Sandbox at a time.
+// Volume is a named directory in object storage, held by at most one
+// Sandbox at a time (read-write) or mounted read-only by many.
 type Volume struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	State       string     `json:"state"`
-	HeldBy      *string    `json:"held_by"`
-	CommittedAt *time.Time `json:"committed_at"`
-	Size        int64      `json:"size"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Mode  string `json:"mode"`
+	// HeadGenerationID is the Generation a new mount pins; null before the
+	// first commit. A write names it as base_generation_id.
+	HeadGenerationID *string    `json:"head_generation_id"`
+	HeldBy           *string    `json:"held_by"`
+	CommittedAt      *time.Time `json:"committed_at"`
+	Size             int64      `json:"size"`
 	// PendingMigration: migrated from a Workspace whose directory is still
 	// on its Node (api.md §3).
 	PendingMigration bool       `json:"pending_migration"`

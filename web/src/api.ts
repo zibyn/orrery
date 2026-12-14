@@ -121,6 +121,9 @@ export type Volume = {
   state: 'ready' | 'deleted'
   // Fixed at creation (api.md §3).
   mode: VolumeMode
+  // The Generation a new mount pins; null until the first commit. A write
+  // names it as base_generation_id.
+  head_generation_id: string | null
   // The Sandbox holding the Volume, if any (api.md §3).
   held_by: string | null
   // From the head Generation; null until the first commit.
@@ -132,6 +135,17 @@ export type Volume = {
   created_at: string
   deleted_at: string | null
 }
+
+// One object an upload still needs, with its presigned PUT.
+export type UploadPut = { sha256: string; url: string }
+
+export type VolumeUpload = {
+  upload_id: string
+  expires_at: string
+  puts: UploadPut[]
+}
+
+export type VolumeCommit = { generation_id: string; size: number }
 
 export type Snapshot = {
   id: string

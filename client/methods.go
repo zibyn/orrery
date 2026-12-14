@@ -298,10 +298,20 @@ func (c *Client) SetResourceCurrent(ctx context.Context, id, version, ifMatch st
 
 // Volumes (api.md §3).
 
-// CreateVolume creates a Volume.
+// CreateVolume creates a read-write Volume.
 func (c *Client) CreateVolume(ctx context.Context, name, idempotencyKey string) (*Volume, error) {
+	return c.CreateVolumeMode(ctx, name, "", idempotencyKey)
+}
+
+// CreateVolumeMode creates a Volume with the given mode; empty means the
+// server default, read-write.
+func (c *Client) CreateVolumeMode(ctx context.Context, name, mode, idempotencyKey string) (*Volume, error) {
 	var out Volume
-	err := c.do(ctx, http.MethodPost, "/api/v1/volumes", nil, map[string]string{"name": name}, &out, idempotencyKey)
+	body := map[string]string{"name": name}
+	if mode != "" {
+		body["mode"] = mode
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/volumes", nil, body, &out, idempotencyKey)
 	return &out, err
 }
 
@@ -347,6 +357,39 @@ func (c *Client) StatVolumeFile(ctx context.Context, volumeID, path string) (*Fi
 	var out FileEntry
 	err := c.do(ctx, http.MethodGet, "/api/v1/volumes/"+url.PathEscape(volumeID)+"/files/stat",
 		url.Values{"path": {path}}, nil, &out, "")
+	return &out, err
+}
+
+// CreateVolumeUpload opens a Volume upload session. A resubmitted manifest
+// resumes it and signs only the objects still missing.
+func (c *Client) CreateVolumeUpload(ctx context.Context, volumeID string, request VolumeUploadRequest) (*Upload, error) {
+	var out Upload
+	err := c.do(ctx, http.MethodPost, "/api/v1/volumes/"+url.PathEscape(volumeID)+"/uploads", nil, request, &out, "")
+	return &out, err
+}
+
+// CommitVolumeUpload merges the session onto its base head and returns the new
+// Generation.
+func (c *Client) CommitVolumeUpload(ctx context.Context, volumeID, uploadID string) (*VolumeCommit, error) {
+	var out VolumeCommit
+	err := c.do(ctx, http.MethodPost,
+		"/api/v1/volumes/"+url.PathEscape(volumeID)+"/uploads/"+url.PathEscape(uploadID)+"/commit", nil, nil, &out, "")
+	return &out, err
+}
+
+// VolumeManifest returns the Volume's head Generation entries.
+func (c *Client) VolumeManifest(ctx context.Context, volumeID string) (*VolumeManifest, error) {
+	var out VolumeManifest
+	err := c.do(ctx, http.MethodGet, "/api/v1/volumes/"+url.PathEscape(volumeID)+"/manifest", nil, nil, &out, "")
+	return &out, err
+}
+
+// CreateVolumeDownloads returns presigned URLs for the requested objects of
+// the Volume's head Generation.
+func (c *Client) CreateVolumeDownloads(ctx context.Context, volumeID string, sha256 []string) (*DownloadURLs, error) {
+	var out DownloadURLs
+	err := c.do(ctx, http.MethodPost, "/api/v1/volumes/"+url.PathEscape(volumeID)+"/files/downloads", nil,
+		map[string]any{"sha256": sha256}, &out, "")
 	return &out, err
 }
 

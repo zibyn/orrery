@@ -1055,6 +1055,31 @@ LIMIT 1;
 -- name: DeleteUpload :exec
 DELETE FROM uploads WHERE id = $1;
 
+-- Volume upload sessions (Volumes, api.md §3 "Volume"). A session holds the
+-- requested entries and deletes until commit merges them onto
+-- base_generation_id.
+
+-- name: CreateVolumeUpload :exec
+INSERT INTO volume_uploads (id, owner_id, volume_id, base_generation_id, address, manifest, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: GetVolumeUpload :one
+SELECT * FROM volume_uploads WHERE id = $1;
+
+-- ReusableVolumeUpload is the resume rule: an unexpired session for the same
+-- Volume and request address is reused (api.md §3).
+-- name: ReusableVolumeUpload :one
+SELECT * FROM volume_uploads
+WHERE volume_id = $1 AND address = $2 AND expires_at > now()
+ORDER BY created_at DESC, id
+LIMIT 1;
+
+-- name: DeleteVolumeUpload :exec
+DELETE FROM volume_uploads WHERE id = $1;
+
+-- name: DeleteExpiredVolumeUploads :execrows
+DELETE FROM volume_uploads WHERE expires_at <= now();
+
 -- Presign authorization (node-protocol.md "Presign")
 --
 -- Only objects and manifests of versions mounted by a Sandbox (including a

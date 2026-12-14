@@ -99,6 +99,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runFiles(c, rest[1:], stderr)
 	case "resource":
 		err = runResource(c, rest[1:], stderr)
+	case "volume":
+		err = runVolume(c, rest[1:], stderr)
 	case "node":
 		err = runNode(c, rest[1:], stderr)
 	case "port-forward":
@@ -149,6 +151,13 @@ commands:
   resource push <dir> <name>        upload and publish a directory
   resource pull <name>[@version] <dir>
                                     download a version into a directory
+  volume create [--mode rw|ro] <name>
+  volume ls
+  volume rm <volume> <path>         delete a path from the Volume head
+  volume push <dir> <volume>[:<path>]
+                                    upload a directory as a new head
+  volume pull <volume>[:<path>] <dir>
+                                    download the head into a directory
   node pause|resume|delete <id>     admin: pause, resume or delete a Node
   node declare-lost <id>            declare an unreachable Node lost (admin)
   port-forward <sandbox-id> [LOCAL:]REMOTE

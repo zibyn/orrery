@@ -64,6 +64,23 @@ func (f *fakeGenerationStore) GetGeneration(_ context.Context, owner, id string)
 	return data, nil
 }
 
+func (f *fakeGenerationStore) PutGeneration(_ context.Context, owner, id string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.generations[owner+"/"+id] = data
+	return nil
+}
+
+// PresignPutURL and PresignGetURL name an in-memory object; API tests mark
+// objects present with putContent instead of following them.
+func (f *fakeGenerationStore) PresignPutURL(_ context.Context, owner, digest string) (string, error) {
+	return "https://objects.example/" + owner + "/" + digest, nil
+}
+
+func (f *fakeGenerationStore) PresignGetURL(_ context.Context, owner, digest string) (string, error) {
+	return "https://objects.example/" + owner + "/" + digest, nil
+}
+
 func (f *fakeGenerationStore) DeleteGeneration(_ context.Context, owner, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

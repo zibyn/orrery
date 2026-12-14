@@ -1498,6 +1498,38 @@ func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Vol
 	return i, err
 }
 
+const createVolumeUpload = `-- name: CreateVolumeUpload :exec
+
+INSERT INTO volume_uploads (id, owner_id, volume_id, base_generation_id, address, manifest, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type CreateVolumeUploadParams struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	VolumeID         uuid.UUID
+	BaseGenerationID *uuid.UUID
+	Address          string
+	Manifest         json.RawMessage
+	ExpiresAt        pgtype.Timestamptz
+}
+
+// Volume upload sessions (Volumes, api.md §3 "Volume"). A session holds the
+// requested entries and deletes until commit merges them onto
+// base_generation_id.
+func (q *Queries) CreateVolumeUpload(ctx context.Context, arg CreateVolumeUploadParams) error {
+	_, err := q.db.Exec(ctx, createVolumeUpload,
+		arg.ID,
+		arg.OwnerID,
+		arg.VolumeID,
+		arg.BaseGenerationID,
+		arg.Address,
+		arg.Manifest,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const deleteAllocation = `-- name: DeleteAllocation :exec
 DELETE FROM allocations WHERE sandbox_id = $1
 `
@@ -1576,6 +1608,18 @@ DELETE FROM uploads WHERE expires_at <= now()
 
 func (q *Queries) DeleteExpiredUploads(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredUploads)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredVolumeUploads = `-- name: DeleteExpiredVolumeUploads :execrows
+DELETE FROM volume_uploads WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredVolumeUploads(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVolumeUploads)
 	if err != nil {
 		return 0, err
 	}
@@ -1863,6 +1907,15 @@ DELETE FROM legacy_dirs WHERE volume_id = $1
 
 func (q *Queries) DeleteVolumeLegacyDir(ctx context.Context, volumeID *uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteVolumeLegacyDir, volumeID)
+	return err
+}
+
+const deleteVolumeUpload = `-- name: DeleteVolumeUpload :exec
+DELETE FROM volume_uploads WHERE id = $1
+`
+
+func (q *Queries) DeleteVolumeUpload(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteVolumeUpload, id)
 	return err
 }
 
@@ -3383,6 +3436,26 @@ func (q *Queries) GetVolumeHolder(ctx context.Context, volumeID uuid.UUID) (uuid
 	var sandbox_id uuid.UUID
 	err := row.Scan(&sandbox_id)
 	return sandbox_id, err
+}
+
+const getVolumeUpload = `-- name: GetVolumeUpload :one
+SELECT id, owner_id, volume_id, base_generation_id, address, manifest, expires_at, created_at FROM volume_uploads WHERE id = $1
+`
+
+func (q *Queries) GetVolumeUpload(ctx context.Context, id uuid.UUID) (VolumeUpload, error) {
+	row := q.db.QueryRow(ctx, getVolumeUpload, id)
+	var i VolumeUpload
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.VolumeID,
+		&i.BaseGenerationID,
+		&i.Address,
+		&i.Manifest,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertAudit = `-- name: InsertAudit :exec
@@ -6707,6 +6780,36 @@ func (q *Queries) ReusableUpload(ctx context.Context, arg ReusableUploadParams) 
 	err := row.Scan(
 		&i.ID,
 		&i.ResourceID,
+		&i.Address,
+		&i.Manifest,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const reusableVolumeUpload = `-- name: ReusableVolumeUpload :one
+SELECT id, owner_id, volume_id, base_generation_id, address, manifest, expires_at, created_at FROM volume_uploads
+WHERE volume_id = $1 AND address = $2 AND expires_at > now()
+ORDER BY created_at DESC, id
+LIMIT 1
+`
+
+type ReusableVolumeUploadParams struct {
+	VolumeID uuid.UUID
+	Address  string
+}
+
+// ReusableVolumeUpload is the resume rule: an unexpired session for the same
+// Volume and request address is reused (api.md §3).
+func (q *Queries) ReusableVolumeUpload(ctx context.Context, arg ReusableVolumeUploadParams) (VolumeUpload, error) {
+	row := q.db.QueryRow(ctx, reusableVolumeUpload, arg.VolumeID, arg.Address)
+	var i VolumeUpload
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.VolumeID,
+		&i.BaseGenerationID,
 		&i.Address,
 		&i.Manifest,
 		&i.ExpiresAt,

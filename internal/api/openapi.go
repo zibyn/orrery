@@ -162,6 +162,11 @@ func responsesFor(rt route) map[string]any {
 		responses["503"] = problemResponse("unavailable")
 	case "createResourceVersion", "getResourceManifest", "createResourceDownloads":
 		responses["503"] = problemResponse("unavailable")
+	case "createVolumeUpload":
+		responses["413"] = problemResponse("payload_too_large")
+		responses["503"] = problemResponse("unavailable")
+	case "commitVolumeUpload", "getVolumeManifest", "createVolumeDownloads":
+		responses["503"] = problemResponse("unavailable")
 	case "publishSandbox":
 		responses["503"] = problemResponse("unavailable")
 	case "setResourceCurrent":
@@ -530,18 +535,20 @@ func schemas() map[string]any {
 		},
 		"Volume": map[string]any{
 			"type":        "object",
-			"description": "A named, writable directory in object storage, bound to no Node and held by at most one Sandbox at a time.",
-			"required":    []string{"id", "name", "state", "held_by", "committed_at", "size", "pending_migration", "created_at"},
+			"description": "A named directory in object storage, bound to no Node and held by at most one Sandbox at a time (read-write) or mounted read-only by many (read-only).",
+			"required":    []string{"id", "name", "state", "mode", "head_generation_id", "held_by", "committed_at", "size", "pending_migration", "created_at"},
 			"properties": map[string]any{
-				"id":                map[string]any{"type": "string", "format": "uuid"},
-				"name":              map[string]any{"type": "string"},
-				"state":             map[string]any{"type": "string", "enum": []string{VolumeReady, VolumeDeleted}},
-				"held_by":           map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Sandbox holding the Volume, from pending until it stops, fails or finishes deleting."},
-				"committed_at":      map[string]any{"type": []string{"string", "null"}, "format": "date-time", "description": "When the head Generation was committed; null before the first commit."},
-				"size":              map[string]any{"type": "integer", "description": "Bytes in the head Generation."},
-				"pending_migration": map[string]any{"type": "boolean", "description": "Migrated from a Workspace whose directory is still on its Node: the content appears after a Sandbox mounting the Volume starts there and commits."},
-				"created_at":        map[string]any{"type": "string", "format": "date-time"},
-				"deleted_at":        nullableTime,
+				"id":                 map[string]any{"type": "string", "format": "uuid"},
+				"name":               map[string]any{"type": "string"},
+				"state":              map[string]any{"type": "string", "enum": []string{VolumeReady, VolumeDeleted}},
+				"mode":               map[string]any{"type": "string", "enum": []string{VolumeModeReadWrite, VolumeModeReadOnly}, "description": "Fixed at creation."},
+				"head_generation_id": map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Generation a new mount pins; null before the first commit."},
+				"held_by":            map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Sandbox holding the Volume, from pending until it stops, fails or finishes deleting."},
+				"committed_at":       map[string]any{"type": []string{"string", "null"}, "format": "date-time", "description": "When the head Generation was committed; null before the first commit."},
+				"size":               map[string]any{"type": "integer", "description": "Bytes in the head Generation."},
+				"pending_migration":  map[string]any{"type": "boolean", "description": "Migrated from a Workspace whose directory is still on its Node: the content appears after a Sandbox mounting the Volume starts there and commits."},
+				"created_at":         map[string]any{"type": "string", "format": "date-time"},
+				"deleted_at":         nullableTime,
 			},
 		},
 		"VolumeList": map[string]any{
@@ -550,6 +557,38 @@ func schemas() map[string]any {
 			"properties": map[string]any{
 				"items":       map[string]any{"type": "array", "items": schemaRef("Volume")},
 				"next_cursor": nullableString,
+			},
+		},
+		"VolumeUploadRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"entries"},
+			"properties": map[string]any{
+				"base_generation_id": map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The head the change applies to; a mismatch is 409. Omit for a never-committed Volume."},
+				"entries":            map[string]any{"type": "array", "items": schemaRef("ManifestEntry"), "description": "Entries to add or replace. The server fixes mode to 0644 (executable 0755), uid/gid to 0 and mtime to the commit time."},
+				"delete":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Paths relative to the Volume root; deleting a directory removes every entry under it."},
+			},
+		},
+		"VolumeCommit": map[string]any{
+			"type":     "object",
+			"required": []string{"generation_id", "size"},
+			"properties": map[string]any{
+				"generation_id": map[string]any{"type": "string", "format": "uuid"},
+				"size":          map[string]any{"type": "integer", "description": "Bytes in the new head Generation."},
+			},
+		},
+		"VolumeManifest": map[string]any{
+			"type":     "object",
+			"required": []string{"generation_id", "entries"},
+			"properties": map[string]any{
+				"generation_id": nullableString,
+				"entries":       map[string]any{"type": "array", "items": map[string]any{"type": "object", "description": "A Generation entry: path, type, size, sha256, blocks, target, mode, uid, gid and mtime."}},
+			},
+		},
+		"VolumeDownloadsRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"sha256"},
+			"properties": map[string]any{
+				"sha256": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Object digests: a small file's sha256, or one 4 MiB block of a large file."},
 			},
 		},
 		"SandboxVolume": map[string]any{

@@ -26,11 +26,16 @@ import (
 type generationStore interface {
 	HeadSHA256(ctx context.Context, ownerID, sha256hex string) (string, error)
 	GetGeneration(ctx context.Context, ownerID, id string) ([]byte, error)
+	PutGeneration(ctx context.Context, ownerID, id string, data []byte) error
 	DeleteGeneration(ctx context.Context, ownerID, id string) error
 	// GetObject reads and verifies a CAS object over the internal endpoint;
 	// presigned URLs name the public one, for Nodes and clients.
 	GetObject(ctx context.Context, ownerID, sha256hex string) ([]byte, error)
 	PutManifest(ctx context.Context, ownerID, address string, data []byte) error
+	// PresignPutURL and PresignGetURL sign client object uploads and
+	// downloads of a Volume's CAS objects with their checksum.
+	PresignPutURL(ctx context.Context, ownerID, sha256hex string) (string, error)
+	PresignGetURL(ctx context.Context, ownerID, sha256hex string) (string, error)
 }
 
 // SubmitGeneration opens a Generation commit (node-protocol.md "Generation

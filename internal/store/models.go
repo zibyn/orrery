@@ -358,3 +358,14 @@ type Volume struct {
 	DeletedAt        pgtype.Timestamptz
 	Mode             string
 }
+
+type VolumeUpload struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	VolumeID         uuid.UUID
+	BaseGenerationID *uuid.UUID
+	Address          string
+	Manifest         json.RawMessage
+	ExpiresAt        pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
