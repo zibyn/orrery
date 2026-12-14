@@ -28,12 +28,21 @@ const (
 	dnsMaxUDP    = 1232
 )
 
+// dnsService is one Service name in an owner zone: its ready endpoint
+// addresses, and the consumer addresses bound to it on this Node. Only those
+// sources may resolve the name (api.md §3, runtime.md §13).
+type dnsService struct {
+	addrs   []netip.Addr
+	allowed map[netip.Addr]bool
+}
+
 // dnsSnapshot is the resolver's lock-free query state: owner zone -> Service
-// name -> ready endpoint addresses, and Sandbox address -> owner zone
-// (api.md §3, runtime.md §13). A name present with no address exists without
-// a ready endpoint (NODATA).
+// name -> ready endpoint addresses and allowed sources, and Sandbox address ->
+// owner zone (api.md §3, runtime.md §13). A name present with no address
+// exists without a ready endpoint (NODATA); a same-owner source that is not
+// bound sees the name as absent (NXDOMAIN).
 type dnsSnapshot struct {
-	services map[string]map[string][]netip.Addr
+	services map[string]map[string]dnsService
 	sources  map[netip.Addr]string
 }
 
@@ -50,7 +59,7 @@ type dnsServer struct {
 func newDNSServer() *dnsServer {
 	s := &dnsServer{}
 	s.snapshot.Store(&dnsSnapshot{
-		services: map[string]map[string][]netip.Addr{},
+		services: map[string]map[string]dnsService{},
 		sources:  map[netip.Addr]string{},
 	})
 	return s
@@ -65,22 +74,30 @@ func dnsName(name string) string {
 func (s *dnsServer) setServices(services []*nodev1.SandboxService) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	table := make(map[string]map[string][]netip.Addr, len(services))
+	table := make(map[string]map[string]dnsService, len(services))
 	for _, service := range services {
 		zone, name := dnsName(service.GetOwnerZone()), dnsName(service.GetName())
 		if zone == "" || name == "" || strings.Contains(name, ".") {
 			continue
 		}
 		if table[zone] == nil {
-			table[zone] = map[string][]netip.Addr{}
+			table[zone] = map[string]dnsService{}
 		}
-		addrs := table[zone][name]
+		entry, exists := table[zone][name]
+		if !exists {
+			entry.allowed = map[netip.Addr]bool{}
+		}
 		for _, endpoint := range service.GetEndpoints() {
 			if addr, err := netip.ParseAddr(endpoint.GetAddress()); err == nil && addr.Is4() {
-				addrs = append(addrs, addr)
+				entry.addrs = append(entry.addrs, addr)
 			}
 		}
-		table[zone][name] = addrs
+		for _, raw := range service.GetConsumerAddresses() {
+			if addr, err := netip.ParseAddr(raw); err == nil && addr.Is4() {
+				entry.allowed[addr.Unmap()] = true
+			}
+		}
+		table[zone][name] = entry
 	}
 	old := s.snapshot.Load()
 	s.snapshot.Store(&dnsSnapshot{services: table, sources: old.sources})
@@ -251,12 +268,14 @@ func (s *dnsServer) answer(query []byte, source netip.Addr) []byte {
 			// Service names are single labels (api.md §3).
 			rcode = dnsmessage.RCodeNameError
 		default:
-			services, exists := snapshot.services[zone][label]
+			entry, exists := snapshot.services[zone][label]
 			switch {
-			case !exists:
+			case !exists || !entry.allowed[source.Unmap()]:
+				// An unbound consumer or another owner's Source sees no name
+				// (api.md §3: an unbound consumer resolves nothing).
 				rcode = dnsmessage.RCodeNameError
 			case question.Type == dnsmessage.TypeA:
-				addrs = services
+				addrs = entry.addrs
 			}
 		}
 	}

@@ -84,6 +84,8 @@ func (s *Server) purgeExpiredRows(ctx context.Context) {
 			{"Volume idempotency keys", func() error { return q.PurgeVolumeIdempotencyKeys(ctx) }},
 			{"expired Volume uploads", func() error { _, err := q.DeleteExpiredVolumeUploads(ctx); return err }},
 			{"Snapshot idempotency keys", func() error { return q.PurgeSnapshotIdempotencyKeys(ctx) }},
+			{"Service idempotency keys", func() error { return q.PurgeServiceIdempotencyKeys(ctx) }},
+			{"Service tombstones", func() error { return q.PurgeServiceTombstones(ctx) }},
 			{"Enrollment Packets", func() error { return q.PurgeEnrollmentPackets(ctx) }},
 			{"expired tokens", func() error { return q.PurgeExpiredTokens(ctx) }},
 			{"CLI logins", func() error { return q.PurgeCLILogins(ctx) }},

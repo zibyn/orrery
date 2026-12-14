@@ -108,7 +108,8 @@ func TestDNSAnswersAService(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{{
 		ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
-		Endpoints: []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}},
+		ConsumerAddresses: []string{"127.0.0.1"},
+		Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}},
 	}})
 
 	for _, tcp := range []bool{false, true} {
@@ -135,9 +136,11 @@ func TestDNSAnswersAService(t *testing.T) {
 func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "noready", Ports: []uint32{5432}},
+		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "noready", Ports: []uint32{5432},
+			ConsumerAddresses: []string{"127.0.0.1"}},
 		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
-			Endpoints: []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
+			ConsumerAddresses: []string{"127.0.0.1"},
+			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
 	})
 	tests := []struct {
 		name   string
@@ -169,5 +172,36 @@ func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 	server.setSources(map[uuid.UUID]sandboxNetwork{})
 	if header, _ := testDNSClient(t, addr, "postgres."+testZone, dnsmessage.TypeA, false); header.RCode != dnsmessage.RCodeServerFailure {
 		t.Fatalf("unknown source rcode = %v, want SERVFAIL", header.RCode)
+	}
+}
+
+// api.md §3: only a consumer bound to the Service on this Node resolves its
+// name. An unbound same-owner Sandbox gets NXDOMAIN, and a source outside the
+// Service's owner zone gets SERVFAIL.
+func TestDNSRequiresAConsumerBinding(t *testing.T) {
+	server, addr := newTestDNS(t, testZone)
+	server.setServices([]*nodev1.SandboxService{
+		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "bound", Ports: []uint32{5432},
+			ConsumerAddresses: []string{"127.0.0.1"},
+			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
+		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "unbound", Ports: []uint32{5432},
+			ConsumerAddresses: []string{"10.213.0.77"},
+			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.43"}}},
+	})
+
+	header, answers := testDNSClient(t, addr, "bound."+testZone, dnsmessage.TypeA, false)
+	if header.RCode != dnsmessage.RCodeSuccess || len(answers) != 1 {
+		t.Fatalf("bound consumer = %v with %d answers, want NOERROR and 1", header.RCode, len(answers))
+	}
+	// The source is in the owner zone but has no Binding: the name is absent.
+	header, answers = testDNSClient(t, addr, "unbound."+testZone, dnsmessage.TypeA, false)
+	if header.RCode != dnsmessage.RCodeNameError || len(answers) != 0 {
+		t.Fatalf("unbound same-owner consumer = %v with %d answers, want NXDOMAIN and 0", header.RCode, len(answers))
+	}
+	// A query for another owner's zone is SERVFAIL, so libc tries upstream.
+	otherZone := "ffeeddccbbaa99887766554433221100.orrery"
+	header, _ = testDNSClient(t, addr, "bound."+otherZone, dnsmessage.TypeA, false)
+	if header.RCode != dnsmessage.RCodeServerFailure {
+		t.Fatalf("cross-owner rcode = %v, want SERVFAIL", header.RCode)
 	}
 }

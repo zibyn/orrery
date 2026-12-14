@@ -22,30 +22,56 @@ func serviceZone(owner uuid.UUID) string {
 
 // servicesByNode cuts each Node's Services set from the Binding × ready
 // Endpoint rows (node-protocol.md). Several Bindings or Endpoints of one
-// Service on a Node collapse into one entry.
+// Service on a Node collapse into one entry, and an Endpoint appears once
+// however many Bindings repeat its row.
 func servicesByNode(rows []store.ListNodeServicesRow) map[uuid.UUID][]*nodev1.SandboxService {
+	type serviceSet struct {
+		service   *nodev1.SandboxService
+		endpoints map[uuid.UUID]bool
+	}
 	out := map[uuid.UUID][]*nodev1.SandboxService{}
-	index := map[uuid.UUID]map[uuid.UUID]*nodev1.SandboxService{}
+	index := map[uuid.UUID]map[uuid.UUID]*serviceSet{}
+	seenEndpoint := func(set *serviceSet, id uuid.UUID) bool {
+		if id == uuid.Nil || set.endpoints[id] {
+			return false
+		}
+		set.endpoints[id] = true
+		return true
+	}
+	distinct := func(values []string) []string {
+		seen := make(map[string]bool, len(values))
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if value == "" || seen[value] {
+				continue
+			}
+			seen[value] = true
+			out = append(out, value)
+		}
+		return out
+	}
 	for _, row := range rows {
 		byService := index[row.NodeID]
 		if byService == nil {
-			byService = map[uuid.UUID]*nodev1.SandboxService{}
+			byService = map[uuid.UUID]*serviceSet{}
 			index[row.NodeID] = byService
 		}
-		service := byService[row.ServiceID]
-		if service == nil {
-			service = &nodev1.SandboxService{
+		set := byService[row.ServiceID]
+		if set == nil {
+			service := &nodev1.SandboxService{
 				ServiceId: row.ServiceID.String(), OwnerZone: serviceZone(row.OwnerID), Name: row.Name,
+				ConsumerAddresses: distinct(row.ConsumerAddresses),
 			}
 			for _, port := range row.Ports {
 				service.Ports = append(service.Ports, uint32(port))
 			}
-			byService[row.ServiceID] = service
+			set = &serviceSet{service: service, endpoints: map[uuid.UUID]bool{}}
+			byService[row.ServiceID] = set
 			out[row.NodeID] = append(out[row.NodeID], service)
 		}
 		// A Service with no ready Endpoint has one row with a zero id.
-		if row.EndpointID != uuid.Nil {
-			service.Endpoints = append(service.Endpoints, &nodev1.ServiceEndpoint{
+		if seenEndpoint(set, row.EndpointID) {
+			set.service.Endpoints = append(set.service.Endpoints, &nodev1.ServiceEndpoint{
 				EndpointId: row.EndpointID.String(), Address: row.Address,
 			})
 		}
@@ -53,21 +79,14 @@ func servicesByNode(rows []store.ListNodeServicesRow) map[uuid.UUID][]*nodev1.Sa
 	return out
 }
 
-// serviceDNSCapable reports whether a Node may run a Service consumer or
-// endpoint: the Agent understands minor 10 and its self-check enforces
-// service_dns (api.md §3, node-protocol.md).
-func serviceDNSCapable(node store.Node) bool {
-	return node.ProtoMinor != nil && *node.ProtoMinor >= servicesMinor &&
-		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapServiceDNS)
-}
-
 // serviceParticipantCapable reports whether a Node may run a Service consumer
-// or endpoint: its Agent must enforce service_dns for the zone and
-// sandbox_links for the compiled Access Edge. The two self-checks are
-// independent, so one can be reported without the other (api.md §3,
-// runtime.md §13, §15).
+// or endpoint: its Agent understands minor 10 and its self-check enforces
+// service_dns for the zone and sandbox_links for the compiled Access Edge. The
+// two self-checks are independent, so one can be reported without the other
+// (api.md §3, runtime.md §13, §15).
 func serviceParticipantCapable(node store.Node) bool {
-	return serviceDNSCapable(node) &&
+	return node.ProtoMinor != nil && *node.ProtoMinor >= servicesMinor &&
+		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapServiceDNS) &&
 		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSandboxLinks)
 }
 
