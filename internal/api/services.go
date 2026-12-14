@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -342,6 +344,19 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		s.internal(w, "look up Endpoint", err)
 		return
 	}
+	// A placed Endpoint may only join a Service whose placed consumers are on
+	// the same Node or reachable over the Mesh (runtime.md §15). A pending or
+	// stopped Endpoint is not placed and constrains nothing.
+	if SandboxState(sb.State) == SandboxReady && sb.NodeID != nil {
+		peers, err := q.ListServiceReadyConsumerNodes(ctx, svc.ID)
+		if err != nil {
+			s.internal(w, "list ready consumer Nodes", err)
+			return
+		}
+		if s.placementConflict(w, *sb.NodeID, peers) {
+			return
+		}
+	}
 	count, err := q.CountServiceEndpoints(ctx, svc.ID)
 	if err != nil {
 		s.internal(w, "count Endpoints", err)
@@ -493,6 +508,19 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		s.internal(w, "look up Binding", err)
 		return
 	}
+	// A placed consumer may only bind a Service whose ready Endpoints are on
+	// the same Node or reachable over the Mesh (runtime.md §15). A pending or
+	// stopped consumer is not placed and constrains nothing.
+	if SandboxState(consumer.State) == SandboxReady && consumer.NodeID != nil {
+		peers, err := s.q.ListServiceReadyEndpointNodes(ctx, svc.ID)
+		if err != nil {
+			s.internal(w, "list ready Endpoint Nodes", err)
+			return
+		}
+		if s.placementConflict(w, *consumer.NodeID, peers) {
+			return
+		}
+	}
 	count, err := s.q.CountSandboxBindings(ctx, consumer.ID)
 	if err != nil {
 		s.internal(w, "count Bindings", err)
@@ -603,18 +631,35 @@ func (r *reconciler) clearUnreadyEndpoints(ctx context.Context) {
 }
 
 // serviceDNSPlaceable mirrors the Link create-time check: a Binding or
-// Endpoint needs a Node whose Agent enforces service_dns, otherwise it can
-// never be placed (api.md §3).
+// Endpoint needs a Node whose Agent enforces both service_dns and
+// sandbox_links, otherwise it can never be placed (api.md §3).
 func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context) bool {
 	nodes, err := s.q.ListAllNodes(ctx)
 	if err != nil {
 		s.internal(w, "list Nodes", err)
 		return false
 	}
-	if !slices.ContainsFunc(nodes, serviceDNSCapable) {
-		writeProblem(w, "unsupported", "no Node enforces service_dns, so a Service Binding or Endpoint cannot be placed")
+	if !slices.ContainsFunc(nodes, serviceParticipantCapable) {
+		writeProblem(w, "unsupported", "no Node enforces both service_dns and sandbox_links, so a Service Binding or Endpoint cannot be placed")
 		return false
 	}
+	return true
+}
+
+// placementConflict writes 409 when a placed Service participant cannot reach
+// one of the other side's placed Nodes: each must be the same Node or have a
+// live Mesh path (runtime.md §15). The in-memory matrix is empty after a
+// Control Plane restart until the next round of reports, so that counts as no
+// path.
+func (s *Server) placementConflict(w http.ResponseWriter, local uuid.UUID, peers []uuid.UUID) bool {
+	now := time.Now()
+	live := func(a, b uuid.UUID) bool { return s.mesh.live(a, b, now) }
+	peer, unreachable := unreachablePeer(peers, local, live)
+	if !unreachable {
+		return false
+	}
+	writeProblem(w, "conflict", fmt.Sprintf(
+		"Nodes %s and %s have no live Mesh path, so the Service Binding or Endpoint cannot be placed", local, peer))
 	return true
 }
 

@@ -354,6 +354,28 @@ FROM sandboxes t
 WHERE sqlc.arg(source_id)::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AND t.node_id IS NOT NULL
   AND t.state NOT IN ('pending', 'failed', 'deleted');
 
+-- ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
+-- the Services a Sandbox consumes: the consumer is placed on the same Node or
+-- a Mesh-reachable one (runtime.md §15).
+-- name: ListBindingEndpointNodes :many
+SELECT DISTINCT t.node_id::uuid AS node_id
+FROM sandbox_bindings b
+JOIN services sv ON sv.id = b.service_id AND sv.deleted_at IS NULL
+JOIN service_endpoints e ON e.service_id = sv.id AND e.ready
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE b.sandbox_id = $1 AND t.state = 'ready' AND t.node_id IS NOT NULL;
+
+-- ListEndpointConsumerNodes is the distinct Nodes of the ready consumers
+-- bound to any Service a Sandbox is an Endpoint of: the Endpoint is placed on
+-- the same Node or a Mesh-reachable one (runtime.md §15).
+-- name: ListEndpointConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN services sv ON sv.id = e.service_id AND sv.deleted_at IS NULL
+JOIN sandbox_bindings b ON b.service_id = sv.id
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE e.sandbox_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+
 -- ListServiceAccessEnds compiles every (Binding, ready endpoint) into an
 -- Access Edge: target=endpoint, source=consumer, ports=Service.ports
 -- (api.md §3, runtime.md §13). A consumer that is not running, or deleted,
@@ -1467,6 +1489,25 @@ JOIN sandboxes s ON s.id = e.sandbox_id
 WHERE e.service_id = $1
 ORDER BY e.sandbox_id;
 
+-- ListServiceReadyEndpointNodes is the distinct Nodes of a Service's ready
+-- Endpoints that are themselves ready and placed: a Binding added by a placed
+-- consumer needs the same Node or a live Mesh path to each (api.md §3,
+-- runtime.md §15).
+-- name: ListServiceReadyEndpointNodes :many
+SELECT DISTINCT t.node_id::uuid AS node_id
+FROM service_endpoints e
+JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
+WHERE e.service_id = $1 AND e.ready AND t.state = 'ready' AND t.node_id IS NOT NULL;
+
+-- ListServiceReadyConsumerNodes is the distinct Nodes of a Service's placed
+-- consumers: an Endpoint added while placed needs the same Node or a live
+-- Mesh path to each (api.md §3, runtime.md §15).
+-- name: ListServiceReadyConsumerNodes :many
+SELECT DISTINCT c.node_id::uuid AS node_id
+FROM sandbox_bindings b
+JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL
+WHERE b.service_id = $1 AND c.state = 'ready' AND c.node_id IS NOT NULL;
+
 -- name: CountServiceEndpoints :one
 SELECT count(*)::bigint FROM service_endpoints WHERE service_id = $1;
 
@@ -1538,8 +1579,8 @@ LEFT JOIN sandboxes t ON t.id = e.sandbox_id AND t.deleted_at IS NULL
 ORDER BY c.node_id, sv.id, e.sandbox_id;
 
 -- SandboxNeedsServiceDNS reports whether a Sandbox has a Binding or is an
--- Endpoint, which limits its placement to Nodes that enforce service_dns
--- (api.md §3).
+-- Endpoint, which limits its placement to Nodes that enforce both service_dns
+-- and sandbox_links (api.md §3).
 -- name: SandboxNeedsServiceDNS :one
 SELECT EXISTS (SELECT 1 FROM sandbox_bindings b WHERE b.sandbox_id = $1)
     OR EXISTS (SELECT 1 FROM service_endpoints e WHERE e.sandbox_id = $1);

@@ -202,7 +202,8 @@ func diskQuotaCapable(node store.Node) bool {
 // request, so waiting for capacity cannot help. Unknown hardware (a Node that
 // has not reported yet) is not proof either way. A Sandbox pinned to a Node
 // can only go there. gpus is each Node's reported inventory. A Sandbox with a
-// Binding or an Endpoint needs service_dns enforced (api.md §3).
+// Binding or an Endpoint needs both service_dns and sandbox_links enforced
+// (api.md §3).
 func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb store.Sandbox, pinned *uuid.UUID, needsServiceDNS bool) bool {
 	if sb.Disk > 0 && !slices.ContainsFunc(nodes, diskQuotaCapable) {
 		return false // A capable Node may connect before the admission deadline.
@@ -226,7 +227,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 			unknown = true
 			continue
 		}
-		if needsServiceDNS && !serviceDNSCapable(node) {
+		if needsServiceDNS && !serviceParticipantCapable(node) {
 			known = true
 			continue
 		}
@@ -422,7 +423,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 		if sb.Disk > 0 && !diskQuotaCapable(node) {
 			continue
 		}
-		if needsServiceDNS && !serviceDNSCapable(node) {
+		if needsServiceDNS && !serviceParticipantCapable(node) {
 			continue
 		}
 		if pinned != nil && node.ID != *pinned {

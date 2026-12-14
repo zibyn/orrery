@@ -42,9 +42,10 @@ func sandboxLinksByNode(rows []store.ListSandboxLinkEndsRow) map[uuid.UUID][]*no
 	return out
 }
 
-// linkPeerNodes is the distinct Nodes of a Sandbox's placed Link peers: its
-// sources, and the targets that list it as one (api.md §3). A pending peer
-// constrains nothing.
+// linkPeerNodes is the distinct Nodes of a Sandbox's placed peers: its raw
+// Link sources, the targets that list it as one, the ready Endpoints of the
+// Services it consumes, and the ready consumers of the Services it serves
+// (api.md §3, runtime.md §15). A pending or stopped peer constrains nothing.
 func linkPeerNodes(ctx context.Context, q *store.Queries, sb store.Sandbox) ([]uuid.UUID, error) {
 	var sources []uuid.UUID
 	if len(sb.LinksFrom) > 0 {
@@ -57,21 +58,36 @@ func linkPeerNodes(ctx context.Context, q *store.Queries, sb store.Sandbox) ([]u
 	if err != nil {
 		return nil, err
 	}
-	nodes := append(sources, targets...)
+	endpoints, err := q.ListBindingEndpointNodes(ctx, sb.ID)
+	if err != nil {
+		return nil, err
+	}
+	consumers, err := q.ListEndpointConsumerNodes(ctx, sb.ID)
+	if err != nil {
+		return nil, err
+	}
+	nodes := append(append(append(sources, targets...), endpoints...), consumers...)
 	slices.SortFunc(nodes, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	return slices.Compact(nodes), nil
 }
 
-// linkPlaceable reports whether a Sandbox may go to node, given the distinct
-// Nodes of its placed Link peers: each must be node itself or have a live
-// Mesh path to it (runtime.md §15).
-func linkPlaceable(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) bool {
+// unreachablePeer returns the first peer Node that node can neither be itself
+// nor reach over a live Mesh path (runtime.md §15).
+func unreachablePeer(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) (uuid.UUID, bool) {
 	for _, peer := range peerNodes {
 		if peer != node && !live(peer, node) {
-			return false
+			return peer, true
 		}
 	}
-	return true
+	return uuid.Nil, false
+}
+
+// linkPlaceable reports whether a Sandbox may go to node, given the distinct
+// Nodes of its placed Link and Service peers: each must be node itself or
+// have a live Mesh path to it (runtime.md §15).
+func linkPlaceable(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) bool {
+	_, unreachable := unreachablePeer(peerNodes, node, live)
+	return !unreachable
 }
 
 // linksCapable reports whether a Node may run a Sandbox with these Link

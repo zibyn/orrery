@@ -61,6 +61,16 @@ func serviceDNSCapable(node store.Node) bool {
 		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapServiceDNS)
 }
 
+// serviceParticipantCapable reports whether a Node may run a Service consumer
+// or endpoint: its Agent must enforce service_dns for the zone and
+// sandbox_links for the compiled Access Edge. The two self-checks are
+// independent, so one can be reported without the other (api.md §3,
+// runtime.md §13, §15).
+func serviceParticipantCapable(node store.Node) bool {
+	return serviceDNSCapable(node) &&
+		nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSandboxLinks)
+}
+
 // pushServices sends each Node its whole Services set under a content-derived
 // command id, like SandboxLinks (links.go). An Agent older than minor 10 is
 // never sent it.

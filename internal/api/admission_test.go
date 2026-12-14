@@ -597,15 +597,19 @@ func TestAdmissionExhaustedLinks(t *testing.T) {
 }
 
 // api.md §3: a Sandbox with a Binding or an Endpoint only goes to a Node that
-// is minor >= 10 and enforces service_dns, on restart too.
+// is minor >= 10 and enforces both service_dns and sandbox_links, on restart
+// too.
 func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 	const gib = int64(1) << 30
 	hw := mustHardware(t, nodeHardware{
 		CPUCores: 8, MemoryBytes: 32 * gib, DiskFree: 50, DiskTotal: 100,
 	})
 	minor := func(v int32) *int32 { return &v }
-	node := func(protoMinor int32, dns string) store.Node {
-		values := map[string]string{nodeproto.CapServiceDNS: dns}
+	node := func(protoMinor int32, dns, links string) store.Node {
+		values := map[string]string{
+			nodeproto.CapServiceDNS:   dns,
+			nodeproto.CapSandboxLinks: links,
+		}
 		for _, name := range nodeproto.RequiredFor("containerd") {
 			values[name] = nodeproto.ValueEnforced
 		}
@@ -615,9 +619,10 @@ func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 			ReservedCpu:  1, ReservedMemory: 2 * gib,
 		}
 	}
-	capable := node(10, nodeproto.ValueEnforced)
-	incapable := node(10, nodeproto.ValueUnsupported)
-	outdated := node(9, nodeproto.ValueEnforced)
+	capable := node(10, nodeproto.ValueEnforced, nodeproto.ValueEnforced)
+	incapable := node(10, nodeproto.ValueUnsupported, nodeproto.ValueEnforced)
+	dnsOnly := node(10, nodeproto.ValueEnforced, nodeproto.ValueUnsupported)
+	outdated := node(9, nodeproto.ValueEnforced, nodeproto.ValueEnforced)
 	unreported := store.Node{
 		ID: uuid.New(), ProtoMinor: minor(10), Hardware: hw,
 		ReservedCpu: 1, ReservedMemory: 2 * gib,
@@ -632,6 +637,7 @@ func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 		{"no Service use, no enforcing Node", []store.Node{incapable}, false, false},
 		{"a Binding or Endpoint, no enforcing Node", []store.Node{incapable}, true, true},
 		{"a Binding or Endpoint, an enforcing Node", []store.Node{incapable, capable}, true, false},
+		{"a Binding or Endpoint, a service_dns-only Node", []store.Node{dnsOnly}, true, true},
 		{"a Binding or Endpoint, an unreported Node", []store.Node{unreported}, true, false},
 		{"minor 9 is not enough", []store.Node{outdated}, true, true},
 	} {
@@ -641,7 +647,8 @@ func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 			}
 		})
 	}
-	if !serviceDNSCapable(capable) || serviceDNSCapable(incapable) || serviceDNSCapable(outdated) {
-		t.Fatal("serviceDNSCapable must require minor >= 10 and service_dns enforced")
+	if !serviceParticipantCapable(capable) || serviceParticipantCapable(incapable) ||
+		serviceParticipantCapable(dnsOnly) || serviceParticipantCapable(outdated) {
+		t.Fatal("serviceParticipantCapable must require minor >= 10, service_dns and sandbox_links enforced")
 	}
 }

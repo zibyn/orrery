@@ -296,7 +296,7 @@ func TestServiceAccessEdges(t *testing.T) {
 	if _, err := a.s.pool.Exec(a.ctx,
 		`INSERT INTO nodes (id, name, token_hash, proto_minor, capabilities)
 		 VALUES ($1, $2, '', 10, $3)`, nodeID, "n-"+nodeID.String(),
-		`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"}]}`); err != nil {
+		`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"},{"name":"sandbox_links","value":"enforced"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -412,7 +412,7 @@ func TestDynamicEndpoints(t *testing.T) {
 		if _, err := a.s.pool.Exec(a.ctx,
 			`INSERT INTO nodes (id, name, token_hash, proto_minor, capabilities)
 			 VALUES ($1, $2, '', 10, $3)`, id, "n-"+id.String(),
-			`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"}]}`); err != nil {
+			`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"},{"name":"sandbox_links","value":"enforced"}]}`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -584,6 +584,11 @@ func TestDynamicEndpoints(t *testing.T) {
 	}), http.StatusCreated)
 	a.do(http.MethodPost, "/services/"+svc2.ID+"/endpoints", map[string]any{"sandbox_id": second.ID}).want(t, http.StatusCreated)
 	a.do(http.MethodPatch, "/services/"+svc2.ID+"/endpoints/"+second.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	// The consumer and the Endpoint are on different Nodes, so the Binding
+	// needs a live Mesh path (runtime.md §15).
+	a.s.mesh.report(nodeA, []*nodev1.MeshPeerHandshake{{
+		NodeId: nodeB.String(), LastHandshakeAt: time.Now().Format(time.RFC3339),
+	}})
 	a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc2.ID}).want(t, http.StatusCreated)
 	a.s.reconcile.once(a.ctx)
 	linksB, _, _, _, _ = drainControl(connB)

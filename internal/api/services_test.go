@@ -246,13 +246,15 @@ func TestServiceCRUD(t *testing.T) {
 	}
 }
 
-// serviceDNSNode registers the Node posture ticket 02's Endpoint and Binding
-// tests need: proto_minor 10 and service_dns enforced (api.md §3).
+// serviceDNSNode registers the Node posture the Endpoint and Binding tests
+// need: proto_minor 10 and both service_dns and sandbox_links enforced
+// (api.md §3).
 func (a *volumeAPI) serviceDNSNode() {
 	a.t.Helper()
 	id := uuid.New()
 	caps := capabilitySnapshot(a.t, "containerd", map[string]string{
-		nodeproto.CapServiceDNS: nodeproto.ValueEnforced,
+		nodeproto.CapServiceDNS:   nodeproto.ValueEnforced,
+		nodeproto.CapSandboxLinks: nodeproto.ValueEnforced,
 	})
 	if _, err := a.s.pool.Exec(a.ctx,
 		`INSERT INTO nodes (id, name, token_hash, proto_major, proto_minor, capabilities)
