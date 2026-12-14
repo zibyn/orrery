@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
-	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -22,42 +21,11 @@ const sandboxLinksMinor = 5
 // SandboxAccessTarget (node-protocol.md minor 10).
 const sandboxAccessTargetMinor = 10
 
-// sandboxLinksByNode cuts each Node's SandboxLinks from the Link rows: a Link
-// goes to the Node of each of its ends (node-protocol.md).
-func sandboxLinksByNode(rows []store.ListSandboxLinkEndsRow) map[uuid.UUID][]*nodev1.SandboxLink {
-	out := map[uuid.UUID][]*nodev1.SandboxLink{}
-	for _, row := range rows {
-		link := &nodev1.SandboxLink{
-			TargetId: row.TargetID.String(), TargetAddress: row.TargetAddress,
-			SourceId: row.SourceID.String(), SourceAddress: row.SourceAddress,
-		}
-		for _, port := range row.LinksPorts {
-			link.Ports = append(link.Ports, uint32(port))
-		}
-		out[row.TargetNodeID] = append(out[row.TargetNodeID], link)
-		if row.SourceNodeID != nil && *row.SourceNodeID != row.TargetNodeID {
-			out[*row.SourceNodeID] = append(out[*row.SourceNodeID], link)
-		}
-	}
-	return out
-}
-
-// linkPeerNodes is the distinct Nodes of a Sandbox's placed peers: its raw
-// Link sources, the targets that list it as one, the ready Endpoints of the
-// Services it consumes, and the ready consumers of the Services it serves
-// (api.md §3, runtime.md §15). A pending or stopped peer constrains nothing.
+// linkPeerNodes is the distinct Nodes of a Sandbox's placed Service peers:
+// the ready Endpoints of the Services it consumes, and the ready consumers of
+// the Services it serves (api.md §3, runtime.md §15). A pending or stopped
+// peer constrains nothing.
 func linkPeerNodes(ctx context.Context, q *store.Queries, sb store.Sandbox) ([]uuid.UUID, error) {
-	var sources []uuid.UUID
-	if len(sb.LinksFrom) > 0 {
-		var err error
-		if sources, err = q.ListLinkSourceNodes(ctx, sb.ID); err != nil {
-			return nil, err
-		}
-	}
-	targets, err := q.ListLinkTargetNodes(ctx, sb.ID)
-	if err != nil {
-		return nil, err
-	}
 	endpoints, err := q.ListBindingEndpointNodes(ctx, sb.ID)
 	if err != nil {
 		return nil, err
@@ -66,7 +34,7 @@ func linkPeerNodes(ctx context.Context, q *store.Queries, sb store.Sandbox) ([]u
 	if err != nil {
 		return nil, err
 	}
-	nodes := append(append(append(sources, targets...), endpoints...), consumers...)
+	nodes := append(endpoints, consumers...)
 	slices.SortFunc(nodes, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	return slices.Compact(nodes), nil
 }
@@ -83,34 +51,22 @@ func unreachablePeer(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.
 }
 
 // linkPlaceable reports whether a Sandbox may go to node, given the distinct
-// Nodes of its placed Link and Service peers: each must be node itself or
-// have a live Mesh path to it (runtime.md §15).
+// Nodes of its placed Service peers: each must be node itself or have a live
+// Mesh path to it (runtime.md §15).
 func linkPlaceable(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) bool {
 	_, unreachable := unreachablePeer(peerNodes, node, live)
 	return !unreachable
 }
 
-// linksCapable reports whether a Node may run a Sandbox with these Link
-// sources: any at all need sandbox_links enforced (api.md §3).
-func linksCapable(from []uuid.UUID) func(store.Node) bool {
-	return func(node store.Node) bool {
-		return len(from) == 0 || nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSandboxLinks)
-	}
-}
-
 // sandboxLinks pushes each Node its SandboxLinks when the set changed,
 // including on an address change at start or stop (runtime.md §13), and marks
-// the running Endpoints an Agent has not seen yet.
+// the running Endpoints an Agent has not seen yet. The set is compiled only
+// from Service Bindings and ready Endpoints; there is no user-facing Link.
 func (r *reconciler) sandboxLinks(ctx context.Context) {
 	// The flag is persistent: it is set the first time a Sandbox becomes an
 	// Endpoint and never cleared (api.md §3, schema.md).
 	if _, err := r.s.q.MarkSandboxLinkTargets(ctx); err != nil {
 		r.s.log.Warn("reconcile: mark link targets", "error", err)
-		return
-	}
-	rows, err := r.s.q.ListSandboxLinkEnds(ctx)
-	if err != nil {
-		r.s.log.Warn("reconcile: list sandbox links", "error", err)
 		return
 	}
 	access, err := r.s.q.ListServiceAccessEnds(ctx)
@@ -128,7 +84,7 @@ func (r *reconciler) sandboxLinks(ctx context.Context) {
 		r.s.log.Warn("reconcile: list node services", "error", err)
 		return
 	}
-	r.pushSandboxLinks(nodes, rows, access)
+	r.pushSandboxLinks(nodes, access)
 	r.pushSandboxAccessTargets(ctx, nodes)
 	r.pushServices(nodes, services)
 }
@@ -154,20 +110,12 @@ func serviceAccessByNode(rows []store.ListServiceAccessEndsRow) map[uuid.UUID][]
 	return out
 }
 
-// mergeLinks appends the Access Edges to the raw Link edges of the same Node;
-// both sources are pushed until ticket 09 removes the raw path.
-func mergeLinks(into, from map[uuid.UUID][]*nodev1.SandboxLink) {
-	for node, links := range from {
-		into[node] = append(into[node], links...)
-	}
-}
-
-// pushSandboxLinks sends the set under a command id derived from its
-// content, so the hub's dedupe sends it once per connection and a changed
-// set is a new command. An Agent older than the Links minor is never sent it.
-func (r *reconciler) pushSandboxLinks(nodes []store.Node, rows []store.ListSandboxLinkEndsRow, access []store.ListServiceAccessEndsRow) {
-	byNode := sandboxLinksByNode(rows)
-	mergeLinks(byNode, serviceAccessByNode(access))
+// pushSandboxLinks sends the set of compiled Access Edges under a command id
+// derived from its content, so the hub's dedupe sends it once per connection
+// and a changed set is a new command. An Agent older than the Links minor is
+// never sent it.
+func (r *reconciler) pushSandboxLinks(nodes []store.Node, access []store.ListServiceAccessEndsRow) {
+	byNode := serviceAccessByNode(access)
 	if r.linksSent == nil {
 		r.linksSent = map[uuid.UUID]string{}
 	}

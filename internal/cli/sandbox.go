@@ -11,7 +11,7 @@ import (
 
 // runSandbox covers the commands that act on one Sandbox: commit and the
 // Service Binding commands (api.md §3). Service is the recommended way to
-// connect; raw Link will be removed in ticket 09.
+// connect.
 func runSandbox(c *client, args []string, stderr io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: orrery sandbox commit|bindings|bind|unbind")

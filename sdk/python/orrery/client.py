@@ -605,7 +605,7 @@ class Orrery:
         allowed_consumers: list[str] | None = None,
         idempotency_key: str | None = None,
     ) -> Service:
-        """POST /services. Service is the recommended alternative to raw Link."""
+        """POST /services. Service is the recommended way to connect a dependency."""
         body: dict[str, Any] = {"name": name, "ports": list(ports)}
         if allowed_consumers is not None:
             body["allowed_consumers"] = list(allowed_consumers)

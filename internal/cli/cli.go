@@ -146,7 +146,7 @@ commands:
   sandbox unbind <sandbox-id> <service-id>
                                     remove a Sandbox's Service Binding
   service create [--ports PORT[,PORT...]] <name> [--allowed-consumers ID[,ID...]]
-                                    create a Service (recommended over raw Link)
+                                    create a Service
   service ls [--limit N] [--cursor C]
   service get|rm <service-id>
   service endpoint add|ready|rm <service-id> <sandbox-id>
@@ -197,8 +197,7 @@ examples:
   orrery port-forward <sandbox-id> 8080:3000
 
 note:
-  Service is the recommended way to connect a Sandbox to a dependency. Raw
-  Link is deprecated and will be removed in ticket 09.
+  Service is the recommended way to connect a Sandbox to a dependency.
 `)
 }
 

@@ -234,8 +234,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 		// A non-build request can only run on a Node with a matching Runtime
 		// Provider (api.md §3).
 		if sb.Kind != string(SandboxKindBuild) &&
-			(!runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime)) || !egressPlaceable(sb.EgressMode)(node) ||
-				!linksCapable(sb.LinksFrom)(node)) {
+			(!runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime)) || !egressPlaceable(sb.EgressMode)(node)) {
 			known = true
 			continue
 		}
@@ -371,8 +370,8 @@ func freeGPUs(free []store.Gpu, model *string) int {
 	return n
 }
 
-// orderPlacementNodes sorts feasible Nodes in place: a Link target
-// goes first to a Node of its sources; a GPU request
+// orderPlacementNodes sorts feasible Nodes in place: an Access Edge peer
+// goes first to a Node of its Service peers; a GPU request
 // is packed onto the Node left with the fewest free cards of the requested
 // model; a GPU-less request prefers Nodes without cards; then the Node the
 // Sandbox last ran on, whose cached diff saves a restore. Ties
@@ -445,7 +444,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 			if !egressPlaceable(sb.EgressMode)(node) {
 				continue
 			}
-			if !linksCapable(sb.LinksFrom)(node) || !linkBound && !linkPlaceable(linkNodes, node.ID, meshLive) {
+			if !linkBound && !linkPlaceable(linkNodes, node.ID, meshLive) {
 				continue
 			}
 		}

@@ -223,8 +223,6 @@ type Sandbox struct {
 	EgressMode           string
 	EgressAllow          []string
 	Address              *string
-	LinksFrom            []uuid.UUID
-	LinksPorts           []int32
 	HeadGenerationID     *uuid.UUID
 	CommitRequested      int64
 	CommitDone           int64

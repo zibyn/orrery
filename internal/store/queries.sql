@@ -317,42 +317,9 @@ WHERE used_at IS NOT NULL OR expires_at < now();
 INSERT INTO sandboxes (
     id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
-    idempotency_key, secret_env_ct, egress_mode, egress_allow,
-    links_from, links_ports, disk
-) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16, $17, $18)
+    idempotency_key, secret_env_ct, egress_mode, egress_allow, disk
+) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
 RETURNING *;
-
--- ListSandboxLinkEnds is every Sandbox Link whose target is addressed, with
--- the Node of each end: the rows each Node's SandboxLinks is cut from
--- (node-protocol.md). A source that is not running, or deleted, has an empty
--- address, so the target's inbound chain still ends in a drop (api.md §3).
--- name: ListSandboxLinkEnds :many
-SELECT t.id AS target_id, t.node_id::uuid AS target_node_id, t.address::text AS target_address,
-       src.id::uuid AS source_id, s.node_id AS source_node_id, COALESCE(s.address, '')::text AS source_address,
-       t.links_ports
-FROM sandboxes t
-CROSS JOIN LATERAL unnest(t.links_from) AS src(id)
-LEFT JOIN sandboxes s ON s.id = src.id AND s.deleted_at IS NULL
-WHERE t.deleted_at IS NULL AND t.address IS NOT NULL AND t.node_id IS NOT NULL
-ORDER BY t.id, src.id;
-
--- ListLinkSourceNodes is the distinct Nodes of a Sandbox's placed Link
--- sources; a pending source does not constrain placement (api.md §3).
--- name: ListLinkSourceNodes :many
-SELECT DISTINCT s.node_id::uuid AS node_id
-FROM sandboxes t
-JOIN sandboxes s ON s.id = ANY (t.links_from)
-WHERE t.id = $1 AND s.deleted_at IS NULL AND s.node_id IS NOT NULL
-  AND s.state NOT IN ('pending', 'failed', 'deleted');
-
--- ListLinkTargetNodes is the distinct Nodes of the placed Link targets that
--- list a Sandbox as a source: a source placed after its target needs a Mesh
--- path to it as much as the reverse (api.md §3).
--- name: ListLinkTargetNodes :many
-SELECT DISTINCT t.node_id::uuid AS node_id
-FROM sandboxes t
-WHERE sqlc.arg(source_id)::uuid = ANY (t.links_from) AND t.deleted_at IS NULL AND t.node_id IS NOT NULL
-  AND t.state NOT IN ('pending', 'failed', 'deleted');
 
 -- ListBindingEndpointNodes is the distinct Nodes of the ready Endpoints of
 -- the Services a Sandbox consumes: the consumer is placed on the same Node or

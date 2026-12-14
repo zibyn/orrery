@@ -11,8 +11,7 @@ import (
 )
 
 // service create|ls|get|rm and service endpoint add|ready|rm (api.md §3).
-// A Service is the recommended way to connect a Sandbox to a dependency; raw
-// Link will be removed in ticket 09.
+// A Service is the recommended way to connect a Sandbox to a dependency.
 func runService(c *client, args []string, stderr io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: orrery service create|ls|get|rm|endpoint")

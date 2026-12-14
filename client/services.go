@@ -7,7 +7,7 @@ import (
 )
 
 // Services, Endpoints and Sandbox Bindings (api.md §3). A Service is the
-// recommended way to connect a Sandbox to a dependency; raw Link is deprecated.
+// recommended way to connect a Sandbox to a dependency.
 
 // CreateService creates a Service and returns it with an empty Endpoint list.
 func (c *Client) CreateService(ctx context.Context, req CreateServiceRequest, idempotencyKey string) (*Service, error) {

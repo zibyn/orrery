@@ -260,7 +260,7 @@ func TestServicePlaceablePeerNodes(t *testing.T) {
 	}
 }
 
-// runtime.md §15: the Scheduler uses the Service peers like Link peers — a
+// runtime.md §15: the Scheduler treats Service peers as Access Edge peers — a
 // consumer with a Binding goes only where a live Mesh path reaches every
 // ready Endpoint's Node, and the Endpoint's Node is preferred.
 func TestServicePlaceableSchedulerPeers(t *testing.T) {

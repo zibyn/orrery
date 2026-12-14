@@ -318,7 +318,7 @@ func createSandboxCommand(id string, sb store.Sandbox, gpus []string) *nodev1.Cr
 		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk},
 		GpuUuids:    gpus,
 		Egress:      &nodev1.EgressMode{Mode: sandboxEgressValue(sb.EgressMode), Allow: sb.EgressAllow},
-		LinkTarget:  len(sb.LinksFrom) > 0 || sb.LinkTarget,
+		LinkTarget:  sb.LinkTarget,
 		DnsZone:     sandboxDNSZone(sb),
 		Restore:     restoreOf(sb.HeadGenerationID),
 	}

@@ -341,17 +341,6 @@ type SandboxEgress struct {
 	Allow []string `json:"allow,omitempty"`
 }
 
-// SandboxLinks are the Sandboxes allowed to connect to this one (the
-// target) on Ports; no Ports means every TCP and UDP port.
-//
-// Deprecated: raw Link is a low-level access edge that ticket 09 removes from
-// the API. Create a Service, add the target as an Endpoint and let the consumer
-// create a Binding instead.
-type SandboxLinks struct {
-	From  []string `json:"from"`
-	Ports []int32  `json:"ports,omitempty"`
-}
-
 // CreateSandboxRequest is the body of POST /sandboxes.
 type CreateSandboxRequest struct {
 	Name     *string           `json:"name,omitempty"`
@@ -369,8 +358,6 @@ type CreateSandboxRequest struct {
 	GPU      *SandboxGPU    `json:"gpu,omitempty"`
 	IdleStop *int32         `json:"idle_stop,omitempty"`
 	Egress   *SandboxEgress `json:"egress,omitempty"`
-	// Deprecated: use Service and SandboxBinding; raw Link is removed in 09.
-	Links *SandboxLinks `json:"links,omitempty"`
 }
 
 // Sandbox is one running or pending Sandbox.
@@ -380,11 +367,9 @@ type Sandbox struct {
 	Labels  map[string]string `json:"labels"`
 	Runtime string            `json:"runtime"`
 	Egress  SandboxEgress     `json:"egress"`
-	// Deprecated: use Service and SandboxBinding; raw Link is removed in 09.
-	Links   *SandboxLinks `json:"links,omitempty"`
-	Address string        `json:"address"`
-	State   string        `json:"state"`
-	Cause   *string       `json:"cause"`
+	Address string            `json:"address"`
+	State   string            `json:"state"`
+	Cause   *string           `json:"cause"`
 	// Stage and Reason are the safe startup diagnostic enums (api.md §3).
 	// Both are absent on old records and old Agents.
 	Stage    *string `json:"stage,omitempty"`
