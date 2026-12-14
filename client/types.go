@@ -171,40 +171,6 @@ type CapacityList struct {
 	NextCursor *string        `json:"next_cursor"`
 }
 
-// Resource is a named published tree with versions.
-type Resource struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	CurrentVersionID *string    `json:"current_version_id"`
-	CreatedAt        time.Time  `json:"created_at"`
-	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
-}
-
-// ResourceList is one page of Resources.
-type ResourceList struct {
-	Items      []Resource `json:"items"`
-	NextCursor *string    `json:"next_cursor"`
-}
-
-// ResourceVersion is one published version of a Resource.
-type ResourceVersion struct {
-	ID         string          `json:"id"`
-	ResourceID string          `json:"resource_id"`
-	Address    *string         `json:"address"`
-	Size       int64           `json:"size"`
-	State      string          `json:"state"`
-	Cause      *string         `json:"cause"`
-	Provenance json.RawMessage `json:"provenance"`
-	CreatedAt  time.Time       `json:"created_at"`
-	ExpiresAt  *time.Time      `json:"expires_at"`
-}
-
-// ResourceVersionList is one page of Resource Versions.
-type ResourceVersionList struct {
-	Items      []ResourceVersion `json:"items"`
-	NextCursor *string           `json:"next_cursor"`
-}
-
 // UploadPut is one object an upload still needs, with its presigned URL.
 type UploadPut struct {
 	SHA256 string `json:"sha256"`
@@ -313,13 +279,6 @@ type SnapshotVersionRequest struct {
 	Build  *SnapshotBuild  `json:"build,omitempty"`
 }
 
-// SandboxResource mounts a Resource Version in a Sandbox.
-type SandboxResource struct {
-	Resource string  `json:"resource"`
-	Version  *string `json:"version,omitempty"`
-	Mount    *string `json:"mount,omitempty"`
-}
-
 // SandboxGPU requests GPUs for a Sandbox.
 type SandboxGPU struct {
 	Count int32   `json:"count"`
@@ -342,15 +301,14 @@ type SandboxLinks struct {
 
 // CreateSandboxRequest is the body of POST /sandboxes.
 type CreateSandboxRequest struct {
-	Name      *string           `json:"name,omitempty"`
-	Labels    map[string]string `json:"labels,omitempty"`
-	Runtime   *string           `json:"runtime,omitempty"`
-	Volumes   []SandboxVolume   `json:"volumes,omitempty"`
-	Snapshot  *string           `json:"snapshot,omitempty"`
-	Resources []SandboxResource `json:"resources,omitempty"`
-	Secrets   map[string]string `json:"secrets,omitempty"`
-	CPU       *float64          `json:"cpu,omitempty"`
-	Memory    *int64            `json:"memory,omitempty"`
+	Name     *string           `json:"name,omitempty"`
+	Labels   map[string]string `json:"labels,omitempty"`
+	Runtime  *string           `json:"runtime,omitempty"`
+	Volumes  []SandboxVolume   `json:"volumes,omitempty"`
+	Snapshot *string           `json:"snapshot,omitempty"`
+	Secrets  map[string]string `json:"secrets,omitempty"`
+	CPU      *float64          `json:"cpu,omitempty"`
+	Memory   *int64            `json:"memory,omitempty"`
 	// Disk is the immutable local hard ceiling in bytes. nil omits it and takes
 	// the deployment default; 0 is unlimited only when that default is
 	// unlimited, otherwise it is rejected (api.md §3).

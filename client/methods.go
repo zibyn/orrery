@@ -209,93 +209,6 @@ func (c *Client) Capacity(ctx context.Context) (*CapacityList, error) {
 	return &out, err
 }
 
-// Resources.
-
-// CreateResource creates a Resource by name.
-func (c *Client) CreateResource(ctx context.Context, name string) (*Resource, error) {
-	var out Resource
-	err := c.do(ctx, http.MethodPost, "/api/v1/resources", nil, map[string]string{"name": name}, &out, "")
-	return &out, err
-}
-
-// ListResources returns one page of Resources.
-func (c *Client) ListResources(ctx context.Context, limit int, cursor string) (*ResourceList, error) {
-	var out ResourceList
-	err := c.do(ctx, http.MethodGet, "/api/v1/resources", pageQuery(limit, cursor), nil, &out, "")
-	return &out, err
-}
-
-// GetResource returns one Resource by id.
-func (c *Client) GetResource(ctx context.Context, id string) (*Resource, error) {
-	var out Resource
-	err := c.do(ctx, http.MethodGet, "/api/v1/resources/"+url.PathEscape(id), nil, nil, &out, "")
-	return &out, err
-}
-
-// DeleteResource deletes one Resource.
-func (c *Client) DeleteResource(ctx context.Context, id string) (*Resource, error) {
-	var out Resource
-	err := c.do(ctx, http.MethodDelete, "/api/v1/resources/"+url.PathEscape(id), nil, nil, &out, "")
-	return &out, err
-}
-
-// CreateResourceUpload submits a manifest and returns the objects the server
-// still needs (api.md §3).
-func (c *Client) CreateResourceUpload(ctx context.Context, id string, manifest any) (*Upload, error) {
-	var out Upload
-	err := c.do(ctx, http.MethodPost, "/api/v1/resources/"+url.PathEscape(id)+"/uploads", nil, manifest, &out, "")
-	return &out, err
-}
-
-// PublishResourceUpload turns a completed upload into a Resource Version.
-func (c *Client) PublishResourceUpload(ctx context.Context, id, uploadID string) (*ResourceVersion, error) {
-	var out ResourceVersion
-	err := c.do(ctx, http.MethodPost, "/api/v1/resources/"+url.PathEscape(id)+"/versions", nil,
-		map[string]string{"upload_id": uploadID}, &out, "")
-	return &out, err
-}
-
-// ListResourceVersions returns one page of a Resource's Versions.
-func (c *Client) ListResourceVersions(ctx context.Context, id string, limit int, cursor string) (*ResourceVersionList, error) {
-	var out ResourceVersionList
-	err := c.do(ctx, http.MethodGet, "/api/v1/resources/"+url.PathEscape(id)+"/versions", pageQuery(limit, cursor), nil, &out, "")
-	return &out, err
-}
-
-// GetResourceVersion returns one Resource Version.
-func (c *Client) GetResourceVersion(ctx context.Context, id, version string) (*ResourceVersion, error) {
-	var out ResourceVersion
-	err := c.do(ctx, http.MethodGet,
-		"/api/v1/resources/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version), nil, nil, &out, "")
-	return &out, err
-}
-
-// ResourceManifest returns the normalized manifest verbatim.
-func (c *Client) ResourceManifest(ctx context.Context, id, version string) (json.RawMessage, error) {
-	var out json.RawMessage
-	err := c.do(ctx, http.MethodGet,
-		"/api/v1/resources/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version)+"/manifest", nil, nil, &out, "")
-	return out, err
-}
-
-// CreateResourceDownloads returns presigned URLs for the requested digests.
-func (c *Client) CreateResourceDownloads(ctx context.Context, id, version string, sha256 []string) (*DownloadURLs, error) {
-	var out DownloadURLs
-	err := c.do(ctx, http.MethodPost,
-		"/api/v1/resources/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version)+"/downloads", nil,
-		map[string]any{"sha256": sha256}, &out, "")
-	return &out, err
-}
-
-// SetResourceCurrent points a Resource at a Version; ifMatch guards against a
-// concurrent change.
-func (c *Client) SetResourceCurrent(ctx context.Context, id, version, ifMatch string) (*Resource, error) {
-	var out Resource
-	err := c.doWithHeaders(ctx, http.MethodPut, "/api/v1/resources/"+url.PathEscape(id)+"/current", nil,
-		map[string]string{"version": version}, &out, "", map[string]string{"If-Match": ifMatch})
-	return &out, err
-}
-
 // Volumes (api.md §3).
 
 // CreateVolume creates a read-write Volume.
@@ -333,15 +246,6 @@ func (c *Client) GetVolume(ctx context.Context, id string) (*Volume, error) {
 func (c *Client) DeleteVolume(ctx context.Context, id string) (*Volume, error) {
 	var out Volume
 	err := c.do(ctx, http.MethodDelete, "/api/v1/volumes/"+url.PathEscape(id), nil, nil, &out, "")
-	return &out, err
-}
-
-// PublishVolume publishes a path of the Volume's last commit as a Resource
-// Version.
-func (c *Client) PublishVolume(ctx context.Context, id, path, resource string) (*ResourceVersion, error) {
-	var out ResourceVersion
-	err := c.do(ctx, http.MethodPost, "/api/v1/volumes/"+url.PathEscape(id)+"/publish", nil,
-		map[string]string{"path": path, "resource": resource}, &out, "")
 	return &out, err
 }
 
@@ -390,14 +294,6 @@ func (c *Client) CreateVolumeDownloads(ctx context.Context, volumeID string, sha
 	var out DownloadURLs
 	err := c.do(ctx, http.MethodPost, "/api/v1/volumes/"+url.PathEscape(volumeID)+"/files/downloads", nil,
 		map[string]any{"sha256": sha256}, &out, "")
-	return &out, err
-}
-
-// PublishSandbox publishes a path of a ready Sandbox as a Resource Version.
-func (c *Client) PublishSandbox(ctx context.Context, id, path, resource string) (*ResourceVersion, error) {
-	var out ResourceVersion
-	err := c.do(ctx, http.MethodPost, "/api/v1/sandboxes/"+url.PathEscape(id)+"/publish", nil,
-		map[string]string{"path": path, "resource": resource}, &out, "")
 	return &out, err
 }
 
