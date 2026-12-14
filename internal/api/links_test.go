@@ -294,10 +294,15 @@ func TestServiceAccessEdges(t *testing.T) {
 	a := newVolumeAPI(t)
 	nodeID := uuid.New()
 	if _, err := a.s.pool.Exec(a.ctx,
-		`INSERT INTO nodes (id, name, token_hash, proto_minor) VALUES ($1, $2, '', 10)`,
-		nodeID, "n-"+nodeID.String()); err != nil {
+		`INSERT INTO nodes (id, name, token_hash, proto_minor, capabilities)
+		 VALUES ($1, $2, '', 10, $3)`, nodeID, "n-"+nodeID.String(),
+		`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"}]}`); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_, _ = a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = NULL WHERE node_id = $1`, nodeID)
+		_, _ = a.s.pool.Exec(a.ctx, `DELETE FROM nodes WHERE id = $1`, nodeID)
+	})
 	conn := &agentConn{nodeID: nodeID, send: make(chan *nodev1.ControlMessage, 32)}
 	a.s.reconcile.hub.register(conn)
 

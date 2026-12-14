@@ -618,6 +618,10 @@ func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 	capable := node(10, nodeproto.ValueEnforced)
 	incapable := node(10, nodeproto.ValueUnsupported)
 	outdated := node(9, nodeproto.ValueEnforced)
+	unreported := store.Node{
+		ID: uuid.New(), ProtoMinor: minor(10), Hardware: hw,
+		ReservedCpu: 1, ReservedMemory: 2 * gib,
+	}
 	sb := store.Sandbox{Cpu: 1, Memory: gib, Runtime: "container"}
 	for _, tt := range []struct {
 		name  string
@@ -628,6 +632,7 @@ func TestAdmissionExhaustedServiceDNS(t *testing.T) {
 		{"no Service use, no enforcing Node", []store.Node{incapable}, false, false},
 		{"a Binding or Endpoint, no enforcing Node", []store.Node{incapable}, true, true},
 		{"a Binding or Endpoint, an enforcing Node", []store.Node{incapable, capable}, true, false},
+		{"a Binding or Endpoint, an unreported Node", []store.Node{unreported}, true, false},
 		{"minor 9 is not enough", []store.Node{outdated}, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

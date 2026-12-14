@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -244,8 +245,28 @@ func TestServiceCRUD(t *testing.T) {
 	}
 }
 
+// serviceDNSNode registers the Node posture ticket 02's Endpoint and Binding
+// tests need: proto_minor 10 and service_dns enforced (api.md §3).
+func (a *volumeAPI) serviceDNSNode() {
+	a.t.Helper()
+	id := uuid.New()
+	caps := capabilitySnapshot(a.t, "containerd", map[string]string{
+		nodeproto.CapServiceDNS: nodeproto.ValueEnforced,
+	})
+	if _, err := a.s.pool.Exec(a.ctx,
+		`INSERT INTO nodes (id, name, token_hash, proto_major, proto_minor, capabilities)
+		 VALUES ($1, $2, '', 1, 10, $3)`, id, "dns-"+id.String(), caps); err != nil {
+		a.t.Fatal(err)
+	}
+	a.t.Cleanup(func() {
+		_, _ = a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = NULL WHERE node_id = $1`, id)
+		_, _ = a.s.pool.Exec(a.ctx, `DELETE FROM nodes WHERE id = $1`, id)
+	})
+}
+
 func TestServiceEndpoints(t *testing.T) {
 	a := newVolumeAPI(t)
+	a.serviceDNSNode()
 	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
 		"name": "cache", "ports": []int{6379},
 	}), http.StatusCreated)
@@ -345,6 +366,7 @@ func TestServiceEndpoints(t *testing.T) {
 
 func TestServiceBindings(t *testing.T) {
 	a := newVolumeAPI(t)
+	a.serviceDNSNode()
 	consumer := a.containerSandbox()
 	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
 		"name": "db", "ports": []int{5432},
@@ -439,6 +461,27 @@ func TestServiceBindings(t *testing.T) {
 	}
 }
 
+// api.md §3: without a Node that enforces service_dns, a Binding or Endpoint
+// is 422 unsupported, like a Link without sandbox_links.
+func TestServiceDNSUnsupportedWithoutACapableNode(t *testing.T) {
+	a := newVolumeAPI(t)
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "dns-less", "ports": []int{5432},
+	}), http.StatusCreated)
+	consumer := a.containerSandbox()
+	denied := a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID})
+	denied.want(t, http.StatusUnprocessableEntity)
+	if code := problemCode(denied.body); code != "unsupported" {
+		t.Fatalf("Binding without service_dns code = %q", code)
+	}
+	endpoint := a.containerSandbox()
+	denied = a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": endpoint.ID})
+	denied.want(t, http.StatusUnprocessableEntity)
+	if code := problemCode(denied.body); code != "unsupported" {
+		t.Fatalf("Endpoint without service_dns code = %q", code)
+	}
+}
+
 // doWithKey is do with an Idempotency-Key header.
 func (a *volumeAPI) doWithKey(key, path string, body any) resp {
 	a.t.Helper()
@@ -457,6 +500,7 @@ func (a *volumeAPI) doWithKey(key, path string, body any) resp {
 
 func TestServiceLimitsAndValidation(t *testing.T) {
 	a := newVolumeAPI(t)
+	a.serviceDNSNode()
 
 	// allowed_consumers must name same-owner, non-local Sandboxes.
 	unknown := uuid.NewString()

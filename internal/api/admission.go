@@ -216,10 +216,6 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 		if sb.Disk > 0 && !diskQuotaCapable(node) {
 			continue
 		}
-		if needsServiceDNS && !serviceDNSCapable(node) {
-			known = true
-			continue
-		}
 		if pinned != nil && node.ID != *pinned {
 			continue
 		}
@@ -228,6 +224,10 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 		// is not proof of exhaustion.
 		if len(node.Capabilities) == 0 {
 			unknown = true
+			continue
+		}
+		if needsServiceDNS && !serviceDNSCapable(node) {
+			known = true
 			continue
 		}
 		// A non-build request can only run on a Node with a matching Runtime
