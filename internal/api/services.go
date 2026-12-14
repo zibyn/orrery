@@ -579,6 +579,29 @@ func (s *Server) handleDeleteSandboxBinding(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusAccepted, bindingToDTO(consumer.ID, svc))
 }
 
+// clearUnreadyEndpoints is the one home of the reverse readiness transition:
+// an Endpoint is ready only while its Sandbox is, so any Sandbox that left
+// ready — stopping, stopped, failed, deleting, deleted or lost with its Node —
+// has its Endpoints cleared here, whatever lifecycle path moved it. Running on
+// the whole invariant (rather than a list of terminal states) also catches a
+// stop and restart between two ticks. The Reconciler calls it before the
+// Services and SandboxLinks push, so DNS and the Access Edges drop the Endpoint
+// on the same tick. The change is system-caused: it is audited without an
+// actor.
+func (r *reconciler) clearUnreadyEndpoints(ctx context.Context) {
+	rows, err := r.s.q.ClearUnreadyServiceEndpoints(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.s.log.Warn("reconcile: clear unready Endpoints", "error", err)
+		}
+		return
+	}
+	for _, row := range rows {
+		r.s.auditAs(ctx, nil, nil, "service.endpoint.ready", "service", row.ServiceID.String(),
+			map[string]any{"sandbox_id": row.SandboxID.String(), "ready": false})
+	}
+}
+
 // serviceDNSPlaceable mirrors the Link create-time check: a Binding or
 // Endpoint needs a Node whose Agent enforces service_dns, otherwise it can
 // never be placed (api.md §3).

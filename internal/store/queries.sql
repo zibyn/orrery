@@ -1478,6 +1478,21 @@ RETURNING *;
 -- name: DeleteServiceEndpoint :execrows
 DELETE FROM service_endpoints WHERE service_id = $1 AND sandbox_id = $2;
 
+-- ClearUnreadyServiceEndpoints enforces "ready only while the Sandbox is
+-- ready": any Endpoint whose Sandbox left ready loses it, whether stopping,
+-- stopped, failed, deleting or deleted; a Node lost stops its Sandboxes. The
+-- predicate is the whole invariant, not a list of terminal states, so a stop
+-- and restart cannot slip between two ticks. The Reconciler runs it before
+-- re-pushing Services and SandboxLinks, so the Endpoint leaves DNS and the
+-- Access Edges on the same tick (api.md §3).
+-- name: ClearUnreadyServiceEndpoints :many
+UPDATE service_endpoints e
+SET ready = false
+FROM sandboxes s
+WHERE s.id = e.sandbox_id AND e.ready
+  AND s.state <> 'ready'
+RETURNING e.service_id, e.sandbox_id;
+
 -- Bindings.
 
 -- name: CreateSandboxBinding :one

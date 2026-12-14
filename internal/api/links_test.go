@@ -376,6 +376,237 @@ func TestServiceAccessEdges(t *testing.T) {
 	}
 }
 
+// drainControl reads every Control message queued for one Node and reports the
+// last full Services and SandboxLinks sets plus the access targets. seen says a
+// full set was pushed, which also covers an empty one.
+func drainControl(conn *agentConn) (links []*nodev1.SandboxLink, linksSeen bool, services []*nodev1.SandboxService, servicesSeen bool, targets []string) {
+	for {
+		select {
+		case msg := <-conn.send:
+			if l := msg.GetSandboxLinks(); l != nil {
+				links, linksSeen = l.Links, true
+			}
+			if sv := msg.GetServices(); sv != nil {
+				services, servicesSeen = sv.Services, true
+			}
+			if t := msg.GetSandboxAccessTarget(); t != nil {
+				targets = append(targets, t.SandboxId)
+			}
+		default:
+			return links, linksSeen, services, servicesSeen, targets
+		}
+	}
+}
+
+// TestDynamicEndpoints is ticket 06's dynamic membership scenario at the
+// API and compiler seam: an Endpoint added after the consumer runs appears in
+// the pushed Services (DNS) and Access Edges, removal and a ready flip drop it,
+// stopping it answers NODATA and flushes the edge, a restart after a new
+// address stays not ready until the caller re-marks it, and deleting the
+// Service or the consumer removes what it compiled. The Kernel flush itself is
+// the Agent's (network.go, ticket 03).
+func TestDynamicEndpoints(t *testing.T) {
+	a := newVolumeAPI(t)
+	nodeA, nodeB := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{nodeA, nodeB} {
+		if _, err := a.s.pool.Exec(a.ctx,
+			`INSERT INTO nodes (id, name, token_hash, proto_minor, capabilities)
+			 VALUES ($1, $2, '', 10, $3)`, id, "n-"+id.String(),
+			`{"runtime_provider":"containerd","entries":[{"name":"service_dns","value":"enforced"}]}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = NULL WHERE node_id IN ($1, $2)`, nodeA, nodeB)
+		_, _ = a.s.pool.Exec(a.ctx, `DELETE FROM nodes WHERE id IN ($1, $2)`, nodeA, nodeB)
+	})
+	connA := &agentConn{nodeID: nodeA, send: make(chan *nodev1.ControlMessage, 64)}
+	connB := &agentConn{nodeID: nodeB, send: make(chan *nodev1.ControlMessage, 64)}
+	a.s.reconcile.hub.register(connA)
+	a.s.reconcile.hub.register(connB)
+	onNode := func(id, address string, node uuid.UUID) {
+		a.markReady(id, address)
+		if _, err := a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET node_id = $2 WHERE id = $1`, uuid.MustParse(id), node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consumer := a.containerSandbox()
+	onNode(consumer.ID, "10.213.0.3", nodeA)
+	first := a.containerSandbox()
+	onNode(first.ID, "10.213.0.2", nodeA)
+	second := a.containerSandbox()
+	onNode(second.ID, "10.213.0.4", nodeA)
+
+	edgeAddresses := func(links []*nodev1.SandboxLink) map[string]string {
+		out := map[string]string{}
+		for _, link := range links {
+			if link.SourceId != consumer.ID {
+				t.Fatalf("edge source = %s, want the consumer %s", link.SourceId, consumer.ID)
+			}
+			out[link.TargetId] = link.TargetAddress
+		}
+		return out
+	}
+	oneService := func(services []*nodev1.SandboxService) *nodev1.SandboxService {
+		t.Helper()
+		if len(services) != 1 {
+			t.Fatalf("Services set = %v, want the one bound Service", services)
+		}
+		return services[0]
+	}
+	endpointAddresses := func(service *nodev1.SandboxService) map[string]string {
+		out := map[string]string{}
+		for _, ep := range service.GetEndpoints() {
+			out[ep.EndpointId] = ep.Address
+		}
+		return out
+	}
+
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "db-" + uuid.NewString()[:8], "ports": []int{5432, 5433},
+	}), http.StatusCreated)
+	a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc.ID}).want(t, http.StatusCreated)
+
+	// A not-ready Endpoint is in neither DNS nor the Access Edges; the Service
+	// is still pushed so the name answers NODATA rather than NXDOMAIN.
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": first.ID}).want(t, http.StatusCreated)
+	a.s.reconcile.once(a.ctx)
+	links, linksSeen, services, servicesSeen, _ := drainControl(connA)
+	if !linksSeen || len(links) != 0 || !servicesSeen || len(endpointAddresses(oneService(services))) != 0 {
+		t.Fatalf("not-ready Endpoint: links %v (sent %v), services %v (sent %v)", links, linksSeen, services, servicesSeen)
+	}
+
+	// Marking it ready adds the A record and the edge without a restart.
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+first.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.s.reconcile.once(a.ctx)
+	links, _, services, _, _ = drainControl(connA)
+	if got := edgeAddresses(links); len(got) != 1 || got[first.ID] != "10.213.0.2" {
+		t.Fatalf("edges after ready = %v", got)
+	}
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[first.ID] != "10.213.0.2" {
+		t.Fatalf("DNS endpoints after ready = %v", got)
+	}
+
+	// A second Endpoint joins while the consumer keeps running.
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": second.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+second.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.s.reconcile.once(a.ctx)
+	links, _, services, _, _ = drainControl(connA)
+	if got := edgeAddresses(links); len(got) != 2 || got[second.ID] != "10.213.0.4" {
+		t.Fatalf("edges after a second Endpoint = %v", got)
+	}
+	if got := endpointAddresses(oneService(services)); len(got) != 2 || got[second.ID] != "10.213.0.4" {
+		t.Fatalf("DNS endpoints after a second Endpoint = %v", got)
+	}
+
+	// Removing one Endpoint drops it from DNS and the edges.
+	a.do(http.MethodDelete, "/services/"+svc.ID+"/endpoints/"+first.ID, nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+	links, _, services, _, _ = drainControl(connA)
+	if got := edgeAddresses(links); len(got) != 1 || got[second.ID] == "" {
+		t.Fatalf("edges after removing an Endpoint = %v", got)
+	}
+	if got := endpointAddresses(oneService(services)); len(got) != 1 || got[second.ID] == "" {
+		t.Fatalf("DNS endpoints after removing an Endpoint = %v", got)
+	}
+
+	// Stopping the Endpoint Sandbox clears its ready (the caller never PATCHed
+	// it), so DNS answers NODATA and the edge is gone; the Agent flushes the
+	// removed (source, target) conntrack pair.
+	a.do(http.MethodPost, "/sandboxes/"+second.ID+"/stop", nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+	links, linksSeen, services, servicesSeen, _ = drainControl(connA)
+	if !linksSeen || len(links) != 0 {
+		t.Fatalf("edges after the Endpoint stopped = %v (sent %v)", links, linksSeen)
+	}
+	if !servicesSeen || len(endpointAddresses(oneService(services))) != 0 {
+		t.Fatalf("DNS endpoints after the Endpoint stopped = %v (sent %v)", services, servicesSeen)
+	}
+
+	// A restart gets a new address but stays not ready until the caller
+	// re-marks it, so neither set changes; only the PATCH pushes the new
+	// address into DNS and the edge.
+	a.do(http.MethodPost, "/sandboxes/"+second.ID+"/start", nil).want(t, http.StatusAccepted)
+	a.markReadyCurrent(second.ID, "10.213.0.9")
+	a.s.reconcile.once(a.ctx)
+	links, linksSeen, services, servicesSeen, _ = drainControl(connA)
+	if linksSeen || servicesSeen {
+		t.Fatalf("restart before re-ready re-pushed: links %v, services %v", links, services)
+	}
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+second.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.s.reconcile.once(a.ctx)
+	links, _, services, _, _ = drainControl(connA)
+	if got := edgeAddresses(links); len(got) != 1 || got[second.ID] != "10.213.0.9" {
+		t.Fatalf("edges after restart and re-ready = %v", got)
+	}
+	if got := endpointAddresses(oneService(services)); got[second.ID] != "10.213.0.9" {
+		t.Fatalf("DNS endpoints after restart and re-ready = %v", got)
+	}
+
+	// Moving the running Endpoint to another Node re-pushes both sets with the
+	// new address; the consumer does not restart.
+	if _, err := a.s.pool.Exec(a.ctx,
+		`UPDATE sandboxes SET node_id = $2, state = 'ready', address = '10.213.1.9' WHERE id = $1`,
+		uuid.MustParse(second.ID), nodeB); err != nil {
+		t.Fatal(err)
+	}
+	a.s.reconcile.once(a.ctx)
+	linksB, linksSeen, _, _, _ := drainControl(connB)
+	if !linksSeen {
+		t.Fatal("the new Node was not sent SandboxLinks")
+	}
+	if got := edgeAddresses(linksB); len(got) != 1 || got[second.ID] != "10.213.1.9" {
+		t.Fatalf("edges on the new Node = %v", got)
+	}
+	_, _, services, servicesSeen, _ = drainControl(connA)
+	if !servicesSeen {
+		t.Fatal("the consumer's Node was not sent Services after the move")
+	}
+	if got := endpointAddresses(oneService(services)); got[second.ID] != "10.213.1.9" {
+		t.Fatalf("DNS endpoints after the move = %v", got)
+	}
+
+	// Deleting the Service removes its Endpoint and Binding rows and both pushed
+	// sets, but keeps the Endpoint Sandbox.
+	a.do(http.MethodDelete, "/services/"+svc.ID, nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+	_, _, services, servicesSeen, _ = drainControl(connA)
+	linksB, linksSeen, _, _, _ = drainControl(connB)
+	if !servicesSeen || len(services) != 0 || !linksSeen || len(linksB) != 0 {
+		t.Fatalf("after the Service was deleted: links %v (sent %v), services %v (sent %v)", linksB, linksSeen, services, servicesSeen)
+	}
+	a.do(http.MethodGet, "/sandboxes/"+second.ID, nil).want(t, http.StatusOK)
+
+	// Deleting the consumer removes its Binding and the edge that compiled
+	// from it; its Node's Services set becomes empty.
+	svc2 := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "db2-" + uuid.NewString()[:8], "ports": []int{5432},
+	}), http.StatusCreated)
+	a.do(http.MethodPost, "/services/"+svc2.ID+"/endpoints", map[string]any{"sandbox_id": second.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPatch, "/services/"+svc2.ID+"/endpoints/"+second.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+	a.do(http.MethodPost, "/sandboxes/"+consumer.ID+"/bindings", map[string]any{"service": svc2.ID}).want(t, http.StatusCreated)
+	a.s.reconcile.once(a.ctx)
+	linksB, _, _, _, _ = drainControl(connB)
+	if len(linksB) != 1 {
+		t.Fatalf("edge before deleting the consumer = %v", linksB)
+	}
+	a.do(http.MethodDelete, "/sandboxes/"+consumer.ID, nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+	_, _, services, servicesSeen, _ = drainControl(connA)
+	linksB, linksSeen, _, _, _ = drainControl(connB)
+	if !linksSeen || len(linksB) != 0 || !servicesSeen || len(services) != 0 {
+		t.Fatalf("after the consumer was deleted: links %v (sent %v), services %v (sent %v)", linksB, linksSeen, services, servicesSeen)
+	}
+
+	var rows int
+	if err := a.s.pool.QueryRow(a.ctx, `SELECT count(*) FROM sandbox_bindings WHERE sandbox_id = $1`, uuid.MustParse(consumer.ID)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("Binding rows for the deleted consumer = %d, want 0", rows)
+	}
+}
+
 // node-protocol.md: the pushed set is the union of raw Link edges and the
 // compiled Access Edges; both are cut to every Node holding an addressed end.
 func TestSandboxLinksUnionRawAndServiceAccess(t *testing.T) {

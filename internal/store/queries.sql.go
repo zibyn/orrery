@@ -294,6 +294,47 @@ func (q *Queries) ClearSnapshotCurrent(ctx context.Context, id uuid.UUID) error 
 	return err
 }
 
+const clearUnreadyServiceEndpoints = `-- name: ClearUnreadyServiceEndpoints :many
+UPDATE service_endpoints e
+SET ready = false
+FROM sandboxes s
+WHERE s.id = e.sandbox_id AND e.ready
+  AND s.state <> 'ready'
+RETURNING e.service_id, e.sandbox_id
+`
+
+type ClearUnreadyServiceEndpointsRow struct {
+	ServiceID uuid.UUID
+	SandboxID uuid.UUID
+}
+
+// ClearUnreadyServiceEndpoints enforces "ready only while the Sandbox is
+// ready": any Endpoint whose Sandbox left ready loses it, whether stopping,
+// stopped, failed, deleting or deleted; a Node lost stops its Sandboxes. The
+// predicate is the whole invariant, not a list of terminal states, so a stop
+// and restart cannot slip between two ticks. The Reconciler runs it before
+// re-pushing Services and SandboxLinks, so the Endpoint leaves DNS and the
+// Access Edges on the same tick (api.md §3).
+func (q *Queries) ClearUnreadyServiceEndpoints(ctx context.Context) ([]ClearUnreadyServiceEndpointsRow, error) {
+	rows, err := q.db.Query(ctx, clearUnreadyServiceEndpoints)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClearUnreadyServiceEndpointsRow{}
+	for rows.Next() {
+		var i ClearUnreadyServiceEndpointsRow
+		if err := rows.Scan(&i.ServiceID, &i.SandboxID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const collectCLILogin = `-- name: CollectCLILogin :one
 DELETE FROM cli_logins
 WHERE device_hash = $1 AND user_id IS NOT NULL AND expires_at > now()

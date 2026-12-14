@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -361,6 +362,125 @@ func TestServiceEndpoints(t *testing.T) {
 	got := a.auditActions(svc.ID)
 	if !slices.Equal(got, wantActions) {
 		t.Fatalf("Service audit actions = %v, want %v", got, wantActions)
+	}
+}
+
+// api.md §3: when a Sandbox leaves ready, the Control Plane clears its
+// Endpoint's ready so it drops out of DNS and the Access Edges, and records
+// the automatic change without an actor.
+func TestEndpointReadyClearedWhenSandboxStops(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "cache", "ports": []int{6379},
+	}), http.StatusCreated)
+	sb := a.containerSandbox()
+	a.markReady(sb.ID, "10.1.0.7")
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": sb.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+sb.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+
+	a.do(http.MethodPost, "/sandboxes/"+sb.ID+"/stop", nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+
+	got := want[serviceDTO](t, a.do(http.MethodGet, "/services/"+svc.ID, nil), http.StatusOK)
+	if len(got.Endpoints) != 1 || got.Endpoints[0].State != "stopped" || got.Endpoints[0].Ready {
+		t.Fatalf("Endpoint after the Sandbox stopped = %+v, want stopped and not ready", got.Endpoints)
+	}
+	var actor *uuid.UUID
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT actor_user_id FROM audit_records WHERE target_id = $1 AND action = 'service.endpoint.ready' ORDER BY id DESC LIMIT 1`,
+		svc.ID).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	if actor != nil {
+		t.Fatalf("automatic ready clear was audited with actor %s, want none", actor)
+	}
+}
+
+// markReadyCurrent takes a restarted Sandbox to ready at its current
+// generation, the way the Agent's running report does.
+func (a *volumeAPI) markReadyCurrent(id, address string) {
+	a.t.Helper()
+	sid := uuid.MustParse(id)
+	var generation int64
+	if err := a.s.pool.QueryRow(a.ctx, `SELECT generation FROM sandboxes WHERE id = $1`, sid).Scan(&generation); err != nil {
+		a.t.Fatal(err)
+	}
+	if n, err := a.s.q.MarkSandboxReady(a.ctx, store.MarkSandboxReadyParams{ID: sid, Generation: generation}); err != nil || n != 1 {
+		a.t.Fatalf("MarkSandboxReady = %d, %v", n, err)
+	}
+	if err := a.s.q.SetSandboxAddress(a.ctx, store.SetSandboxAddressParams{ID: sid, Generation: generation, Address: address}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// A restarted Sandbox comes back with ready false and stays false until the
+// caller PATCHes it again after its own health check (api.md §3).
+func TestEndpointReadyStaysFalseAfterRestart(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "cache", "ports": []int{6379},
+	}), http.StatusCreated)
+	sb := a.containerSandbox()
+	a.markReady(sb.ID, "10.1.0.7")
+	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": sb.ID}).want(t, http.StatusCreated)
+	a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+sb.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+
+	a.do(http.MethodPost, "/sandboxes/"+sb.ID+"/stop", nil).want(t, http.StatusAccepted)
+	a.s.reconcile.once(a.ctx)
+	a.do(http.MethodPost, "/sandboxes/"+sb.ID+"/start", nil).want(t, http.StatusAccepted)
+	a.markReadyCurrent(sb.ID, "10.1.0.9")
+	a.s.reconcile.once(a.ctx)
+
+	got := want[serviceDTO](t, a.do(http.MethodGet, "/services/"+svc.ID, nil), http.StatusOK)
+	if len(got.Endpoints) != 1 || got.Endpoints[0].State != "ready" || got.Endpoints[0].Address != "10.1.0.9" || got.Endpoints[0].Ready {
+		t.Fatalf("Endpoint after restart = %+v, want ready Sandbox, new address, Endpoint not ready", got.Endpoints)
+	}
+	// The caller re-marks it ready after its health check.
+	again := want[serviceDTO](t, a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+sb.ID, map[string]any{"ready": true}), http.StatusOK)
+	if !again.Endpoints[0].Ready {
+		t.Fatalf("Endpoint after a fresh PATCH = %+v, want ready", again.Endpoints)
+	}
+}
+
+// api.md §3: a Sandbox in stopping, failed, deleting or deleted clears its
+// Endpoint's ready; a ready Sandbox's Endpoint is left alone. A Node lost
+// arrives as stopped, so the stopped case covers it, and stopping is what
+// makes a stop-then-restart impossible to miss between two sweeps.
+func TestEndpointReadyClearedForTerminalStates(t *testing.T) {
+	a := newVolumeAPI(t)
+	a.serviceDNSNode()
+	svc := want[serviceDTO](t, a.do(http.MethodPost, "/services", map[string]any{
+		"name": "terminal", "ports": []int{6379},
+	}), http.StatusCreated)
+	addReady := func(address string) sandboxDTO {
+		sb := a.containerSandbox()
+		a.markReady(sb.ID, address)
+		a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": sb.ID}).want(t, http.StatusCreated)
+		a.do(http.MethodPatch, "/services/"+svc.ID+"/endpoints/"+sb.ID, map[string]any{"ready": true}).want(t, http.StatusOK)
+		return sb
+	}
+	var terminal []string
+	for i, state := range []string{"stopping", "failed", "deleting", "deleted"} {
+		sb := addReady(fmt.Sprintf("10.1.1.%d", i+1))
+		if _, err := a.s.pool.Exec(a.ctx, `UPDATE sandboxes SET state = $2 WHERE id = $1`, uuid.MustParse(sb.ID), state); err != nil {
+			t.Fatal(err)
+		}
+		terminal = append(terminal, sb.ID)
+	}
+	kept := addReady("10.1.1.9")
+
+	a.s.reconcile.once(a.ctx)
+	got := want[serviceDTO](t, a.do(http.MethodGet, "/services/"+svc.ID, nil), http.StatusOK)
+	for _, ep := range got.Endpoints {
+		wantReady := ep.SandboxID == kept.ID
+		if ep.Ready != wantReady {
+			t.Errorf("Endpoint %s in state %s has ready = %v, want %v", ep.SandboxID, ep.State, ep.Ready, wantReady)
+		}
+	}
+	if len(got.Endpoints) != len(terminal)+1 {
+		t.Fatalf("Endpoints = %+v", got.Endpoints)
 	}
 }
 

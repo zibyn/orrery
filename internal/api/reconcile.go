@@ -128,6 +128,7 @@ func (r *reconciler) once(ctx context.Context) {
 			r.commitSandbox(ctx, sb)
 		}
 	}
+	r.clearUnreadyEndpoints(ctx)
 	r.builds(ctx)
 	r.execs(ctx)
 	r.idle(ctx)
