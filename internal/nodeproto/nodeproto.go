@@ -17,6 +17,10 @@ const (
 // minor (node-protocol.md). A gate should name the minor whose feature it
 // needs rather than repeating a literal.
 const (
+	// MinorSandboxLinks carries SandboxLinks (compiled Access Edges).
+	MinorSandboxLinks uint32 = 5
+	// MinorCommitSandbox carries CommitSandbox.
+	MinorCommitSandbox uint32 = 8
 	// MinorDiskQuota carries immutable disk quota accounting.
 	MinorDiskQuota uint32 = 9
 	// MinorServiceNetwork carries Services, CreateSandbox.dns_zone,
@@ -55,7 +59,7 @@ const (
 	// CapEgressPolicy is enforced only after the registration egress
 	// self-check passes (runtime.md §13).
 	CapEgressPolicy = "egress_policy"
-	// CapSandboxLinks is enforced only after the registration Link
+	// CapSandboxLinks is enforced only after the registration Access Edge
 	// self-check passes (runtime.md §13).
 	CapSandboxLinks = "sandbox_links"
 	// CapServiceDNS is enforced only after the registration gateway DNS

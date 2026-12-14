@@ -499,6 +499,9 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	if rejectLocalServiceParticipant(w, consumer, "Bindings") {
+		return
+	}
 	var req createSandboxBindingRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -538,9 +541,6 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	}
 	if err != nil {
 		s.internal(w, "lock consumer Sandbox", err)
-		return
-	}
-	if rejectLocalServiceParticipant(w, consumer, "Bindings") {
 		return
 	}
 	if !s.servicePlaceable(w, ctx, consumer) {

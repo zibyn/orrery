@@ -723,6 +723,8 @@ func TestMarkAccessTargetCannotResurrectATornDownNetwork(t *testing.T) {
 	// waits on networkMu until the mark has saved.
 	select {
 	case <-teardownDone:
+		close(release)
+		t.Fatal("teardown overtook the mark instead of waiting on networkMu")
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)

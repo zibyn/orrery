@@ -13,9 +13,6 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// sandboxLinksMinor is the protocol minor that carries SandboxLinks.
-const sandboxLinksMinor = 5
-
 // serviceAccessByNode cuts each Node's Access Edges from the Binding × ready
 // endpoint rows: an edge goes to the Node of each addressed end
 // (node-protocol.md).
@@ -43,7 +40,7 @@ func serviceAccessByNode(rows []store.ListServiceAccessEndsRow) map[uuid.UUID][]
 // never sent it.
 func (r *reconciler) pushSandboxLinks(nodes []store.Node, access []store.ListServiceAccessEndsRow) {
 	byNode := serviceAccessByNode(access)
-	r.pushFullSet("sandbox-links", nodes, sandboxLinksMinor, func(node store.Node) *nodev1.ControlMessage {
+	r.pushFullSet("sandbox-links", nodes, nodeproto.MinorSandboxLinks, func(node store.Node) *nodev1.ControlMessage {
 		msg := &nodev1.SandboxLinks{Links: byNode[node.ID]}
 		return &nodev1.ControlMessage{Message: &nodev1.ControlMessage_SandboxLinks{SandboxLinks: msg}}
 	})

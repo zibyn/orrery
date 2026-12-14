@@ -30,6 +30,9 @@ func (d *containerdDriver) startNetwork() error {
 // startDNS reserves the self-check entry and binds the resolver to the bridge
 // gateway's UDP and TCP 53; it is idempotent.
 func (d *containerdDriver) startDNS() error {
+	if d.dns == nil {
+		return nil
+	}
 	d.dns.reserveProbe(d.gateway)
 	_, err := d.dns.startAt(d.gateway, 53)
 	return err
@@ -50,6 +53,9 @@ func (d *containerdDriver) dnsEnforced() bool {
 
 // setServices replaces the resolver's whole Services snapshot in memory.
 func (d *containerdDriver) setServices(services []*nodev1.SandboxService) {
+	if d.dns == nil {
+		return
+	}
 	d.dns.setServices(services)
 }
 

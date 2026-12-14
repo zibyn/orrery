@@ -16,8 +16,8 @@ import (
 
 // noGenerationFence skips the stale-generation check. CancelExec uses it: the
 // persistent cancel intent outlives the Sandbox generation it was created
-// under (runtime.md §5).
-const noGenerationFence int64 = 0
+// under (runtime.md §5). Real generations start at 1, so -1 never collides.
+const noGenerationFence int64 = -1
 
 // commandRunner applies Control commands. Commands are idempotent and the
 // generation is the fence: a command older than the last one seen for that
