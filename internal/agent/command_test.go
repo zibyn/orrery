@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -243,6 +244,125 @@ type accessTargetRecorder struct {
 func (d *accessTargetRecorder) markAccessTarget(_ context.Context, id uuid.UUID) error {
 	d.marked <- id
 	return nil
+}
+
+// serializedAccessTargetDriver blocks markAccessTarget and reports a Stop.
+type serializedAccessTargetDriver struct {
+	runtimeDriver
+	markStarted chan struct{}
+	releaseMark chan struct{}
+	stopped     chan struct{}
+}
+
+func (d *serializedAccessTargetDriver) markAccessTarget(context.Context, uuid.UUID) error {
+	close(d.markStarted)
+	<-d.releaseMark
+	return nil
+}
+
+func (d *serializedAccessTargetDriver) stopSandbox(context.Context, uuid.UUID) error {
+	close(d.stopped)
+	return errors.New("stopped")
+}
+
+// SandboxAccessTarget runs under the Sandbox's lock without holding up the
+// Control receive loop, and a Stop cannot overtake it.
+func TestSandboxAccessTargetIsSerializedWithTheSandbox(t *testing.T) {
+	driver := &serializedAccessTargetDriver{
+		markStarted: make(chan struct{}),
+		releaseMark: make(chan struct{}),
+		stopped:     make(chan struct{}),
+	}
+	rt := newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString())
+	rt.driver = driver
+	runner := newCommandRunner(t.Context(), rt, func(*nodev1.AgentMessage) {})
+	id := uuid.NewString()
+	var once sync.Once
+	release := func() { once.Do(func() { close(driver.releaseMark) }) }
+	t.Cleanup(release)
+
+	handled := make(chan struct{})
+	go func() {
+		runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_SandboxAccessTarget{
+			SandboxAccessTarget: &nodev1.SandboxAccessTarget{SandboxId: id},
+		}})
+		close(handled)
+	}()
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("the Control receive loop blocked on SandboxAccessTarget")
+	}
+	select {
+	case <-driver.markStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SandboxAccessTarget did not reach the driver")
+	}
+
+	runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_StopSandbox{
+		StopSandbox: &nodev1.StopSandbox{CommandId: "stop", SandboxId: id, Generation: 1},
+	}})
+	select {
+	case <-driver.stopped:
+		t.Fatal("Stop overtook the SandboxAccessTarget mark")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-driver.stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not run after the mark")
+	}
+}
+
+// A no-generation command shares the Sandbox lock without erasing the
+// generation fence a later command still has to pass.
+func TestNoGenerationFencePreservesTheGenerationFence(t *testing.T) {
+	c := &commandRunner{ctx: context.Background(), send: func(*nodev1.AgentMessage) {},
+		gens: map[string]int64{}, locks: map[string]*sync.Mutex{}}
+	if err := c.serialize("sandbox:x", 5, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.serialize("sandbox:x", noGenerationFence, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.serialize("sandbox:x", 4, func() error { t.Fatal("stale generation ran"); return nil }); !errors.Is(err, errStaleGeneration) {
+		t.Fatalf("stale generation error = %v, want errStaleGeneration", err)
+	}
+}
+
+// servicesRecorder is a driver that records each Services set.
+type servicesRecorder struct {
+	runtimeDriver
+	sets chan []*nodev1.SandboxService
+}
+
+func (d *servicesRecorder) setServices(services []*nodev1.SandboxService) {
+	d.sets <- services
+}
+
+// Each Services set replaces the last whole and is applied inline in order,
+// with no error path or retry.
+func TestServicesApplyInlineInOrder(t *testing.T) {
+	driver := &servicesRecorder{sets: make(chan []*nodev1.SandboxService, 2)}
+	rt := newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString())
+	rt.driver = driver
+	runner := newCommandRunner(t.Context(), rt, func(*nodev1.AgentMessage) {})
+	for _, name := range []string{"first", "second"} {
+		runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_Services{
+			Services: &nodev1.Services{Services: []*nodev1.SandboxService{{OwnerZone: testZone, Name: name}}},
+		}})
+	}
+	for _, want := range []string{"first", "second"} {
+		select {
+		case got := <-driver.sets:
+			if len(got) != 1 || got[0].GetName() != want {
+				t.Fatalf("applied %v, want %q", got, want)
+			}
+		default:
+			t.Fatalf("Services message %q was not applied inline", want)
+		}
+	}
 }
 
 // node-protocol.md: SandboxAccessTarget reaches the driver for a running

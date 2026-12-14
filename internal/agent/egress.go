@@ -149,10 +149,11 @@ type egressRuleJSON struct {
 
 // networkState is the local state the Agent-owned nftables tables are
 // rendered from: every local Sandbox's recorded network, the Sandbox
-// subnet, and the latest SandboxLinks.
+// subnet and bridge gateway, and the latest SandboxLinks.
 type networkState struct {
 	sandboxes map[uuid.UUID]sandboxNetwork
 	subnet    netip.Prefix
+	gateway   netip.Addr
 	links     []*nodev1.SandboxLink
 }
 
@@ -184,7 +185,6 @@ type nftRule struct {
 	daddr       netip.Prefix
 	notDaddr    bool   // ip daddr != daddr
 	port        uint16 // TCP or UDP destination port
-	tcpUDP      bool   // TCP or UDP, any port
 	clampMSS    bool   // a TCP SYN's MSS set to the route MTU; with no verdict
 	verdict     string // accept, drop or masquerade
 	jump        string // a chain name
@@ -203,7 +203,7 @@ func chainPrelude() []nftRule {
 func linkChain(id uuid.UUID) string { return "link-" + id.String() }
 
 // antiSpoof drops what a Sandbox sends under an address that is not its own:
-// an IPv4 source or an ARP sender. Link accepts and conntrack trust the
+// an IPv4 source or an ARP sender. Access Edge accepts and conntrack trust the
 // source address, and a runc Sandbox keeps CAP_NET_RAW, so this runs first in
 // forward and input (runtime.md §13). An unparsable address drops everything.
 func antiSpoof(network sandboxNetwork) []nftRule {
@@ -217,8 +217,8 @@ func antiSpoof(network sandboxNetwork) []nftRule {
 	}
 }
 
-// linkEnds is a Link's two addresses as /32 prefixes; one that is empty or
-// not IPv4 is the zero Prefix. ok reports that both are set.
+// linkEnds is an Access Edge's two addresses as /32 prefixes; one that is
+// empty or not IPv4 is the zero Prefix. ok reports that both are set.
 func linkEnds(link *nodev1.SandboxLink) (target, source netip.Prefix, ok bool) {
 	host := func(raw string) netip.Prefix {
 		if addr, err := netip.ParseAddr(raw); err == nil && addr.Is4() {
@@ -230,14 +230,9 @@ func linkEnds(link *nodev1.SandboxLink) (target, source netip.Prefix, ok bool) {
 	return target, source, target.IsValid() && source.IsValid()
 }
 
-// linkRules is match once per linked port, or once for every TCP and UDP
-// port (api.md §3). A port out of range is left out, so it fails closed
-// rather than matching all.
+// linkRules is match once per Access Edge port (api.md §3). A port out of
+// range is left out, so it fails closed rather than matching all.
 func linkRules(match nftRule, ports []uint32) []nftRule {
-	if len(ports) == 0 {
-		match.tcpUDP = true
-		return []nftRule{match}
-	}
 	var rules []nftRule
 	for _, port := range ports {
 		if port >= 1 && port <= 65535 {
@@ -250,10 +245,10 @@ func linkRules(match nftRule, ports []uint32) []nftRule {
 
 // renderNetwork is the whole bridge table orrery: forward and input first
 // drop each Sandbox's forged source addresses, then jump on each Sandbox's
-// host-side veth into its chain, which accepts its Links and
-// then applies its Egress Policy; forward and output jump on a Link target's
-// veth into its inbound chain, and in forward every inbound jump comes first
-// so an open source cannot bypass it (runtime.md §13).
+// host-side veth into its chain, which accepts its Access Edges and
+// then applies its Egress Policy; forward and output jump on an Access Edge
+// target's veth into its inbound chain, and in forward every inbound jump
+// comes first so an open source cannot bypass it (runtime.md §13).
 func renderNetwork(state networkState) []nftTable {
 	ids := make([]uuid.UUID, 0, len(state.sandboxes))
 	for id := range state.sandboxes {
@@ -264,10 +259,7 @@ func renderNetwork(state networkState) []nftTable {
 	input := nftChain{name: "input", hook: "input"}
 	output := nftChain{name: "output", hook: "output"}
 	var egressJumps []nftRule
-	var gateway netip.Addr
-	if state.subnet.IsValid() {
-		gateway = state.subnet.Masked().Addr().Next()
-	}
+	gateway := state.gateway
 	table := nftTable{family: egressFamily, name: egressTableName}
 	for _, id := range ids {
 		guard := antiSpoof(state.sandboxes[id])
@@ -330,8 +322,8 @@ func renderNetwork(state networkState) []nftTable {
 }
 
 // meshTable is the inet table orrery_mesh: through orrery-wg only established
-// traffic and linked pairs with an end here pass, and the host itself sends
-// nothing into it (runtime.md §15).
+// traffic and Access Edge pairs with an end here pass, and the host itself
+// sends nothing into it (runtime.md §15).
 func meshTable(state networkState) nftTable {
 	forward := nftChain{name: "forward", hook: "forward", rules: []nftRule{
 		{iif: meshInterface, clampMSS: true},

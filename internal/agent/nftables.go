@@ -150,7 +150,7 @@ func (r nftRule) exprs(family nftables.TableFamily) [][]expr.Any {
 	switch {
 	case r.clampMSS:
 		protos = []byte{unix.IPPROTO_TCP}
-	case r.port != 0 || r.tcpUDP:
+	case r.port != 0:
 		protos = []byte{unix.IPPROTO_TCP, unix.IPPROTO_UDP}
 	}
 	tail := r.tail()
