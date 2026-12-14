@@ -66,9 +66,9 @@ func testDNSClient(t *testing.T, server netip.AddrPort, name string, qtype dnsme
 func newTestDNS(t *testing.T, zone string) (*dnsServer, netip.AddrPort) {
 	t.Helper()
 	server := newDNSServer()
-	server.setSources(map[uuid.UUID]sandboxNetwork{
+	server.replace(nil, dnsSources(map[uuid.UUID]sandboxNetwork{
 		uuid.New(): {Address: "127.0.0.1", DNSZone: zone},
-	})
+	}))
 	addr, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0)
 	if err != nil {
 		t.Fatalf("start resolver: %v", err)
@@ -79,10 +79,17 @@ func newTestDNS(t *testing.T, zone string) (*dnsServer, netip.AddrPort) {
 
 const testZone = "00112233445566778899aabbccddeeff.orrery"
 
+// replaceTestDNS publishes services with 127.0.0.1 as the zone's source.
+func replaceTestDNS(server *dnsServer, zone string, services []*nodev1.SandboxService) {
+	server.replace(services, dnsSources(map[uuid.UUID]sandboxNetwork{
+		uuid.New(): {Address: "127.0.0.1", DNSZone: zone},
+	}))
+}
+
 // api.md §3: a Service's ready endpoint answers A with TTL 5 over UDP and TCP.
 func TestDNSAnswersAService(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
-	server.setServices([]*nodev1.SandboxService{{
+	replaceTestDNS(server, testZone, []*nodev1.SandboxService{{
 		OwnerZone: testZone, Name: "postgres",
 		ConsumerAddresses: []string{"127.0.0.1"},
 		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
@@ -111,13 +118,14 @@ func TestDNSAnswersAService(t *testing.T) {
 // name outside the source's zone is SERVFAIL so libc falls back upstream.
 func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
-	server.setServices([]*nodev1.SandboxService{
+	services := []*nodev1.SandboxService{
 		{OwnerZone: testZone, Name: "noready",
 			ConsumerAddresses: []string{"127.0.0.1"}},
 		{OwnerZone: testZone, Name: "postgres",
 			ConsumerAddresses: []string{"127.0.0.1"},
 			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
-	})
+	}
+	replaceTestDNS(server, testZone, services)
 	tests := []struct {
 		name   string
 		qname  string
@@ -145,7 +153,7 @@ func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 
 	// A query from an address that is not one of this Node's Sandboxes is
 	// SERVFAIL: no cross-owner enumeration (api.md §3).
-	server.setSources(map[uuid.UUID]sandboxNetwork{})
+	server.replace(services, dnsSources(map[uuid.UUID]sandboxNetwork{}))
 	if header, _ := testDNSClient(t, addr, "postgres."+testZone, dnsmessage.TypeA, false); header.RCode != dnsmessage.RCodeServerFailure {
 		t.Fatalf("unknown source rcode = %v, want SERVFAIL", header.RCode)
 	}
@@ -156,7 +164,7 @@ func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 // Service's owner zone gets SERVFAIL.
 func TestDNSRequiresAConsumerBinding(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
-	server.setServices([]*nodev1.SandboxService{
+	replaceTestDNS(server, testZone, []*nodev1.SandboxService{
 		{OwnerZone: testZone, Name: "bound",
 			ConsumerAddresses: []string{"127.0.0.1"},
 			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
@@ -208,14 +216,13 @@ func TestDNSStartAtIsIdempotent(t *testing.T) {
 func TestDNSProbeUsesTheReservedSnapshotEntry(t *testing.T) {
 	server := newDNSServer()
 	server.reserveProbe(netip.MustParseAddr("127.0.0.1"))
-	server.setServices([]*nodev1.SandboxService{{
+	server.replace([]*nodev1.SandboxService{{
 		OwnerZone: testZone, Name: "postgres",
 		ConsumerAddresses: []string{"127.0.0.1"},
 		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
-	}})
-	server.setSources(map[uuid.UUID]sandboxNetwork{
+	}}, dnsSources(map[uuid.UUID]sandboxNetwork{
 		uuid.New(): {Address: "10.213.0.2", DNSZone: testZone},
-	})
+	}))
 	addr, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0)
 	if err != nil {
 		t.Fatalf("start resolver: %v", err)

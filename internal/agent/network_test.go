@@ -584,12 +584,10 @@ func TestSaveNetworkIsAtomicForARender(t *testing.T) {
 // endpoint on the Control Plane's command; its inbound chain then ends in a
 // drop even when no edge names it yet, and the flag survives a second mark.
 func TestAccessTargetMarksTheSandbox(t *testing.T) {
-	oldApply := applyNetworkTables
-	t.Cleanup(func() { applyNetworkTables = oldApply })
-	applyNetworkTables = func([]nftTable) error { return nil }
 	dataRoot := t.TempDir()
 	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
-		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer(),
+		applyTables: func([]nftTable) error { return nil }}
 	id := uuid.New()
 	dir := sandboxPath(dataRoot, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -634,14 +632,12 @@ func TestAccessTargetMarksTheSandbox(t *testing.T) {
 // #9: the Control Plane re-sends SandboxAccessTarget for every ready endpoint
 // after a reconnect; an already marked target must not re-render the tables.
 func TestMarkAccessTargetRendersOnlyOnTheFirstMark(t *testing.T) {
-	oldApply := applyNetworkTables
-	t.Cleanup(func() { applyNetworkTables = oldApply })
 	renders := 0
-	applyNetworkTables = func([]nftTable) error { renders++; return nil }
 
 	dataRoot := t.TempDir()
 	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
-		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer(),
+		applyTables: func([]nftTable) error { renders++; return nil }}
 	id := uuid.New()
 	dir := sandboxPath(dataRoot, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -679,13 +675,15 @@ func TestMarkAccessTargetRendersOnlyOnTheFirstMark(t *testing.T) {
 // from removing the record in between, or the mark would resurrect a stopped
 // Sandbox's network.json (ghost inbound chain and stale DNS source).
 func TestMarkAccessTargetCannotResurrectATornDownNetwork(t *testing.T) {
-	oldApply := applyNetworkTables
-	t.Cleanup(func() { applyNetworkTables = oldApply })
-	applyNetworkTables = func([]nftTable) error { return errors.New("render unavailable") }
-
+	entered, release := make(chan struct{}), make(chan struct{})
 	dataRoot := t.TempDir()
 	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
-		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer(),
+		applyTables: func([]nftTable) error { return errors.New("render unavailable") },
+		accessTargetHook: func() {
+			close(entered)
+			<-release
+		}}
 	id := uuid.New()
 	dir := sandboxPath(dataRoot, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -698,14 +696,6 @@ func TestMarkAccessTargetCannotResurrectATornDownNetwork(t *testing.T) {
 	if err := saveNetwork(dir, sandboxNetwork{HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open}); err != nil {
 		t.Fatal(err)
 	}
-
-	entered, release := make(chan struct{}), make(chan struct{})
-	oldHook := accessTargetReadHook
-	accessTargetReadHook = func() {
-		close(entered)
-		<-release
-	}
-	t.Cleanup(func() { accessTargetReadHook = oldHook })
 
 	markDone := make(chan struct{})
 	go func() {
@@ -798,14 +788,11 @@ func TestRenderNetworkAccessEdgeBeforeEgressPolicy(t *testing.T) {
 // runtime.md §13: dropping an edge flushes its (source, target) conntrack
 // pair, so an established connection breaks as well; unchanged edges stay.
 func TestConntrackFlushesRemovedAccessEdges(t *testing.T) {
-	oldFlush, oldApply := flushEdge, applyNetworkTables
 	var flushed [][2]string
-	flushEdge = func(source, target string) { flushed = append(flushed, [2]string{source, target}) }
-	applyNetworkTables = func([]nftTable) error { return nil }
-	t.Cleanup(func() { flushEdge, applyNetworkTables = oldFlush, oldApply })
-
 	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()),
-		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer(),
+		applyTables: func([]nftTable) error { return nil },
+		flushConn:   func(source, target string) { flushed = append(flushed, [2]string{source, target}) }}
 	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
 		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
 	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",
@@ -857,14 +844,11 @@ func TestRemovedLinks(t *testing.T) {
 // edge, so a consumer SYN that raced under the old rules is flushed and the
 // new table no longer accepts the pair.
 func TestConntrackFlushFollowsTheRender(t *testing.T) {
-	oldFlush, oldApply := flushEdge, applyNetworkTables
-	t.Cleanup(func() { flushEdge, applyNetworkTables = oldFlush, oldApply })
 	var order []string
-	flushEdge = func(string, string) { order = append(order, "flush") }
-	applyNetworkTables = func([]nftTable) error { order = append(order, "render"); return nil }
-
 	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()),
-		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer(),
+		applyTables: func([]nftTable) error { order = append(order, "render"); return nil },
+		flushConn:   func(string, string) { order = append(order, "flush") }}
 	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
 		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
 	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",

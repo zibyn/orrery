@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -468,25 +467,22 @@ func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.Sandbox
 	removed := removedLinks(old, links)
 	applyErr := d.applyNetwork(ctx)
 	for _, gone := range removed {
-		flushEdge(gone.SourceAddress, gone.TargetAddress)
+		d.flushEdge(gone.SourceAddress, gone.TargetAddress)
 	}
 	return errors.Join(applyErr, saveErr)
 }
 
-// linkKey is an Access Edge's identity: the same fields, in the same order,
-// that proto.Equal compares. It lets removedLinks diff sets in O(E) instead
-// of O(E²) on every push.
+// linkKey is an Access Edge's identity: the deterministic proto encoding, so it
+// compares equal exactly when proto.Equal does. It lets removedLinks diff sets
+// in O(E) instead of O(E²) on every push.
 func linkKey(link *nodev1.SandboxLink) string {
-	var key strings.Builder
-	for _, field := range []string{link.TargetId, link.TargetAddress, link.SourceId, link.SourceAddress} {
-		key.WriteString(field)
-		key.WriteByte(0) // ids and addresses never contain NUL
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(link)
+	if err != nil {
+		// Generated messages with no required fields cannot fail to marshal;
+		// keep a distinct key rather than panicking.
+		return link.String()
 	}
-	for _, port := range link.Ports {
-		key.WriteString(strconv.FormatUint(uint64(port), 10))
-		key.WriteByte(',')
-	}
-	return key.String()
+	return string(raw)
 }
 
 // removedLinks is every old edge with no identical new edge. An address or
@@ -550,6 +546,13 @@ func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sources := dnsSources(sandboxes)
+	d.dnsSources = sources
+	if d.dns != nil {
+		// The resolver answers by source address: record each Sandbox's owner
+		// zone from network.json (runtime.md §13).
+		d.dns.replace(d.dnsServices, sources)
+	}
 	state := networkState{sandboxes: sandboxes, subnet: d.subnet, gateway: d.gateway, links: d.links}
 	for id, network := range d.probes {
 		state.sandboxes[id] = network
@@ -557,17 +560,31 @@ func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 	if d.probeLink != nil {
 		state.links = append(slices.Clone(d.links), d.probeLink)
 	}
-	if d.dns != nil {
-		// The resolver answers by source address: record each Sandbox's owner
-		// zone from network.json (runtime.md §13).
-		d.dns.setSources(state.sandboxes)
-	}
-	return applyNetworkTables(renderNetwork(state))
+	return d.applyNetworkTables(renderNetwork(state))
 }
 
-// applyNetworkTables is a variable so a unit test can observe a render
-// without touching the host.
-var applyNetworkTables = applyTables
+// dnsSources maps each recorded Sandbox's address to its owner zone, ignoring
+// a Sandbox with no address or zone.
+func dnsSources(networks map[uuid.UUID]sandboxNetwork) map[netip.Addr]string {
+	sources := make(map[netip.Addr]string, len(networks))
+	for _, network := range networks {
+		zone := dnsName(network.DNSZone)
+		addr, err := netip.ParseAddr(network.Address)
+		if err != nil || !addr.Is4() || zone == "" {
+			continue
+		}
+		sources[addr.Unmap()] = zone
+	}
+	return sources
+}
+
+// applyNetworkTables renders the tables, or delegates to a unit-test hook.
+func (d *containerdDriver) applyNetworkTables(tables []nftTable) error {
+	if d.applyTables != nil {
+		return d.applyTables(tables)
+	}
+	return applyTables(tables)
+}
 
 // recordedNetworks is every Sandbox's network.json in the data root.
 func recordedNetworks(dataRoot string) (map[uuid.UUID]sandboxNetwork, error) {
@@ -686,8 +703,13 @@ func flushConntrack(address string) {
 
 // flushEdge forgets the established connections of one Access Edge pair, so a
 // removed edge breaks now rather than at the next reconnect (runtime.md §13).
-// A variable so a unit test can observe the pairs without touching the host.
-var flushEdge = flushConntrackPair
+func (d *containerdDriver) flushEdge(source, target string) {
+	if d.flushConn != nil {
+		d.flushConn(source, target)
+		return
+	}
+	flushConntrackPair(source, target)
+}
 
 func flushConntrackPair(source, target string) {
 	src := net.ParseIP(source).To4()
@@ -704,11 +726,6 @@ func flushConntrackPair(source, target string) {
 			"source", source, "target", target, "error", err)
 	}
 }
-
-// accessTargetReadHook, when set, runs after markAccessTarget reads
-// network.json and before it rewrites it. A test uses it to interleave a
-// teardown at the seam.
-var accessTargetReadHook func()
 
 // markAccessTarget records a running Sandbox as an Access Edge endpoint: its
 // inbound drop chain is rendered before any edge names it, and the flag is
@@ -737,8 +754,10 @@ func (d *containerdDriver) markAccessTarget(ctx context.Context, id uuid.UUID) e
 		return nil
 	}
 	network.LinkTarget = true
-	if accessTargetReadHook != nil {
-		accessTargetReadHook()
+	// accessTargetHook, when set by a test, runs after network.json is read and
+	// before it is rewritten, to interleave a teardown at the seam.
+	if d.accessTargetHook != nil {
+		d.accessTargetHook()
 	}
 	if err := saveNetwork(dir, network); err != nil {
 		d.networkMu.Unlock()

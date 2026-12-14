@@ -1560,13 +1560,14 @@ DELETE FROM sandbox_bindings WHERE sandbox_id = $1 AND service_id = $2;
 -- (node-protocol.md). A Service with no ready Endpoint still has one row,
 -- with a NULL endpoint_id, so DNS answers NODATA rather than NXDOMAIN. The
 -- endpoint_id is only a local dedupe key and is not sent on the wire. The
--- consumer addresses are distinct per (Node, Service): the resolver only
--- answers them, so two Bindings cannot multiply the endpoint rows or the
+-- consumer addresses are distinct and ordered per (Node, Service): the resolver
+-- only answers them, so two Bindings cannot multiply the endpoint rows or the
 -- pushed A records (api.md §3).
 -- name: ListNodeServices :many
 SELECT c.node_id::uuid AS node_id, sv.owner_id, sv.name,
        e.sandbox_id::uuid AS endpoint_id, COALESCE(t.address, '')::text AS address,
-       COALESCE(array_agg(DISTINCT c.address) FILTER (WHERE c.address IS NOT NULL),
+       COALESCE(array_agg(DISTINCT c.address ORDER BY c.address)
+                FILTER (WHERE c.address IS NOT NULL AND c.address <> ''),
                 ARRAY[]::text[])::text[] AS consumer_addresses
 FROM sandbox_bindings b
 JOIN sandboxes c ON c.id = b.sandbox_id AND c.deleted_at IS NULL

@@ -75,6 +75,16 @@ type containerdDriver struct {
 	probeLink *nodev1.SandboxLink
 	// dns answers Service names on the bridge gateway.
 	dns *dnsServer
+	// dnsServices and dnsSources are the latest raw resolver inputs; guarded
+	// by networkMu so a Services push and a network refresh cannot overwrite
+	// each other's half of the snapshot.
+	dnsServices []*nodev1.SandboxService
+	dnsSources  map[netip.Addr]string
+	// applyTables, flushConn and accessTargetHook are unit-test hooks: when nil,
+	// the driver calls applyTables, flushConntrackPair and skips the hook.
+	applyTables      func([]nftTable) error
+	flushConn        func(source, target string)
+	accessTargetHook func()
 	// addrs is every address this Agent handed out and has not released, and
 	// lastAddr the latest; see allocateAddress. Guarded by networkMu.
 	addrs    map[netip.Addr]uuid.UUID

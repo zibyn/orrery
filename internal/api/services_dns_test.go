@@ -130,7 +130,9 @@ func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
 		return id
 	}
 	consumerA, consumerB := sandbox("ready", "10.213.0.5"), sandbox("ready", "10.213.0.6")
-	for _, consumer := range []uuid.UUID{consumerA, consumerB} {
+	// Bind the higher address first so the expected order can only come from
+	// the query's ORDER BY c.address, not insertion order.
+	for _, consumer := range []uuid.UUID{consumerB, consumerA} {
 		if _, err := a.s.pool.Exec(a.ctx,
 			`INSERT INTO sandbox_bindings (sandbox_id, service_id) VALUES ($1, $2)`, consumer, serviceID); err != nil {
 			t.Fatal(err)
@@ -171,10 +173,8 @@ func TestListNodeServicesDeduplicatesConsumers(t *testing.T) {
 			t.Fatalf("unexpected Endpoint %+v", endpoint)
 		}
 	}
-	consumers := slices.Clone(service.ConsumerAddresses)
-	slices.Sort(consumers)
-	if !slices.Equal(consumers, []string{"10.213.0.5", "10.213.0.6"}) {
-		t.Fatalf("consumer addresses = %v, want both consumers once", service.ConsumerAddresses)
+	if !slices.Equal(service.ConsumerAddresses, []string{"10.213.0.5", "10.213.0.6"}) {
+		t.Fatalf("consumer addresses = %v, want both consumers once in address order", service.ConsumerAddresses)
 	}
 }
 
