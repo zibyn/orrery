@@ -1254,18 +1254,26 @@ func (q *Queries) CreateSandboxResource(ctx context.Context, arg CreateSandboxRe
 }
 
 const createSandboxVolume = `-- name: CreateSandboxVolume :exec
-INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held)
-VALUES ($1, $2, $3, true)
+INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held, mode, generation_id)
+VALUES ($1, $2, $3, $4 = 'rw', $4, $5)
 `
 
 type CreateSandboxVolumeParams struct {
-	SandboxID uuid.UUID
-	VolumeID  uuid.UUID
-	Path      string
+	SandboxID    uuid.UUID
+	VolumeID     uuid.UUID
+	Path         string
+	Mode         string
+	GenerationID *uuid.UUID
 }
 
 func (q *Queries) CreateSandboxVolume(ctx context.Context, arg CreateSandboxVolumeParams) error {
-	_, err := q.db.Exec(ctx, createSandboxVolume, arg.SandboxID, arg.VolumeID, arg.Path)
+	_, err := q.db.Exec(ctx, createSandboxVolume,
+		arg.SandboxID,
+		arg.VolumeID,
+		arg.Path,
+		arg.Mode,
+		arg.GenerationID,
+	)
 	return err
 }
 
@@ -1452,15 +1460,16 @@ func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upl
 
 const createVolume = `-- name: CreateVolume :one
 
-INSERT INTO volumes (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
-RETURNING id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at
+INSERT INTO volumes (id, owner_id, name, mode, idempotency_key)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode
 `
 
 type CreateVolumeParams struct {
 	ID             uuid.UUID
 	OwnerID        uuid.UUID
 	Name           string
+	Mode           string
 	IdempotencyKey *string
 }
 
@@ -1470,6 +1479,7 @@ func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Vol
 		arg.ID,
 		arg.OwnerID,
 		arg.Name,
+		arg.Mode,
 		arg.IdempotencyKey,
 	)
 	var i Volume
@@ -1483,6 +1493,7 @@ func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Vol
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -1598,6 +1609,11 @@ DELETE FROM generations g
 WHERE g.id = $1
   AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.head_generation_id = g.id)
   AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
+  )
 `
 
 func (q *Queries) DeleteGarbageGeneration(ctx context.Context, id uuid.UUID) error {
@@ -1986,6 +2002,12 @@ JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 JOIN generation_objects go ON go.generation_id = v.head_generation_id
 WHERE s.node_id = $1 AND go.sha256 = $2
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+JOIN generation_objects go ON go.generation_id = sv.generation_id
+WHERE s.node_id = $1 AND s.state <> 'deleted' AND go.sha256 = $2
 LIMIT 1
 `
 
@@ -2009,6 +2031,11 @@ SELECT v.owner_id FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 WHERE s.node_id = $1 AND v.head_generation_id = $2
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+WHERE s.node_id = $1 AND s.state <> 'deleted' AND sv.generation_id = $2
 LIMIT 1
 `
 
@@ -2017,7 +2044,8 @@ type FindNodeHeadGenerationOwnerParams struct {
 	HeadGenerationID *uuid.UUID
 }
 
-// A Volume's head counts for the Node of the Sandbox holding it.
+// A Volume's head counts for the Node of the Sandbox holding it, and a
+// read-only mount's pinned Generation for the Node of a Sandbox mounting it.
 func (q *Queries) FindNodeHeadGenerationOwner(ctx context.Context, arg FindNodeHeadGenerationOwnerParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, findNodeHeadGenerationOwner, arg.NodeID, arg.HeadGenerationID)
 	var owner_id uuid.UUID
@@ -2406,7 +2434,7 @@ func (q *Queries) GetLiveResourceByName(ctx context.Context, arg GetLiveResource
 }
 
 const getLiveVolumeByNameShare = `-- name: GetLiveVolumeByNameShare :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE
 `
 
 type GetLiveVolumeByNameShareParams struct {
@@ -2427,6 +2455,7 @@ func (q *Queries) GetLiveVolumeByNameShare(ctx context.Context, arg GetLiveVolum
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -3295,7 +3324,7 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 }
 
 const getVolume = `-- name: GetVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1
 `
 
 func (q *Queries) GetVolume(ctx context.Context, id uuid.UUID) (Volume, error) {
@@ -3311,12 +3340,13 @@ func (q *Queries) GetVolume(ctx context.Context, id uuid.UUID) (Volume, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const getVolumeByIdempotencyKey = `-- name: GetVolumeByIdempotencyKey :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes
 WHERE owner_id = $1 AND idempotency_key = $2 AND state <> 'deleted'
 `
 
@@ -3338,6 +3368,7 @@ func (q *Queries) GetVolumeByIdempotencyKey(ctx context.Context, arg GetVolumeBy
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -4096,6 +4127,11 @@ WHERE NOT EXISTS (
     SELECT 1 FROM resource_versions rv
     WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
       AND rv.provenance -> 'volume' ->> 'generation_id' = g.id::text
+)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
 )
 ORDER BY g.created_at
 LIMIT $1
@@ -5042,7 +5078,7 @@ func (q *Queries) ListSandboxResourceMounts(ctx context.Context, sandboxID uuid.
 }
 
 const listSandboxVolumeMounts = `-- name: ListSandboxVolumeMounts :many
-SELECT sv.volume_id, sv.path, v.name, v.head_generation_id
+SELECT sv.volume_id, sv.path, v.name, v.head_generation_id, sv.mode, sv.generation_id
 FROM sandbox_volumes sv JOIN volumes v ON v.id = sv.volume_id
 WHERE sv.sandbox_id = $1 ORDER BY sv.path
 `
@@ -5052,6 +5088,8 @@ type ListSandboxVolumeMountsRow struct {
 	Path             string
 	Name             string
 	HeadGenerationID *uuid.UUID
+	Mode             string
+	GenerationID     *uuid.UUID
 }
 
 // ListSandboxVolumeMounts is CreateSandbox's volumes (node-protocol.md).
@@ -5069,6 +5107,8 @@ func (q *Queries) ListSandboxVolumeMounts(ctx context.Context, sandboxID uuid.UU
 			&i.Path,
 			&i.Name,
 			&i.HeadGenerationID,
+			&i.Mode,
+			&i.GenerationID,
 		); err != nil {
 			return nil, err
 		}
@@ -5081,7 +5121,7 @@ func (q *Queries) ListSandboxVolumeMounts(ctx context.Context, sandboxID uuid.UU
 }
 
 const listSandboxVolumes = `-- name: ListSandboxVolumes :many
-SELECT sandbox_id, volume_id, path, held FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path
+SELECT sandbox_id, volume_id, path, held, mode, generation_id FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path
 `
 
 func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) ([]SandboxVolume, error) {
@@ -5098,6 +5138,8 @@ func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 			&i.VolumeID,
 			&i.Path,
 			&i.Held,
+			&i.Mode,
+			&i.GenerationID,
 		); err != nil {
 			return nil, err
 		}
@@ -5587,7 +5629,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 }
 
 const listVolumes = `-- name: ListVolumes :many
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes
 WHERE owner_id = $1
   AND state <> 'deleted'
   AND ($2::uuid IS NULL OR id > $2)
@@ -5620,6 +5662,7 @@ func (q *Queries) ListVolumes(ctx context.Context, arg ListVolumesParams) ([]Vol
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.Mode,
 		); err != nil {
 			return nil, err
 		}
@@ -5695,7 +5738,7 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 }
 
 const lockGenerationVolume = `-- name: LockGenerationVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 FOR UPDATE
 `
 
 // LockGenerationVolume reads the committing Volume under a row lock, after
@@ -5713,12 +5756,13 @@ func (q *Queries) LockGenerationVolume(ctx context.Context, id uuid.UUID) (Volum
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const lockLiveVolumeShare = `-- name: LockLiveVolumeShare :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE
 `
 
 func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume, error) {
@@ -5734,6 +5778,7 @@ func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -5759,7 +5804,7 @@ func (q *Queries) LockResource(ctx context.Context, id uuid.UUID) (Resource, err
 }
 
 const lockSandboxVolumes = `-- name: LockSandboxVolumes :many
-SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at FROM volumes v
+SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at, v.mode FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id
 WHERE sv.sandbox_id = $1
 ORDER BY v.id
@@ -5787,6 +5832,7 @@ func (q *Queries) LockSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.Mode,
 		); err != nil {
 			return nil, err
 		}
@@ -5850,7 +5896,7 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (User, error) {
 }
 
 const lockVolume = `-- name: LockVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 FOR UPDATE
 `
 
 // LockVolume serializes a delete against a create or start that takes the
@@ -5868,6 +5914,7 @@ func (q *Queries) LockVolume(ctx context.Context, id uuid.UUID) (Volume, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -6330,6 +6377,20 @@ func (q *Queries) PauseNode(ctx context.Context, id uuid.UUID) (Node, error) {
 		&i.SandboxSubnet,
 	)
 	return i, err
+}
+
+const pinSandboxVolumeGenerations = `-- name: PinSandboxVolumeGenerations :exec
+UPDATE sandbox_volumes sv
+SET generation_id = v.head_generation_id
+FROM volumes v
+WHERE v.id = sv.volume_id AND sv.sandbox_id = $1
+`
+
+// PinSandboxVolumeGenerations pins each mount to the Volume's head as of a
+// start (api.md §3, runtime.md §17).
+func (q *Queries) PinSandboxVolumeGenerations(ctx context.Context, sandboxID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, pinSandboxVolumeGenerations, sandboxID)
+	return err
 }
 
 const purgeAuditRecords = `-- name: PurgeAuditRecords :exec

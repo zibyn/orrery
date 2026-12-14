@@ -255,19 +255,19 @@ func TestLocalCapabilities(t *testing.T) {
 }
 
 // Local PATH use the Agent's own bin directory, not /.orrery,
-// ORRERY_WORKSPACE names the working directory and ORRERY_RESOURCES the Resource
-// symlink directory (node-protocol.md, runtime.md §10).
+// ORRERY_WORKSPACE names the working directory, and the removed
+// ORRERY_RESOURCES is not set (node-protocol.md, runtime.md §10).
 func TestLocalExecEnv(t *testing.T) {
 	env := localExecEnv(map[string]string{"PATH": "/caller/bin", "KEEP": "kept"},
-		"/fallback/bin", "/agent/bin", "/data/sandboxes/sb/workspace", "/data/sandboxes/sb/resources", []string{"GPU-a", "GPU-b"})
+		"/fallback/bin", "/agent/bin", "/data/sandboxes/sb/workspace", []string{"GPU-a", "GPU-b"})
 	if got := env["PATH"]; got != "/caller/bin:/agent/bin" {
 		t.Fatalf("PATH = %q", got)
 	}
 	if env["ORRERY_WORKSPACE"] != "/data/sandboxes/sb/workspace" {
 		t.Fatalf("ORRERY_WORKSPACE = %q", env["ORRERY_WORKSPACE"])
 	}
-	if env["ORRERY_RESOURCES"] != "/data/sandboxes/sb/resources" {
-		t.Fatalf("ORRERY_RESOURCES = %q", env["ORRERY_RESOURCES"])
+	if _, ok := env["ORRERY_RESOURCES"]; ok {
+		t.Fatalf("ORRERY_RESOURCES = %q, want it unset", env["ORRERY_RESOURCES"])
 	}
 	if _, ok := env["GIT_CONFIG_COUNT"]; ok {
 		t.Fatalf("Local Exec env has Git config: %v", env)
@@ -279,7 +279,7 @@ func TestLocalExecEnv(t *testing.T) {
 		t.Fatal("caller env was dropped")
 	}
 	// Without a caller PATH the Agent's own PATH is the base.
-	noGPU := localExecEnv(nil, "/host/bin", "/agent/bin", "/ws", "/res", nil)
+	noGPU := localExecEnv(nil, "/host/bin", "/agent/bin", "/ws", nil)
 	if got := noGPU["PATH"]; got != "/host/bin:/agent/bin" {
 		t.Fatalf("fallback PATH = %q", got)
 	}

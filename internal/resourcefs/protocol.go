@@ -30,11 +30,13 @@ var ErrHandedOver = errors.New("resourcefs handed over to a new process; retry")
 // request is one control command, one JSON line per connection.
 type request struct {
 	// mount, unmount, status, selftest, takeover; mount-volume,
-	// unmount-volume, seal-volume, upload-volume, committed-volume
+	// unmount-volume, seal-volume, upload-volume, committed-volume;
+	// mount-generation, unmount-generation
 	Op      string `json:"op"`
 	Address string `json:"address,omitempty"`
 	Volume  string `json:"volume,omitempty"`
-	// Generation is the head to mount, or the one just committed.
+	// Generation is the head to mount, or the one just committed; for
+	// mount-generation it is the read-only Generation to serve.
 	Generation string `json:"generation,omitempty"`
 	Upload     string `json:"upload,omitempty"`
 	Seq        uint64 `json:"seq,omitempty"`
@@ -46,11 +48,12 @@ type request struct {
 }
 
 type response struct {
-	Error   string   `json:"error,omitempty"`
-	Mounts  []string `json:"mounts,omitempty"`
-	Volumes []string `json:"volumes,omitempty"`
-	Sealed  *Sealed  `json:"sealed,omitempty"`
-	Taken   bool     `json:"taken,omitempty"`
+	Error       string   `json:"error,omitempty"`
+	Mounts      []string `json:"mounts,omitempty"`
+	Volumes     []string `json:"volumes,omitempty"`
+	Generations []string `json:"generations,omitempty"`
+	Sealed      *Sealed  `json:"sealed,omitempty"`
+	Taken       bool     `json:"taken,omitempty"`
 }
 
 // Client is the Agent's handle on the daemon.
@@ -100,6 +103,26 @@ func (c Client) UnmountVolume(ctx context.Context, volume string) error {
 func (c Client) Volumes(ctx context.Context) ([]string, error) {
 	resp, err := c.do(ctx, request{Op: "status"})
 	return resp.Volumes, err
+}
+
+// MountGeneration mounts a Volume Generation read-only at
+// <data-root>/generations/<generation>; the empty generation is an empty
+// tree. Mounting one already mounted succeeds.
+func (c Client) MountGeneration(ctx context.Context, generation string) error {
+	_, err := c.do(ctx, request{Op: "mount-generation", Generation: generation})
+	return err
+}
+
+// UnmountGeneration detaches a read-only Generation mount.
+func (c Client) UnmountGeneration(ctx context.Context, generation string) error {
+	_, err := c.do(ctx, request{Op: "unmount-generation", Generation: generation})
+	return err
+}
+
+// Generations lists the mounted read-only Generation ids.
+func (c Client) Generations(ctx context.Context) ([]string, error) {
+	resp, err := c.do(ctx, request{Op: "status"})
+	return resp.Generations, err
 }
 
 // SealVolume returns what a commit of the Volume needs (runtime.md §17).

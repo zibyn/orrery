@@ -93,6 +93,9 @@ type Runtime struct {
 	volumes      volumeMounter
 	runningLoops runningLoops
 	uploads      *uploadGate
+	// volumeGenerationRefs counts Sandboxes mounting read-only Volume
+	// Generations and outlives each Control stream.
+	volumeGenerationRefs *resourceRefs
 	// commitLocks holds each Sandbox's commitLock.
 	commitLocks sync.Map
 	// commitRequests is each Sandbox's last CommitSandbox request committed.
@@ -114,17 +117,18 @@ type Runtime struct {
 
 func newRuntime(provider, dataRoot, nodeID string) *Runtime {
 	return &Runtime{
-		dataRoot:       dataRoot,
-		diskUsage:      diskUsage,
-		nodeID:         nodeID,
-		provider:       provider,
-		execs:          make(map[string]struct{}),
-		ptyAttachments: make(map[string]int),
-		buildCancels:   make(map[string]context.CancelCauseFunc),
-		buildDone:      make(map[string]struct{}),
-		managed:        make(map[string]int64),
-		resourceRefs:   &resourceRefs{},
-		uploads:        newUploadGate(castransfer.MaxUploads),
+		dataRoot:             dataRoot,
+		diskUsage:            diskUsage,
+		nodeID:               nodeID,
+		provider:             provider,
+		execs:                make(map[string]struct{}),
+		ptyAttachments:       make(map[string]int),
+		buildCancels:         make(map[string]context.CancelCauseFunc),
+		buildDone:            make(map[string]struct{}),
+		managed:              make(map[string]int64),
+		resourceRefs:         &resourceRefs{},
+		volumeGenerationRefs: &resourceRefs{},
+		uploads:              newUploadGate(castransfer.MaxUploads),
 	}
 }
 

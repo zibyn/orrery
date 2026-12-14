@@ -14,6 +14,7 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 
 	"github.com/zibyn/orrery/internal/generation"
+	"github.com/zibyn/orrery/internal/manifest"
 )
 
 func validVolume(volume string) bool {
@@ -21,9 +22,119 @@ func validVolume(volume string) bool {
 	return err == nil && id.String() == volume
 }
 
+// validGeneration accepts a Generation id, or the empty id for an empty
+// tree (a Volume with no head).
+func validGeneration(generation string) bool {
+	return generation == "" || validVolume(generation)
+}
+
 // volumeDir holds a Volume's mount (mnt) and local state (runtime.md §17).
 func (d *daemon) volumeDir(volume string) string {
 	return filepath.Join(d.cfg.DataRoot, "volumes", volume)
+}
+
+// generationDir is a read-only Generation's mount point. The empty
+// Generation (a Volume with no head) is one shared empty tree.
+func (d *daemon) generationDir(generation string) string {
+	name := generation
+	if name == "" {
+		name = "empty"
+	}
+	return filepath.Join(d.cfg.DataRoot, "generations", name)
+}
+
+// generationCommand mounts a Volume Generation read-only. Mounting one
+// already mounted succeeds; several Sandboxes may share it.
+func (d *daemon) generationCommand(req request, resp *response) error {
+	if !validGeneration(req.Generation) {
+		return fmt.Errorf("invalid Generation %q", req.Generation)
+	}
+	switch req.Op {
+	case "mount-generation":
+		if _, ok := d.generations[req.Generation]; ok {
+			return nil
+		}
+		d.mu.Unlock()
+		m, err := d.loadGeneration(req.Generation)
+		d.mu.Lock()
+		if err != nil {
+			return err
+		}
+		if d.handedOver {
+			return ErrHandedOver
+		}
+		if _, ok := d.generations[req.Generation]; ok {
+			return nil
+		}
+		return d.mountGeneration(req.Generation, m)
+	case "unmount-generation":
+		mt, ok := d.generations[req.Generation]
+		delete(d.generations, req.Generation)
+		if ok {
+			if err := syscall.Unmount(mt.dir, syscall.MNT_DETACH); err != nil && !errors.Is(err, syscall.EINVAL) {
+				return fmt.Errorf("unmount Generation %s: %w", req.Generation, err)
+			}
+		} else {
+			detach(d.generationDir(req.Generation))
+		}
+		return os.RemoveAll(d.generationDir(req.Generation))
+	}
+	return fmt.Errorf("unknown op %q", req.Op)
+}
+
+func (d *daemon) mountGeneration(generation string, m generation.Manifest) error {
+	rm, err := readOnlyManifest(m)
+	if err != nil {
+		return err
+	}
+	dir := d.generationDir(generation)
+	detach(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	srv, err := fuse.NewServer(newRawFS(rm, d.store, d.cfg.Log), dir, generationMountOptions(generation))
+	if err != nil {
+		return fmt.Errorf("mount Generation %s: %w", generation, err)
+	}
+	mt := &mount{address: generation, dir: dir, srv: srv, generation: true}
+	d.serve(mt)
+	if err := srv.WaitMount(); err != nil {
+		delete(d.generations, generation)
+		detach(dir)
+		return err
+	}
+	return nil
+}
+
+// readOnlyManifest serves a Generation tree through the Resource file
+// system: a hard link becomes a copy of its file, and a FIFO, which the
+// Resource tree cannot represent, is not mounted.
+func readOnlyManifest(m generation.Manifest) (manifest.Manifest, error) {
+	byPath := make(map[string]generation.Entry, len(m.Entries))
+	for _, e := range m.Entries {
+		byPath[e.Path] = e
+	}
+	out := manifest.Manifest{Entries: make([]manifest.Entry, 0, len(m.Entries))}
+	for _, e := range m.Entries {
+		switch e.Type {
+		case generation.TypeWhiteout, generation.TypeFIFO:
+			continue
+		case generation.TypeHardlink:
+			target := byPath[e.Target]
+			out.Entries = append(out.Entries, manifest.Entry{
+				Path: e.Path, Type: manifest.TypeFile, Size: target.Size, SHA256: target.SHA256, Blocks: target.Blocks,
+				Executable: target.Mode&0o111 != 0,
+			})
+		case manifest.TypeFile:
+			out.Entries = append(out.Entries, manifest.Entry{
+				Path: e.Path, Type: manifest.TypeFile, Size: e.Size, SHA256: e.SHA256, Blocks: e.Blocks,
+				Executable: e.Mode&0o111 != 0,
+			})
+		default:
+			out.Entries = append(out.Entries, manifest.Entry{Path: e.Path, Type: e.Type, Target: e.Target})
+		}
+	}
+	return manifest.Normalize(out)
 }
 
 // volumeCommand runs a Volume op; called with d.mu held, it returns with

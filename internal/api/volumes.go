@@ -24,10 +24,24 @@ const (
 // maxSandboxVolumes is api.md §3's limit on `volumes`.
 const maxSandboxVolumes = 16
 
+// Volume modes (schema.md volumes): read-write, the single holder's writable
+// mount, or read-only, which any number of Sandboxes may mount.
+const (
+	VolumeModeReadWrite = "rw"
+	VolumeModeReadOnly  = "ro"
+)
+
+// validVolumeMode accepts the modes a Volume may be created with; empty
+// means the default, read-write.
+func validVolumeMode(mode string) bool {
+	return mode == "" || mode == VolumeModeReadWrite || mode == VolumeModeReadOnly
+}
+
 type volumeDTO struct {
 	ID          string     `json:"id"`
 	Name        string     `json:"name"`
 	State       string     `json:"state"`
+	Mode        string     `json:"mode"`
 	HeldBy      *string    `json:"held_by"`
 	CommittedAt *time.Time `json:"committed_at"`
 	Size        int64      `json:"size"`
@@ -48,6 +62,7 @@ type volumeList struct {
 type sandboxVolumeDTO struct {
 	Volume string `json:"volume"`
 	Path   string `json:"path"`
+	Mode   string `json:"mode"`
 }
 
 func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -69,6 +84,7 @@ func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request, p *p
 	}
 	var req struct {
 		Name string `json:"name"`
+		Mode string `json:"mode"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -77,13 +93,21 @@ func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request, p *p
 		writeProblem(w, "invalid_request", "name must be non-empty, trimmed, and at most 255 characters")
 		return
 	}
+	if !validVolumeMode(req.Mode) {
+		writeProblem(w, "invalid_request", `mode must be "rw" or "ro"`)
+		return
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = VolumeModeReadWrite
+	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		s.internal(w, "generate Volume id", err)
 		return
 	}
 	v, replayed, err := createIdempotent(key, lookup, func() (store.Volume, error) {
-		return s.q.CreateVolume(ctx, store.CreateVolumeParams{ID: id, OwnerID: p.user.ID, Name: req.Name, IdempotencyKey: key})
+		return s.q.CreateVolume(ctx, store.CreateVolumeParams{ID: id, OwnerID: p.user.ID, Name: req.Name, Mode: mode, IdempotencyKey: key})
 	})
 	if err != nil {
 		if writeConstraintProblem(w, err) {
@@ -196,7 +220,7 @@ func (s *Server) volumeFromPath(w http.ResponseWriter, r *http.Request, p *princ
 
 func (s *Server) volumeToDTO(ctx context.Context, v store.Volume) volumeDTO {
 	dto := volumeDTO{
-		ID: v.ID.String(), Name: v.Name, State: v.State,
+		ID: v.ID.String(), Name: v.Name, State: v.State, Mode: v.Mode,
 		CreatedAt: v.CreatedAt.Time.UTC(), DeletedAt: timePtr(v.DeletedAt),
 	}
 	if pending, err := s.q.VolumePendingMigration(ctx, &v.ID); err == nil {
@@ -282,7 +306,7 @@ func (s *Server) resolveSandboxVolumes(w http.ResponseWriter, ctx context.Contex
 			return nil, false
 		}
 		seen[v.ID] = true
-		out = append(out, store.CreateSandboxVolumeParams{VolumeID: v.ID, Path: m.Path})
+		out = append(out, store.CreateSandboxVolumeParams{VolumeID: v.ID, Path: m.Path, Mode: v.Mode, GenerationID: v.HeadGenerationID})
 	}
 	return out, true
 }
@@ -298,7 +322,7 @@ func (s *Server) sandboxVolumes(ctx context.Context, sandboxID uuid.UUID) []sand
 	}
 	out := make([]sandboxVolumeDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, sandboxVolumeDTO{Volume: row.VolumeID.String(), Path: row.Path})
+		out = append(out, sandboxVolumeDTO{Volume: row.VolumeID.String(), Path: row.Path, Mode: row.Mode})
 	}
 	return out
 }

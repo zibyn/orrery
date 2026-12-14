@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,9 @@ type fakeVolumes struct {
 	unmounted []string
 	onSeal    func() // runs as each seal is taken
 	onHash    func() // runs as each seal hashes, once taken is reported
+
+	mountedGenerations   []string
+	unmountedGenerations []string
 }
 
 func (f *fakeVolumes) MountVolume(context.Context, string, string) error { return nil }
@@ -41,6 +46,26 @@ func (f *fakeVolumes) UnmountVolume(_ context.Context, volume string) error {
 	defer f.mu.Unlock()
 	f.unmounted = append(f.unmounted, volume)
 	return nil
+}
+
+func (f *fakeVolumes) MountGeneration(_ context.Context, generation string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mountedGenerations = append(f.mountedGenerations, generation)
+	return nil
+}
+
+func (f *fakeVolumes) UnmountGeneration(_ context.Context, generation string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unmountedGenerations = append(f.unmountedGenerations, generation)
+	return nil
+}
+
+func (f *fakeVolumes) Generations(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.mountedGenerations...), nil
 }
 
 func (f *fakeVolumes) SealVolume(_ context.Context, _ string, taken func()) (resourcefs.Sealed, error) {
@@ -284,5 +309,87 @@ func TestStopCommitsVolumesBeforeReleasingThem(t *testing.T) {
 	}
 	if _, err := os.Stat(volumeRecordPath(root, id)); !os.IsNotExist(err) {
 		t.Fatal("the Volume record outlived the stop")
+	}
+}
+
+// A read-only Volume mounts its pinned Generation read-only, and two
+// Sandboxes sharing that Generation keep it mounted until the last stops
+// (runtime.md §17).
+func TestReadOnlyVolumeMountSharesItsGeneration(t *testing.T) {
+	root := t.TempDir()
+	rt := newRuntime(ProviderContainerd, root, "node")
+	vols := &fakeVolumes{}
+	rt.volumes = vols
+	volume, generation := uuid.NewString(), uuid.NewString()
+	first, second := uuid.New(), uuid.New()
+	mount := volumeMount{ID: volume, Path: "/data", Name: "data", Mode: "ro", Head: generation}
+
+	if _, err := rt.mountVolumes(context.Background(), first, []volumeMount{mount}); err != nil {
+		t.Fatal(err)
+	}
+	if len(vols.mountedGenerations) != 1 || vols.mountedGenerations[0] != generation {
+		t.Fatalf("mounted generations = %v, want %s", vols.mountedGenerations, generation)
+	}
+	if link, err := os.Readlink(filepath.Join(sandboxVolumesPath(root, first), "data")); err != nil || link != volumeGenerationPath(root, generation) {
+		t.Fatalf("ORRERY_VOLUMES link = %q, %v", link, err)
+	}
+	bind := rt.volumeBindMounts([]volumeMount{mount})
+	if len(bind) != 1 || bind[0].Source != volumeGenerationPath(root, generation) || !slices.Contains(bind[0].Options, "ro") {
+		t.Fatalf("bind mount = %+v", bind)
+	}
+
+	if _, err := rt.mountVolumes(context.Background(), second, []volumeMount{mount}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.commitVolumes(context.Background(), first, 1, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(vols.unmountedGenerations) != 0 {
+		t.Fatalf("unmounted %v while a Sandbox still mounts it", vols.unmountedGenerations)
+	}
+	if err := rt.commitVolumes(context.Background(), second, 1, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(vols.unmountedGenerations) != 1 || vols.unmountedGenerations[0] != generation {
+		t.Fatalf("unmounted generations = %v, want %s", vols.unmountedGenerations, generation)
+	}
+}
+
+// After an Agent restart, the records rebuild the read-only Generation
+// mounts and their counts; a mount nothing holds is unmounted.
+func TestRebuildVolumeGenerationRefs(t *testing.T) {
+	root := t.TempDir()
+	sandbox, generation, volume := uuid.New(), uuid.NewString(), uuid.NewString()
+	record := []volumeMount{{ID: volume, Path: "/data", Name: "data", Mode: "ro", Head: generation}}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sandboxPath(root, sandbox), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(volumeRecordPath(root, sandbox), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := newRuntime(ProviderContainerd, root, "node")
+	vols := &fakeVolumes{}
+	rt.volumes = vols
+	rt.track(sandbox, 1)
+	rt.rebuildVolumeGenerationRefs(context.Background())
+	if len(vols.mountedGenerations) != 1 || vols.mountedGenerations[0] != generation {
+		t.Fatalf("mounted generations = %v, want %s", vols.mountedGenerations, generation)
+	}
+	if len(vols.unmountedGenerations) != 0 {
+		t.Fatalf("unmounted a held generation: %v", vols.unmountedGenerations)
+	}
+
+	orphan := uuid.NewString()
+	restarted := newRuntime(ProviderContainerd, root, "node")
+	orphanVols := &fakeVolumes{mountedGenerations: []string{orphan}}
+	restarted.volumes = orphanVols
+	restarted.rebuildVolumeGenerationRefs(context.Background())
+	if len(orphanVols.unmountedGenerations) != 1 || orphanVols.unmountedGenerations[0] != orphan {
+		t.Fatalf("unmounted generations = %v, want the orphan %s", orphanVols.unmountedGenerations, orphan)
 	}
 }

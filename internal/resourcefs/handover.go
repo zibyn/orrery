@@ -20,11 +20,15 @@ import (
 // the INIT the kernel negotiated with the first server, which the successor
 // cannot redo (resource-fuse-handover-spike.md).
 type handoverMount struct {
-	Address    string      `json:"address,omitempty"`
-	Volume     string      `json:"volume,omitempty"`
-	Init       fuse.InitIn `json:"init"`
-	Negotiated uint64      `json:"negotiated"`
-	End        bool        `json:"end,omitempty"`
+	Address    string `json:"address,omitempty"`
+	Volume     string `json:"volume,omitempty"`
+	Generation string `json:"generation,omitempty"`
+	// GenerationMount distinguishes a read-only Generation mount from a
+	// ResourceVersion; the empty Generation is a valid mount.
+	GenerationMount bool        `json:"generation_mount,omitempty"`
+	Init            fuse.InitIn `json:"init"`
+	Negotiated      uint64      `json:"negotiated"`
+	End             bool        `json:"end,omitempty"`
 }
 
 // handOver gives every mount to the successor on conn. Commands wait on d.mu
@@ -47,6 +51,9 @@ func (d *daemon) handOver(conn *net.UnixConn, reader *bufio.Reader) {
 	}
 	d.handedOver = true
 	for _, mt := range d.mounts {
+		mt.srv.StopReading()
+	}
+	for _, mt := range d.generations {
 		mt.srv.StopReading()
 	}
 	for _, mt := range d.mounts {
@@ -84,6 +91,25 @@ func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedV
 		}
 		if err := expectLine(reader, "ok"); err != nil {
 			return nil, fmt.Errorf("mount %s: %w", address, err)
+		}
+	}
+	// Read-only Generation mounts are stateless, like ResourceVersions.
+	generations := make([]string, 0, len(d.generations))
+	for generation := range d.generations {
+		generations = append(generations, generation)
+	}
+	sort.Strings(generations)
+	for _, generation := range generations {
+		srv := d.generations[generation].srv
+		header, _ := json.Marshal(handoverMount{
+			Generation: generation, GenerationMount: true, Init: *srv.KernelSettings(), Negotiated: srv.NegotiatedFlags(),
+		})
+		rights := syscall.UnixRights(int(srv.SessionFile().Fd()))
+		if _, _, err := conn.WriteMsgUnix(append(header, '\n'), rights, nil); err != nil {
+			return nil, err
+		}
+		if err := expectLine(reader, "ok"); err != nil {
+			return nil, fmt.Errorf("generation %s: %w", generation, err)
 		}
 	}
 	// A writable session cannot be answered by two processes: each Volume
@@ -250,6 +276,25 @@ func receivedFD(oob []byte) (int, error) {
 // adopt serves an already initialized session with the same state the
 // predecessor built from the same manifest, or, for a Volume, wrote.
 func (d *daemon) adopt(header handoverMount, fd int) (*mount, error) {
+	if header.GenerationMount {
+		if !validGeneration(header.Generation) {
+			return nil, fmt.Errorf("invalid Generation %q", header.Generation)
+		}
+		m, err := d.loadGeneration(header.Generation)
+		if err != nil {
+			return nil, err
+		}
+		rm, err := readOnlyManifest(m)
+		if err != nil {
+			return nil, err
+		}
+		dir := d.generationDir(header.Generation)
+		srv, err := fuse.NewServerFromFD(newRawFS(rm, d.store, d.cfg.Log), fd, dir, generationMountOptions(header.Generation), header.Init, header.Negotiated)
+		if err != nil {
+			return nil, err
+		}
+		return &mount{address: header.Generation, dir: dir, srv: srv, generation: true}, nil
+	}
 	if header.Volume != "" {
 		if !validVolume(header.Volume) {
 			return nil, fmt.Errorf("invalid Volume %q", header.Volume)

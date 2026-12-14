@@ -1536,6 +1536,11 @@ WHERE NOT EXISTS (
     WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
       AND rv.provenance -> 'volume' ->> 'generation_id' = g.id::text
 )
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
+)
 ORDER BY g.created_at
 LIMIT $1;
 
@@ -1553,7 +1558,12 @@ WHERE head_generation_id = $1 AND deleted_at IS NOT NULL;
 DELETE FROM generations g
 WHERE g.id = $1
   AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.head_generation_id = g.id)
-  AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id);
+  AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
+  );
 
 -- Presign authorization (node-protocol.md "Presign"). An open upload signs
 -- PUTs only while its Sandbox is on this Node under the same fence.
@@ -1571,7 +1581,8 @@ JOIN sandboxes s ON s.id = u.sandbox_id
 WHERE u.id = $2 AND u.node_id = $1 AND s.node_id = $1 AND s.generation = u.generation
   AND u.expires_at > now();
 
--- A Volume's head counts for the Node of the Sandbox holding it.
+-- A Volume's head counts for the Node of the Sandbox holding it, and a
+-- read-only mount's pinned Generation for the Node of a Sandbox mounting it.
 -- name: FindNodeHeadGenerationOwner :one
 SELECT s.owner_id FROM sandboxes s
 WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND s.head_generation_id = sqlc.arg('head_generation_id')
@@ -1580,6 +1591,11 @@ SELECT v.owner_id FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 WHERE s.node_id = sqlc.arg('node_id') AND v.head_generation_id = sqlc.arg('head_generation_id')
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND sv.generation_id = sqlc.arg('head_generation_id')
 LIMIT 1;
 
 -- name: FindNodeHeadGenerationObjectOwner :one
@@ -1592,13 +1608,19 @@ JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 JOIN generation_objects go ON go.generation_id = v.head_generation_id
 WHERE s.node_id = sqlc.arg('node_id') AND go.sha256 = sqlc.arg('sha256')
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+JOIN generation_objects go ON go.generation_id = sv.generation_id
+WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND go.sha256 = sqlc.arg('sha256')
 LIMIT 1;
 
 -- Volumes (Volumes, api.md §3 "Volume").
 
 -- name: CreateVolume :one
-INSERT INTO volumes (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
+INSERT INTO volumes (id, owner_id, name, mode, idempotency_key)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: GetVolume :one
@@ -1649,15 +1671,23 @@ UPDATE volumes SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
 -- name: CreateSandboxVolume :exec
-INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held)
-VALUES ($1, $2, $3, true);
+INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held, mode, generation_id)
+VALUES (sqlc.arg('sandbox_id'), sqlc.arg('volume_id'), sqlc.arg('path'), sqlc.arg('mode') = 'rw', sqlc.arg('mode'), sqlc.narg('generation_id'));
 
 -- name: ListSandboxVolumes :many
 SELECT * FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path;
 
+-- PinSandboxVolumeGenerations pins each mount to the Volume's head as of a
+-- start (api.md §3, runtime.md §17).
+-- name: PinSandboxVolumeGenerations :exec
+UPDATE sandbox_volumes sv
+SET generation_id = v.head_generation_id
+FROM volumes v
+WHERE v.id = sv.volume_id AND sv.sandbox_id = sqlc.arg('sandbox_id');
+
 -- ListSandboxVolumeMounts is CreateSandbox's volumes (node-protocol.md).
 -- name: ListSandboxVolumeMounts :many
-SELECT sv.volume_id, sv.path, v.name, v.head_generation_id
+SELECT sv.volume_id, sv.path, v.name, v.head_generation_id, sv.mode, sv.generation_id
 FROM sandbox_volumes sv JOIN volumes v ON v.id = sv.volume_id
 WHERE sv.sandbox_id = $1 ORDER BY sv.path;
 

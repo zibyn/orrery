@@ -813,6 +813,12 @@ func (s *Server) handleStartSandbox(w http.ResponseWriter, r *http.Request, p *p
 		writeProblem(w, "conflict", problem)
 		return
 	}
+	// Every start pins each mount to the Volume's head as of now; a running
+	// mount does not follow later uploads (runtime.md §17).
+	if err := q.PinSandboxVolumeGenerations(ctx, id); err != nil {
+		s.internal(w, "pin Sandbox Volumes", err)
+		return
+	}
 	// Admission re-acquires the Allocation.
 	// Every start re-resolves the Secret snapshot by name, so a Secret changed
 	// or deleted while stopped is visible only from this start on

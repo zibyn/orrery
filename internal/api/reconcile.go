@@ -296,14 +296,28 @@ func (r *reconciler) create(ctx context.Context, sb store.Sandbox) {
 	}
 	id := commandID("create-sandbox", sb.ID, sb.Generation)
 	cmd := createSandboxCommand(id, sb, gpus, resources)
-	for _, v := range volumes {
-		mount := &nodev1.VolumeMount{VolumeId: v.VolumeID.String(), Path: v.Path, Name: v.Name}
-		if v.HeadGenerationID != nil {
-			mount.HeadGenerationId = v.HeadGenerationID.String()
-		}
-		cmd.Volumes = append(cmd.Volumes, mount)
-	}
+	cmd.Volumes = sandboxVolumeMounts(volumes)
 	r.send(ctx, sb.NodeID, id, &nodev1.ControlMessage{Message: &nodev1.ControlMessage_CreateSandbox{CreateSandbox: cmd}})
+}
+
+// sandboxVolumeMounts is a Sandbox's Volumes as CreateSandbox sends them: a
+// read-only mount names the Generation pinned at create or start; a read-write
+// mount names the current head, so a re-sent Create keeps the mount its own
+// periodic commits advanced.
+func sandboxVolumeMounts(rows []store.ListSandboxVolumeMountsRow) []*nodev1.VolumeMount {
+	out := make([]*nodev1.VolumeMount, 0, len(rows))
+	for _, v := range rows {
+		mount := &nodev1.VolumeMount{VolumeId: v.VolumeID.String(), Path: v.Path, Name: v.Name, Mode: v.Mode}
+		head := v.HeadGenerationID
+		if v.Mode == VolumeModeReadOnly {
+			head = v.GenerationID
+		}
+		if head != nil {
+			mount.HeadGenerationId = head.String()
+		}
+		out = append(out, mount)
+	}
+	return out
 }
 
 // createSandboxCommand is the same on every (re)send of one generation

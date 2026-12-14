@@ -17,9 +17,23 @@ import (
 const forever = 100 * 365 * 24 * time.Hour
 
 func mountOptions(address string) *fuse.MountOptions {
+	return readOnlyMountOptions("orrery-resource-" + address[:12])
+}
+
+// generationMountOptions names a read-only Generation mount; the empty
+// Generation is the one shared empty tree.
+func generationMountOptions(generation string) *fuse.MountOptions {
+	name := "empty"
+	if generation != "" {
+		name = generation[:12]
+	}
+	return readOnlyMountOptions("orrery-generation-" + name)
+}
+
+func readOnlyMountOptions(name string) *fuse.MountOptions {
 	return &fuse.MountOptions{
 		AllowOther: true, DirectMount: true,
-		FsName: "orrery-resource-" + address[:12], Name: "orrery-resourcefs",
+		FsName: name, Name: "orrery-resourcefs",
 		DisableXAttrs: true, DisableReadDirPlus: true,
 		MaxBackground: 64, MaxWrite: 1 << 20, MaxReadAhead: 1 << 20,
 	}

@@ -38,35 +38,65 @@ func testInterval(env string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// volumeMounter is orrery-resourcefs's writable side as the Agent drives
-// it; tests fake it.
+// volumeMounter is orrery-resourcefs's writable side and its read-only
+// Generation mounts as the Agent drives them; tests fake it.
 type volumeMounter interface {
 	MountVolume(ctx context.Context, volume, head string) error
 	UnmountVolume(ctx context.Context, volume string) error
+	MountGeneration(ctx context.Context, generation string) error
+	UnmountGeneration(ctx context.Context, generation string) error
+	Generations(ctx context.Context) ([]string, error)
 	SealVolume(ctx context.Context, volume string, taken func()) (resourcefs.Sealed, error)
 	SetVolumeUpload(ctx context.Context, volume, upload string, seq uint64) error
 	VolumeCommitted(ctx context.Context, volume, generation string, seq uint64) error
 }
 
-// volumeMount is one CreateSandbox volumes entry.
+// volumeMount is one CreateSandbox volumes entry. Mode is "rw" (empty for a
+// record from before modes) or "ro"; Head is the Generation the mount reads.
 type volumeMount struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
 	Name string `json:"name"`
-	head string
+	Mode string `json:"mode,omitempty"`
+	Head string `json:"head,omitempty"`
+}
+
+func (v volumeMount) readOnly() bool { return v.Mode == "ro" }
+
+// validVolumeMode accepts a mount mode; empty is read-write.
+func validVolumeMode(mode string) bool {
+	return mode == "" || mode == "rw" || mode == "ro"
+}
+
+func validVolumeGeneration(generation string) bool {
+	if generation == "" {
+		return true
+	}
+	_, err := uuid.Parse(generation)
+	return err == nil
 }
 
 func volumeMounts(in []*nodev1.VolumeMount) []volumeMount {
 	out := make([]volumeMount, 0, len(in))
 	for _, v := range in {
-		out = append(out, volumeMount{ID: v.GetVolumeId(), Path: v.GetPath(), Name: v.GetName(), head: v.GetHeadGenerationId()})
+		out = append(out, volumeMount{ID: v.GetVolumeId(), Path: v.GetPath(), Name: v.GetName(), Mode: v.GetMode(), Head: v.GetHeadGenerationId()})
 	}
 	return out
 }
 
-// volumeDaemonPath is the daemon's mount of a Volume (runtime.md §17).
+// volumeDaemonPath is the daemon's writable mount of a Volume (runtime.md §17).
 func volumeDaemonPath(dataRoot, volume string) string {
 	return filepath.Join(dataRoot, "volumes", volume, "mnt")
+}
+
+// volumeGenerationPath is the daemon's read-only mount of a Generation; the
+// empty Generation is the one shared empty tree.
+func volumeGenerationPath(dataRoot, generation string) string {
+	name := generation
+	if name == "" {
+		name = "empty"
+	}
+	return filepath.Join(dataRoot, "generations", name)
 }
 
 func volumeObjectsPath(dataRoot, volume string) string {
@@ -97,9 +127,9 @@ func readVolumeRecord(dataRoot string, id uuid.UUID) []volumeMount {
 	return volumes
 }
 
-// mountVolumes has the daemon mount each Volume writable and records them.
-// A Volume already mounted (an Agent restart, a re-sent Create) keeps its
-// uncommitted state.
+// mountVolumes has the daemon mount each Volume writable, or each read-only
+// Volume's pinned Generation read-only, and records them. A Volume already
+// mounted (an Agent restart, a re-sent Create) keeps its uncommitted state.
 func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volumeMount) (string, error) {
 	if len(volumes) == 0 {
 		return "", nil
@@ -110,6 +140,12 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 	for _, v := range volumes {
 		if _, err := uuid.Parse(v.ID); err != nil || !validResourceMount(v.Name) {
 			return "runtime_create_failed", fmt.Errorf("invalid Volume %q (%q)", v.ID, v.Name)
+		}
+		if !validVolumeMode(v.Mode) {
+			return "runtime_create_failed", fmt.Errorf("invalid Volume mode %q", v.Mode)
+		}
+		if v.readOnly() && !validVolumeGeneration(v.Head) {
+			return "runtime_create_failed", fmt.Errorf("invalid Volume %q Generation %q", v.ID, v.Head)
 		}
 	}
 	data, err := json.Marshal(volumes)
@@ -122,6 +158,19 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 	if err := os.WriteFile(volumeRecordPath(r.dataRoot, id), data, 0o644); err != nil {
 		return "runtime_create_failed", err
 	}
+	// A re-create without a stop releases the Generations it held; re-hold
+	// first, so a mount the re-create keeps is not unmounted under it.
+	previous := r.volumeGenerationRefs.release(id.String())
+	var generations []string
+	for _, v := range volumes {
+		if v.readOnly() {
+			generations = append(generations, v.Head)
+		}
+	}
+	r.volumeGenerationRefs.hold(id.String(), generations)
+	for _, generation := range previous {
+		r.unmountUnusedGeneration(ctx, generation)
+	}
 	links := sandboxVolumesPath(r.dataRoot, id)
 	if err := os.RemoveAll(links); err != nil {
 		return "runtime_create_failed", err
@@ -130,26 +179,106 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 		return "runtime_create_failed", err
 	}
 	for _, v := range volumes {
-		err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
-			return r.volumes.MountVolume(ctx, v.ID, v.head)
-		})
-		if err != nil {
-			return "resource_fetch_failed", fmt.Errorf("mount Volume %s: %w", v.ID, err)
+		var target string
+		if v.readOnly() {
+			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+				return r.volumes.MountGeneration(ctx, v.Head)
+			})
+			if err != nil {
+				return "resource_fetch_failed", fmt.Errorf("mount Volume %s Generation %s: %w", v.ID, v.Head, err)
+			}
+			target = volumeGenerationPath(r.dataRoot, v.Head)
+		} else {
+			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+				return r.volumes.MountVolume(ctx, v.ID, v.Head)
+			})
+			if err != nil {
+				return "resource_fetch_failed", fmt.Errorf("mount Volume %s: %w", v.ID, err)
+			}
+			target = volumeDaemonPath(r.dataRoot, v.ID)
 		}
-		if err := os.Symlink(volumeDaemonPath(r.dataRoot, v.ID), filepath.Join(links, v.Name)); err != nil {
+		if err := os.Symlink(target, filepath.Join(links, v.Name)); err != nil {
 			return "runtime_create_failed", err
 		}
 	}
 	return "", nil
 }
 
-// volumeBindMounts bind-mounts each Volume read-write at its path.
+// volumeBindMounts bind-mounts each read-write Volume writable and each
+// read-only Volume's Generation read-only at its path.
 func (r *Runtime) volumeBindMounts(volumes []volumeMount) []specs.Mount {
 	mounts := make([]specs.Mount, 0, len(volumes))
 	for _, v := range volumes {
+		if v.readOnly() {
+			mounts = append(mounts, bindMount(volumeGenerationPath(r.dataRoot, v.Head), v.Path, "ro"))
+			continue
+		}
 		mounts = append(mounts, bindMount(volumeDaemonPath(r.dataRoot, v.ID), v.Path, "rw"))
 	}
 	return mounts
+}
+
+// releaseVolumeGenerations drops the Sandbox's holds and unmounts every
+// Generation no other Sandbox uses.
+func (r *Runtime) releaseVolumeGenerations(ctx context.Context, id uuid.UUID) {
+	for _, generation := range r.volumeGenerationRefs.release(id.String()) {
+		r.unmountUnusedGeneration(ctx, generation)
+	}
+}
+
+func (r *Runtime) unmountUnusedGeneration(ctx context.Context, generation string) {
+	unlock := r.volumeGenerationRefs.lock(generation)
+	defer unlock()
+	if r.volumeGenerationRefs.used(generation) || r.volumes == nil {
+		return
+	}
+	if err := r.volumes.UnmountGeneration(ctx, generation); err != nil {
+		slog.Warn("unmount Volume Generation", "generation", generation, "error", err)
+	}
+}
+
+// rebuildVolumeGenerationRefs restores the read-only Generation holds of the
+// Sandboxes this Agent adopted after a restart from their Volume records,
+// mounts what the daemon lost, then unmounts what nothing holds any more.
+func (r *Runtime) rebuildVolumeGenerationRefs(ctx context.Context) {
+	for id := range r.managedSnapshot() {
+		sandboxID, err := uuid.Parse(id)
+		if err != nil {
+			continue
+		}
+		var generations []string
+		for _, v := range readVolumeRecord(r.dataRoot, sandboxID) {
+			if v.readOnly() && validVolumeGeneration(v.Head) {
+				generations = append(generations, v.Head)
+			}
+		}
+		if len(generations) == 0 {
+			continue
+		}
+		r.volumeGenerationRefs.hold(id, generations)
+		if r.volumes == nil {
+			continue
+		}
+		for _, generation := range generations {
+			err := retryResourceFetch(ctx, resourceFetchBackoff, func() error {
+				return r.volumes.MountGeneration(ctx, generation)
+			})
+			if err != nil {
+				slog.Warn("remount Volume Generation", "generation", generation, "error", err)
+			}
+		}
+	}
+	if r.volumes == nil {
+		return
+	}
+	mounted, err := r.volumes.Generations(ctx)
+	if err != nil {
+		slog.Warn("list Volume Generation mounts", "error", err)
+		return
+	}
+	for _, generation := range mounted {
+		r.unmountUnusedGeneration(ctx, generation)
+	}
 }
 
 // runningLoops are the running Sandboxes' periodic commits.
@@ -259,6 +388,9 @@ func (r *Runtime) resumeRunningCommits(ctx context.Context) {
 func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation int64, retrying func()) error {
 	volumes := readVolumeRecord(r.dataRoot, id)
 	for _, v := range volumes {
+		if v.readOnly() {
+			continue // a read-only mount has nothing to commit
+		}
 		log := slog.With("sandbox_id", id, "volume_id", v.ID)
 		err := retryCommit(ctx, "Volume "+v.ID, log, func() error { return r.commitVolumeOnce(ctx, generation, v.ID, uploadHigh) }, retrying)
 		if err != nil {
@@ -268,6 +400,7 @@ func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation in
 			return fmt.Errorf("unmount Volume %s: %w", v.ID, err)
 		}
 	}
+	r.releaseVolumeGenerations(ctx, id)
 	if err := os.RemoveAll(sandboxVolumesPath(r.dataRoot, id)); err != nil {
 		return err
 	}

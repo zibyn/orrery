@@ -478,11 +478,16 @@ message VolumeMount {
   string volume_id = 1;
   // Absolute mount path in the container (api.md §3).
   string path = 2;
-  // The head to mount; empty when nothing was committed yet.
+  // The Generation to mount; empty when nothing was committed yet. A
+  // read-write mount names the Volume's head, a read-only mount the
+  // Generation pinned at create or start (runtime.md §17).
   string head_generation_id = 3;
   // The Volume's name: a Local Sandbox finds it at
   // $ORRERY_VOLUMES/<name> (runtime.md §10).
   string name = 4;
+  // "rw" or "ro" (api.md §3). A read-only mount is bind-mounted read-only
+  // and serves its pinned Generation; several Sandboxes may mount one.
+  string mode = 5;
 }
 
 // EgressMode is open, none or allowlist; allow is set only for allowlist, with

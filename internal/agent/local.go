@@ -261,13 +261,12 @@ func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, device
 }
 
 // localExecEnv adds the Local-only variables to the common Exec environment:
-// the Sandbox's working directory, the Resource symlink directory and the
-// cards CUDA may see (node-protocol.md, runtime.md §10). A GPU-less Exec
-// still names the variable as empty.
-func localExecEnv(caller map[string]string, basePath, binDir, workdir, resources string, gpus []string) map[string]string {
+// the Sandbox's working directory and the cards CUDA may see
+// (node-protocol.md, runtime.md §10). A GPU-less Exec still names the
+// variable as empty.
+func localExecEnv(caller map[string]string, basePath, binDir, workdir string, gpus []string) map[string]string {
 	env := execEnv(caller, basePath, binDir)
 	env["ORRERY_WORKSPACE"] = workdir
-	env["ORRERY_RESOURCES"] = resources
 	env["CUDA_VISIBLE_DEVICES"] = strings.Join(gpus, ",")
 	return env
 }
@@ -610,7 +609,7 @@ func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) erro
 	if err != nil {
 		return err
 	}
-	env := localExecEnv(cmd.Env, os.Getenv("PATH"), d.binDir, workdir, sandboxResourcesPath(d.r.dataRoot, sandboxID), gpus)
+	env := localExecEnv(cmd.Env, os.Getenv("PATH"), d.binDir, workdir, gpus)
 	env["ORRERY_VOLUMES"] = sandboxVolumesPath(d.r.dataRoot, sandboxID)
 	return d.r.deliverExecSpec(ctx, sandboxID, execID, dir, cmd, env, cwd)
 }

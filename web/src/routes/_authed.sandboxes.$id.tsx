@@ -292,6 +292,8 @@ function SandboxDetailPage() {
                       >
                         <span className="font-mono text-xs">{mount.path}</span> ←{' '}
                         <span className="font-mono text-xs">{mount.volume.slice(0, 8)}</span>
+                        {' · '}
+                        {mount.mode === 'ro' ? m.volume_mode_ro() : m.volume_mode_rw()}
                       </Link>
                     ))}
                   </div>

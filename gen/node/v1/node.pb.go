@@ -3388,11 +3388,16 @@ type VolumeMount struct {
 	VolumeId string                 `protobuf:"bytes,1,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
 	// Absolute mount path in the container (api.md §3).
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// The head to mount; empty when nothing was committed yet.
+	// The Generation to mount; empty when nothing was committed yet. A
+	// read-write mount names the Volume's head, a read-only mount the
+	// Generation pinned at create or start (runtime.md §17).
 	HeadGenerationId string `protobuf:"bytes,3,opt,name=head_generation_id,json=headGenerationId,proto3" json:"head_generation_id,omitempty"`
 	// The Volume's name: a Local Sandbox finds it at
 	// $ORRERY_VOLUMES/<name> (runtime.md §10).
-	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// "rw" or "ro" (api.md §3). A read-only mount is bind-mounted read-only
+	// and serves its pinned Generation; several Sandboxes may mount one.
+	Mode          string `protobuf:"bytes,5,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3451,6 +3456,13 @@ func (x *VolumeMount) GetHeadGenerationId() string {
 func (x *VolumeMount) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *VolumeMount) GetMode() string {
+	if x != nil {
+		return x.Mode
 	}
 	return ""
 }
@@ -4637,12 +4649,13 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\arestore\x18\v \x01(\v2!.orrery.node.v1.RestoreGenerationR\arestore\x125\n" +
 	"\avolumes\x18\f \x03(\v2\x1b.orrery.node.v1.VolumeMountR\avolumesJ\x04\b\x06\x10\a\"8\n" +
 	"\x11RestoreGeneration\x12#\n" +
-	"\rgeneration_id\x18\x01 \x01(\tR\fgenerationId\"\x80\x01\n" +
+	"\rgeneration_id\x18\x01 \x01(\tR\fgenerationId\"\x94\x01\n" +
 	"\vVolumeMount\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12,\n" +
 	"\x12head_generation_id\x18\x03 \x01(\tR\x10headGenerationId\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\"6\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12\x12\n" +
+	"\x04mode\x18\x05 \x01(\tR\x04mode\"6\n" +
 	"\n" +
 	"EgressMode\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x14\n" +

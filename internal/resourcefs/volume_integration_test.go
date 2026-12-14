@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/google/uuid"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 )
@@ -512,5 +513,74 @@ func TestVolumeDaemonCrashKeepsSyncedFiles(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "synced")); err != nil || string(data) != "durable" {
 		t.Fatalf("the remount reads %q, %v", data, err)
+	}
+}
+
+// A read-only Volume mount serves its pinned Generation: several Sandboxes
+// share one mount, writes fail with EROFS, the executable bit survives, and
+// the empty Generation is an empty directory (runtime.md §17).
+func TestGenerationMountIsReadOnly(t *testing.T) {
+	h := newHarness(t)
+	h.start(false)
+	h.waitServing()
+	generationID := uuid.NewString()
+	size := int64(4)
+	m, err := generation.Encode(generation.Manifest{Kind: generation.KindTree, Entries: []generation.Entry{
+		{Entry: manifest.Entry{Path: "bin", Type: manifest.TypeDir}, Mode: 0o755},
+		{Entry: manifest.Entry{Path: "bin/run", Type: manifest.TypeFile, Size: &size, SHA256: h.o.put([]byte("run\n"))}, Mode: 0o755},
+		{Entry: manifest.Entry{Path: "data", Type: manifest.TypeDir}, Mode: 0o755},
+		{Entry: manifest.Entry{Path: "data/seed", Type: manifest.TypeFile, Size: &size, SHA256: h.o.put([]byte("seed"))}, Mode: 0o644},
+		{Entry: manifest.Entry{Path: "data/hard", Type: generation.TypeHardlink, Target: "data/seed"}},
+		{Entry: manifest.Entry{Path: "data/link", Type: manifest.TypeSymlink, Target: "seed"}, Mode: 0o777},
+		{Entry: manifest.Entry{Path: "data/pipe", Type: generation.TypeFIFO}, Mode: 0o644},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.o.putGeneration(generationID, m)
+	c := h.client()
+	if err := c.MountGeneration(context.Background(), generationID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { detach(filepath.Join(h.root, "generations", generationID)) })
+	dir := filepath.Join(h.root, "generations", generationID)
+	if data, err := os.ReadFile(filepath.Join(dir, "data/seed")); err != nil || string(data) != "seed" {
+		t.Fatalf("seed = %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "data/hard")); err != nil || string(data) != "seed" {
+		t.Fatalf("hard link = %q, %v", data, err)
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "data/link")); err != nil || target != "seed" {
+		t.Fatalf("symlink = %q, %v", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "data/pipe")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("FIFO stat = %v, want it absent", err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "bin/run")); err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("executable mode = %v, %v", info, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data/new"), []byte("x"), 0o644); !errors.Is(err, syscall.EROFS) {
+		t.Fatalf("write in a read-only mount = %v, want EROFS", err)
+	}
+	mounted, err := c.Generations(context.Background())
+	if err != nil || len(mounted) != 1 || mounted[0] != generationID {
+		t.Fatalf("mounted generations = %v, %v", mounted, err)
+	}
+	if err := c.UnmountGeneration(context.Background(), generationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unmounted generation directory = %v, want gone", err)
+	}
+
+	// A Volume with no head mounts as an empty directory.
+	if err := c.MountGeneration(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(h.root, "generations", "empty")
+	t.Cleanup(func() { detach(empty) })
+	entries, err := os.ReadDir(empty)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("empty Generation = %v, %v", entries, err)
 	}
 }

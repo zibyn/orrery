@@ -273,10 +273,12 @@ type SandboxResource struct {
 }
 
 type SandboxVolume struct {
-	SandboxID uuid.UUID
-	VolumeID  uuid.UUID
-	Path      string
-	Held      bool
+	SandboxID    uuid.UUID
+	VolumeID     uuid.UUID
+	Path         string
+	Held         bool
+	Mode         string
+	GenerationID *uuid.UUID
 }
 
 type Secret struct {
@@ -354,4 +356,5 @@ type Volume struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	DeletedAt        pgtype.Timestamptz
+	Mode             string
 }

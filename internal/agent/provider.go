@@ -87,17 +87,20 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	// it on failure if stale mounts pile up on Nodes.
 	if cause, err := r.mountVolumes(ctx, id, cmd.volumes); err != nil {
 		r.releaseResources(context.WithoutCancel(ctx), id)
+		r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
 	if cmd.disk > 0 {
 		if err := r.verifyVolumeProjects(id, cmd.volumes); err != nil {
 			r.releaseResources(context.WithoutCancel(ctx), id)
+			r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 			return "runtime_create_failed", err
 		}
 	}
 	cause, err := r.driver.createSandbox(ctx, cmd)
 	if err != nil {
 		r.releaseResources(context.WithoutCancel(ctx), id)
+		r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
 	r.startRunningCommits(id, cmd.generation)
@@ -225,6 +228,7 @@ func (r *Runtime) healthy(ctx context.Context) bool {
 func (r *Runtime) adopt(ctx context.Context, report func(string, int64)) {
 	r.driver.adopt(ctx, report)
 	r.rebuildResourceRefs(ctx)
+	r.rebuildVolumeGenerationRefs(ctx)
 	r.resumeRunningCommits(ctx)
 }
 

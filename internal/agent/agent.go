@@ -187,8 +187,10 @@ type RunOptions struct {
 	// (runtime.md §11).
 	ResourceFSSocket string
 	PresignSocket    string
-	// resourceRefs counts Resource holders across Control streams.
-	resourceRefs *resourceRefs
+	// resourceRefs counts Resource holders across Control streams;
+	// volumeGenerationRefs the same for read-only Volume Generations.
+	resourceRefs         *resourceRefs
+	volumeGenerationRefs *resourceRefs
 	// mesh is the started Node Mesh, filled by Run; nil without one.
 	mesh *mesh
 }
@@ -291,6 +293,7 @@ func Run(ctx context.Context, opts RunOptions) error {
 		opts.PresignSocket = resourcefs.DefaultPresignSocket
 	}
 	opts.resourceRefs = &resourceRefs{}
+	opts.volumeGenerationRefs = &resourceRefs{}
 	// runsc cannot execute the Supervisor from a tmpfs bind mount (runtime.md §9).
 	if opts.Isolation == IsolationRunsc && onTmpfs(filepath.Join(opts.DataRoot, "bin")) {
 		return fmt.Errorf("--isolation runsc needs a --data-root off tmpfs: %s is on tmpfs", opts.DataRoot)
@@ -393,6 +396,9 @@ func runOnce(ctx context.Context, server string, id Identity, opts RunOptions, v
 	rt.volumes = resourcefs.Client{Socket: opts.ResourceFSSocket}
 	if opts.resourceRefs != nil {
 		rt.resourceRefs = opts.resourceRefs
+	}
+	if opts.volumeGenerationRefs != nil {
+		rt.volumeGenerationRefs = opts.volumeGenerationRefs
 	}
 	creds, err := transportCredentials(opts.CAPath, server)
 	if err != nil {

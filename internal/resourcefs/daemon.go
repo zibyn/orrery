@@ -48,24 +48,26 @@ type Config struct {
 	Notify func(state string)
 }
 
-// mount is one FUSE session: a ResourceVersion by address, or, when volume
-// is set, a writable Volume by its id.
+// mount is one FUSE session: a ResourceVersion by address, a writable Volume
+// by its id, or, when generation is set, a Volume Generation read-only.
 type mount struct {
-	address string
-	dir     string
-	srv     *fuse.Server
-	volume  *volumeFS
+	address    string
+	dir        string
+	srv        *fuse.Server
+	volume     *volumeFS
+	generation bool
 }
 
 type daemon struct {
 	cfg   Config
 	store *store
 
-	mu         sync.Mutex // serializes commands with each other and with a handover
-	mounts     map[string]*mount
-	volumes    map[string]*mount
-	handedOver bool
-	done       chan struct{} // closed once a successor serves every mount
+	mu          sync.Mutex // serializes commands with each other and with a handover
+	mounts      map[string]*mount
+	volumes     map[string]*mount
+	generations map[string]*mount
+	handedOver  bool
+	done        chan struct{} // closed once a successor serves every mount
 }
 
 // Run serves until ctx ends or a successor takes the mounts over. Mounts are
@@ -76,11 +78,12 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.Log = slog.Default()
 	}
 	d := &daemon{
-		cfg:     cfg,
-		store:   newStore(filepath.Join(cfg.DataRoot, "cache", "blocks"), cfg.Presigner),
-		mounts:  map[string]*mount{},
-		volumes: map[string]*mount{},
-		done:    make(chan struct{}),
+		cfg:         cfg,
+		store:       newStore(filepath.Join(cfg.DataRoot, "cache", "blocks"), cfg.Presigner),
+		mounts:      map[string]*mount{},
+		volumes:     map[string]*mount{},
+		generations: map[string]*mount{},
+		done:        make(chan struct{}),
 	}
 	if err := d.store.cleanTemp(); err != nil {
 		return err
@@ -179,6 +182,8 @@ func (d *daemon) command(req request, resp *response) error {
 	switch req.Op {
 	case "mount-volume", "unmount-volume", "seal-volume", "upload-volume", "committed-volume":
 		return d.volumeCommand(req, resp)
+	case "mount-generation", "unmount-generation":
+		return d.generationCommand(req, resp)
 	}
 	if req.Op == "mount" && validAddress(req.Address) {
 		// The manifest read can take a minute; it needs no lock.
@@ -208,6 +213,11 @@ func (d *daemon) command(req request, resp *response) error {
 			resp.Volumes = append(resp.Volumes, volume)
 		}
 		sort.Strings(resp.Volumes)
+		resp.Generations = make([]string, 0, len(d.generations))
+		for generation := range d.generations {
+			resp.Generations = append(resp.Generations, generation)
+		}
+		sort.Strings(resp.Generations)
 		return nil
 	case "selftest":
 		return d.selfTest()
@@ -252,8 +262,11 @@ func (d *daemon) mount(address string, m manifest.Manifest) error {
 // handover, e.g. after an external umount.
 func (d *daemon) serve(mt *mount) {
 	mounts := d.mounts
-	if mt.volume != nil {
+	switch {
+	case mt.volume != nil:
 		mounts = d.volumes
+	case mt.generation:
+		mounts = d.generations
 	}
 	mounts[mt.address] = mt
 	go func() {

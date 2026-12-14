@@ -3,10 +3,11 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Database, Plus, Trash } from 'lucide-react'
 import { useState } from 'react'
 
-import { api, listAll, type Volume } from '@/api'
+import { api, listAll, type Volume, type VolumeMode } from '@/api'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
 import { StatusBadge } from '@/components/status-badge'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -52,7 +53,7 @@ function VolumesPage() {
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState<{ name: string; key: string } | null>(null)
+  const [creating, setCreating] = useState<{ name: string; mode: VolumeMode; key: string } | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const volumes = useQuery({
     queryKey: ['volumes'],
@@ -60,8 +61,8 @@ function VolumesPage() {
   })
   const create = useMutation({
     // One key per opened sheet: a retried submit replays instead of creating twice.
-    mutationFn: ({ name, key }: { name: string; key: string }) =>
-      api<Volume>('POST', '/volumes', { name }, { 'Idempotency-Key': key }),
+    mutationFn: ({ name, mode, key }: { name: string; mode: VolumeMode; key: string }) =>
+      api<Volume>('POST', '/volumes', { name, mode }, { 'Idempotency-Key': key }),
     onSuccess: async (volume) => {
       setCreating(null)
       await queryClient.invalidateQueries({ queryKey: ['volumes'] })
@@ -92,7 +93,7 @@ function VolumesPage() {
               : m.volumes_count_other({ count })
         }
         actions={
-          <Button onClick={() => setCreating({ name: '', key: crypto.randomUUID() })}>
+          <Button onClick={() => setCreating({ name: '', mode: 'rw', key: crypto.randomUUID() })}>
             <Plus data-icon="inline-start" />
             {m.volumes_new()}
           </Button>
@@ -110,7 +111,7 @@ function VolumesPage() {
             onSubmit={(event) => {
               event.preventDefault()
               const name = creating?.name.trim()
-              if (creating && name) create.mutate({ name, key: creating.key })
+              if (creating && name) create.mutate({ name, mode: creating.mode, key: creating.key })
             }}
           >
             <Field>
@@ -126,6 +127,22 @@ function VolumesPage() {
                 }
               />
               <FieldDescription>{m.volumes_new_description()}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="volume-mode">{m.volume_mode()}</FieldLabel>
+              <NativeSelect
+                id="volume-mode"
+                value={creating?.mode ?? 'rw'}
+                onChange={(event) =>
+                  setCreating(
+                    (current) => current && { ...current, mode: event.target.value as VolumeMode },
+                  )
+                }
+              >
+                <NativeSelectOption value="rw">{m.volume_mode_rw()}</NativeSelectOption>
+                <NativeSelectOption value="ro">{m.volume_mode_ro()}</NativeSelectOption>
+              </NativeSelect>
+              <FieldDescription>{m.volumes_new_mode_description()}</FieldDescription>
             </Field>
           </form>
           <SheetFooter className="flex-row justify-end">
@@ -176,6 +193,8 @@ function VolumesPage() {
                   </Link>
                 </ItemTitle>
                 <ItemDescription>
+                  {m.volume_mode()}: {volume.mode === 'ro' ? m.volume_mode_ro() : m.volume_mode_rw()}
+                  {' · '}
                   {m.common_created({ time: formatTimestamp(volume.created_at) })}
                   {volume.held_by && (
                     <>

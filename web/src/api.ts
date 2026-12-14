@@ -103,17 +103,24 @@ export type CreateSandboxRequest = {
   // unlimited (api.md §3).
   disk?: number
   gpu?: { count: number; model?: string }
-  volumes?: SandboxVolume[]
+  volumes?: SandboxVolumeRequest[]
   idle_stop?: number
 }
 
 // `volume` is the Volume id in responses; a request may also give its name.
-export type SandboxVolume = { volume: string; path: string }
+export type SandboxVolume = { volume: string; path: string; mode: VolumeMode }
+// A create request names the Volume; its mode comes from the Volume.
+export type SandboxVolumeRequest = { volume: string; path: string }
+
+// A Volume is read-write (one holder) or read-only (many readers).
+export type VolumeMode = 'rw' | 'ro'
 
 export type Volume = {
   id: string
   name: string
   state: 'ready' | 'deleted'
+  // Fixed at creation (api.md §3).
+  mode: VolumeMode
   // The Sandbox holding the Volume, if any (api.md §3).
   held_by: string | null
   // From the head Generation; null until the first commit.
