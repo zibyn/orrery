@@ -41,9 +41,37 @@ func resourceTableExists(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 
 // dropResourceSchema runs the production ordering: the idempotent backfill
 // first, then 000048 drops the Resource tables. Volumes and Generations
-// remain.
+// remain. A Resource created after the manual backfill must still become a
+// Volume, because Migrate re-runs the backfill before the drop.
 func dropResourceSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool, dbDSN string, blobs generationStore) {
 	t.Helper()
+	var owner uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM users LIMIT 1`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	resource, version := uuid.New(), uuid.New()
+	address := "manifests/upgrade/" + resource.String()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	exec(`INSERT INTO resources (id, owner_id, name) VALUES ($1, $2, $3)`, resource, owner, "upgrade-"+resource.String())
+	exec(`INSERT INTO resource_versions (id, resource_id, address, manifest_key, size, provenance, state)
+		VALUES ($1, $2, $3, $3, 7, '{"source":"upload"}', 'ready')`, version, resource, address)
+	exec(`UPDATE resources SET current_version_id = $2 WHERE id = $1`, resource, version)
+	exec(`INSERT INTO resource_version_objects (version_id, sha256) VALUES ($1, $2)`, version, digestOf("upgrade"))
+	data, err := manifest.Canonical(manifest.Manifest{Entries: []manifest.Entry{
+		{Path: "upgrade.txt", Type: manifest.TypeFile, Size: size(7), SHA256: digestOf("upgrade")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.PutManifest(ctx, owner.String(), address, data); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := Migrate(ctx, pool, dbDSN, "", blobs); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +79,23 @@ func dropResourceSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool, d
 		if resourceTableExists(t, ctx, pool, table) {
 			t.Fatalf("%s still exists after the drop migration", table)
 		}
+	}
+	var mode string
+	var head *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT mode, head_generation_id FROM volumes WHERE id = $1`, resource).
+		Scan(&mode, &head); err != nil {
+		t.Fatalf("Resource created during the upgrade window has no Volume: %v", err)
+	}
+	if mode != VolumeModeReadOnly || head == nil || *head != version {
+		t.Fatalf("upgrade-window Volume = %s head %v, want ro head %s", mode, head, version)
+	}
+	var generationVolume *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT volume_id FROM generations WHERE id = $1`, version).
+		Scan(&generationVolume); err != nil {
+		t.Fatalf("Resource version created during the upgrade window has no Generation: %v", err)
+	}
+	if generationVolume == nil || *generationVolume != resource {
+		t.Fatalf("upgrade-window Generation volume = %v, want %s", generationVolume, resource)
 	}
 	var volumes, generations int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM volumes), (SELECT count(*) FROM generations)`).
@@ -87,6 +132,9 @@ func TestMigrateResourcesToVolumes(t *testing.T) {
 	exec(`UPDATE resources SET current_version_id = $2 WHERE id = $1`, resource, version)
 	exec(`INSERT INTO resource_version_objects (version_id, sha256) VALUES ($1, $2)`, version, digestOf("hello"))
 	exec(`INSERT INTO resource_version_objects (version_id, sha256) VALUES ($1, $2)`, version, digestOf("run"))
+	// A version object the manifest does not name keeps the two sets distinct:
+	// generation_objects must copy resource_version_objects, not the manifest files.
+	exec(`INSERT INTO resource_version_objects (version_id, sha256) VALUES ($1, $2)`, version, digestOf("extra"))
 	exec(`INSERT INTO sandbox_resources (sandbox_id, resource_version_id, mount) VALUES ($1, $2, 'data')`,
 		sandbox, version)
 
@@ -125,13 +173,29 @@ func TestMigrateResourcesToVolumes(t *testing.T) {
 	if kind != "tree" || volumeID == nil || *volumeID != resource {
 		t.Fatalf("Generation = %s volume %v, want tree of %s", kind, volumeID, resource)
 	}
-	var objects int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM generation_objects WHERE generation_id = $1`, version).
-		Scan(&objects); err != nil {
+	got := map[string]bool{}
+	rows, err := pool.Query(ctx, `SELECT sha256 FROM generation_objects WHERE generation_id = $1`, version)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if objects != 2 {
-		t.Fatalf("Generation objects = %d, want 2", objects)
+	for rows.Next() {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			t.Fatal(err)
+		}
+		got[sha] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{digestOf("hello"): true, digestOf("run"): true, digestOf("extra"): true}
+	if len(got) != len(want) {
+		t.Fatalf("Generation objects = %v, want %v from resource_version_objects", got, want)
+	}
+	for sha := range want {
+		if !got[sha] {
+			t.Fatalf("Generation objects = %v, want %v from resource_version_objects", got, want)
+		}
 	}
 	stored, err := blobs.GetGeneration(ctx, user.String(), version.String())
 	if err != nil {
@@ -278,6 +342,8 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 	resource, empty := uuid.New(), uuid.New()
 	exec(`INSERT INTO resources (id, owner_id, name) VALUES ($1, $2, 'snap')`, resource, user)
 	exec(`INSERT INTO resources (id, owner_id, name) VALUES ($1, $2, 'empty')`, empty, user)
+	currentResource := uuid.New()
+	exec(`INSERT INTO resources (id, owner_id, name) VALUES ($1, $2, 'current')`, currentResource, user)
 	version := func(resourceID uuid.UUID, state string, age int) uuid.UUID {
 		id := uuid.New()
 		exec(`INSERT INTO resource_versions (id, resource_id, address, manifest_key, size, provenance, state, created_at)
@@ -292,12 +358,17 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 	latestReady := version(resource, "ready", 10)
 	unavailable := version(resource, "unavailable", 1)
 	exec(`UPDATE resources SET current_version_id = $2 WHERE id = $1`, resource, unavailable)
+	// The current version is ready but older than the newest ready one: the
+	// head is the current pointer, not the latest ready version.
+	currentHead := version(currentResource, "ready", 20)
+	newerReady := version(currentResource, "ready", 5)
+	exec(`UPDATE resources SET current_version_id = $2 WHERE id = $1`, currentResource, currentHead)
 	version(empty, "pending", 1)
 	exec(`INSERT INTO sandbox_resources (sandbox_id, resource_version_id, mount) VALUES ($1, $2, 'ctx')`,
 		build, referenced)
 
 	blobs := newFakeGenerationStore()
-	for _, id := range []uuid.UUID{historical, referenced, olderReady, latestReady, unavailable} {
+	for _, id := range []uuid.UUID{historical, referenced, olderReady, latestReady, unavailable, currentHead, newerReady} {
 		data, err := manifest.Canonical(manifest.Manifest{})
 		if err != nil {
 			t.Fatal(err)
@@ -324,6 +395,15 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 	if emptyHead != nil {
 		t.Fatalf("empty Volume head = %v, want none", emptyHead)
 	}
+	var currentHeadID *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT head_generation_id FROM volumes WHERE id = $1`, currentResource).
+		Scan(&currentHeadID); err != nil {
+		t.Fatal(err)
+	}
+	if currentHeadID == nil || *currentHeadID != currentHead {
+		t.Fatalf("current Volume head = %v, want the current ready version %s, not the newest ready %s",
+			currentHeadID, currentHead, newerReady)
+	}
 	migrated := map[uuid.UUID]bool{}
 	rows, err := pool.Query(ctx, `SELECT id FROM generations`)
 	if err != nil {
@@ -339,11 +419,11 @@ func TestMigrateResourcesToVolumesHeadAndRetention(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !migrated[latestReady] || !migrated[referenced] {
-		t.Fatalf("Generations = %v, want the head and the build context version", migrated)
+	if !migrated[latestReady] || !migrated[referenced] || !migrated[currentHead] {
+		t.Fatalf("Generations = %v, want the heads and the build context version", migrated)
 	}
-	if migrated[historical] || migrated[olderReady] || migrated[unavailable] {
-		t.Fatalf("Generations = %v, want unreferenced history and the unavailable version left alone", migrated)
+	if migrated[historical] || migrated[olderReady] || migrated[unavailable] || migrated[newerReady] {
+		t.Fatalf("Generations = %v, want unreferenced history and the non-current versions left alone", migrated)
 	}
 	var path string
 	var pinned *uuid.UUID
