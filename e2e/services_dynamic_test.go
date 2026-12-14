@@ -3,12 +3,15 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zibyn/orrery/client"
 )
 
 // TestServiceDynamicEndpoints is ticket 06's end-to-end scenario: an
@@ -42,25 +45,22 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 	addr1 := waitSandboxAddress(t, admin, endpoint)
 
 	serviceName := fmt.Sprintf("cache-%d", suffix)
-	status, data := call(t, http.MethodPost, "/api/v1/services", admin, map[string]any{
-		"name": serviceName, "ports": []int{28001},
-	})
-	if status != http.StatusCreated {
-		t.Fatalf("create Service: %d %s", status, data)
+	c := sdkClient(t)
+	ctx := context.Background()
+	svc, err := c.CreateService(ctx, client.CreateServiceRequest{
+		Name: serviceName, Ports: []int32{28001},
+	}, "")
+	if err != nil {
+		t.Fatalf("create Service: %v", err)
 	}
-	var svc struct {
-		ID string `json:"id"`
-	}
-	mustJSON(t, data, &svc)
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/services/"+svc.ID, admin, nil) })
+	t.Cleanup(func() { _, _ = c.DeleteService(context.Background(), svc.ID) })
 
 	// The application is already running when the Endpoint joins and becomes
 	// ready; the name resolves and the Access Edge opens without a restart.
-	if status, data := call(t, http.MethodPost, "/api/v1/services/"+svc.ID+"/endpoints", admin,
-		map[string]any{"sandbox_id": endpoint}); status != http.StatusCreated {
-		t.Fatalf("add Endpoint: %d %s", status, data)
+	if _, err := c.AddServiceEndpoint(ctx, svc.ID, endpoint); err != nil {
+		t.Fatalf("add Endpoint: %v", err)
 	}
-	markEndpointReady(t, admin, svc.ID, endpoint)
+	markEndpointReady(t, c, svc.ID, endpoint)
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != addr1 {
 		t.Fatalf("%s resolves to %s, want the Endpoint address %s", serviceName, resolved, addr1)
 	}
@@ -93,19 +93,19 @@ func TestServiceDynamicEndpoints(t *testing.T) {
 	if resolved, ok := resolveServiceName(t, admin, app, serviceName); ok {
 		t.Fatalf("%s still resolves to %s after a restart before re-marking ready", serviceName, resolved)
 	}
-	markEndpointReady(t, admin, svc.ID, endpoint)
+	markEndpointReady(t, c, svc.ID, endpoint)
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != addr2 {
 		t.Fatalf("%s resolves to %s, want the new Endpoint address %s", serviceName, resolved, addr2)
 	}
 	connectByName(t, admin, app, serviceName, true)
 }
 
-// markEndpointReady PATCHes an Endpoint ready and fails on anything but 200.
-func markEndpointReady(t *testing.T, admin, serviceID, sandboxID string) {
+// markEndpointReady PATCHes an Endpoint ready through the client and fails on
+// any error.
+func markEndpointReady(t *testing.T, c *client.Client, serviceID, sandboxID string) {
 	t.Helper()
-	if status, data := call(t, http.MethodPatch, "/api/v1/services/"+serviceID+"/endpoints/"+sandboxID, admin,
-		map[string]any{"ready": true}); status != http.StatusOK {
-		t.Fatalf("mark Endpoint ready: %d %s", status, data)
+	if _, err := c.SetServiceEndpointReady(context.Background(), serviceID, sandboxID, true); err != nil {
+		t.Fatalf("mark Endpoint ready: %v", err)
 	}
 }
 

@@ -439,7 +439,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - 放在 `sdk/python/`，用 httpx 手写，只提供同步接口。
   - Python ≥ 3.10，唯一依赖是 httpx，模型用 `dataclasses`。
   - 错误类型 `OrreryError(status, code, detail)`。
-  - 覆盖范围：Sandbox 生命周期（含 `wait_for`）、Exec（create、wait、按 `after` 跟随输出、cancel）、文件（§5 全部，包括 tar 上传和下载）、Secret。
+  - 覆盖范围：Sandbox 生命周期（含 `wait_for`）、Exec（create、wait、按 `after` 跟随输出、cancel）、文件（§5 全部，包括 tar 上传和下载）、Secret、Service/Endpoint/Binding（§3，Service 是连接依赖的推荐入口）。
   - 不覆盖卷上传、端口转发和 PTY。
 - **发布**：
   - 不发布到 PyPI，用 `pip install "git+…#subdirectory=sdk/python"` 安装。

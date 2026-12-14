@@ -58,7 +58,13 @@ orrery files ls <sandbox-id> src
 orrery files cp ./config.toml <sandbox-id>:src/config.toml
 orrery files cp <sandbox-id>:out/report.txt .
 orrery port-forward <sandbox-id> 8080:3000
+orrery service create --ports 5432 postgres
+orrery service endpoint add <service-id> <sandbox-id>
+orrery service endpoint ready <service-id> <sandbox-id>
+orrery sandbox bind <sandbox-id> <service-id>
 ```
+
+Sandbox Service 是连接依赖服务的推荐入口：应用先运行，之后再创建 Service、加入 ready Endpoint，消费者用 `sandbox bind` 授权并按服务名连接；解绑或删除 Service 会立即断开新连接。创建 Sandbox 时的 raw `links` 是低层内部边，已弃用，将在 ticket 09 从 API 和 client 中移除。
 
 `orrery` 还覆盖 Snapshot 导入/构建、Resource 上传/发布、Secret、token、用户和节点管理；`orrery` 无参数时打印全部命令。
 
@@ -108,7 +114,7 @@ claude mcp add orrery -- orrery mcp
 
 Python SDK 见 [`sdk/python`](sdk/python/README.md)，用 `pip install "git+https://github.com/zibyn/orrery#subdirectory=sdk/python"` 安装。
 
-Go SDK 在 [`client`](client) 包，CLI 和 MCP 都构建在它之上。两个 SDK 的创建请求都接受 `disk`（Go 用 `Disk *int64` 区分省略与 `0`），并分别提供 `GetSandboxUsage` / `get_sandbox_usage`；Sandbox 与 Exec 结果暴露 `stage`/`reason`。
+Go SDK 在 [`client`](client) 包，CLI 和 MCP 都构建在它之上。两个 SDK 的创建请求都接受 `disk`（Go 用 `Disk *int64` 区分省略与 `0`），并分别提供 `GetSandboxUsage` / `get_sandbox_usage`；Sandbox 与 Exec 结果暴露 `stage`/`reason`。Service/Endpoint/Binding 也都有对应方法（Go `CreateService`、`AddServiceEndpoint`、`SetServiceEndpointReady`、`CreateSandboxBinding` 等；Python `create_service`、`add_service_endpoint`、`set_service_endpoint_ready`、`create_sandbox_binding` 等）。这是连接依赖的推荐入口；raw `links` 已弃用，ticket 09 会删除。
 
 ## 开发
 

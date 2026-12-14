@@ -3,12 +3,16 @@
 package e2e
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zibyn/orrery/client"
 )
 
 // TestServiceAcrossNodes is ticket 07's cross-Node scenario (runtime.md §15):
@@ -90,27 +94,24 @@ func TestServiceAcrossNodes(t *testing.T) {
 	farAddress := waitSandboxAddress(t, admin, endpoint)
 
 	serviceName := fmt.Sprintf("svc-mesh-%d", suffix)
-	status, data := call(t, http.MethodPost, "/api/v1/services", admin, map[string]any{
-		"name": serviceName, "ports": []int{28001},
-	})
-	if status != http.StatusCreated {
-		t.Fatalf("create Service: %d %s", status, data)
+	c := sdkClient(t)
+	ctx := context.Background()
+	svc, err := c.CreateService(ctx, client.CreateServiceRequest{
+		Name: serviceName, Ports: []int32{28001},
+	}, "")
+	if err != nil {
+		t.Fatalf("create Service: %v", err)
 	}
-	var svc struct {
-		ID string `json:"id"`
-	}
-	mustJSON(t, data, &svc)
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/services/"+svc.ID, admin, nil) })
+	t.Cleanup(func() { _, _ = c.DeleteService(context.Background(), svc.ID) })
 
 	// The Endpoint joins and becomes ready; the application binds afterwards.
 	// That Binding is the creation-time cross-Node check: it is rejected with
 	// 409 until the Nodes have a live Mesh path, then accepted.
-	if status, data := call(t, http.MethodPost, "/api/v1/services/"+svc.ID+"/endpoints", admin,
-		map[string]any{"sandbox_id": endpoint}); status != http.StatusCreated {
-		t.Fatalf("add Endpoint: %d %s", status, data)
+	if _, err := c.AddServiceEndpoint(ctx, svc.ID, endpoint); err != nil {
+		t.Fatalf("add Endpoint: %v", err)
 	}
-	markEndpointReady(t, admin, svc.ID, endpoint)
-	bindAcrossNodes(t, admin, app, svc.ID)
+	markEndpointReady(t, c, svc.ID, endpoint)
+	bindAcrossNodes(t, c, app, svc.ID)
 
 	// DNS resolves the remote Endpoint address and the Access Edge crosses the
 	// Mesh.
@@ -140,30 +141,30 @@ func TestServiceAcrossNodes(t *testing.T) {
 	if newAddress == farAddress {
 		t.Fatalf("the moved Endpoint kept address %s, so the move is not exercised", farAddress)
 	}
-	markEndpointReady(t, admin, svc.ID, endpoint)
+	markEndpointReady(t, c, svc.ID, endpoint)
 	if resolved := waitServiceName(t, admin, app, serviceName); resolved != newAddress {
 		t.Fatalf("%s resolves to %s, want the moved Endpoint address %s", serviceName, resolved, newAddress)
 	}
 	connectByName(t, admin, app, serviceName, true)
 }
 
-// bindAcrossNodes creates a Binding, retrying while the Control Plane's Mesh
-// matrix has no path yet; the request-time check rejects it with 409 until a
-// handshake is reported.
-func bindAcrossNodes(t *testing.T, admin, consumer, serviceID string) {
+// bindAcrossNodes creates a Binding through the client, retrying while the
+// Control Plane's Mesh matrix has no path yet; the request-time check rejects
+// it with 409 until a handshake is reported.
+func bindAcrossNodes(t *testing.T, c *client.Client, consumer, serviceID string) {
 	t.Helper()
 	deadline := time.Now().Add(180 * time.Second)
 	for {
-		status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+consumer+"/bindings", admin,
-			map[string]any{"service": serviceID})
-		if status == http.StatusCreated {
+		_, err := c.CreateSandboxBinding(context.Background(), consumer, serviceID)
+		if err == nil {
 			return
 		}
-		if status != http.StatusConflict {
-			t.Fatalf("bind the application: %d %s", status, data)
+		var problem *client.Error
+		if !errors.As(err, &problem) || problem.Status != http.StatusConflict {
+			t.Fatalf("bind the application: %v", err)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Nodes never reported a Mesh path: %d %s", status, data)
+			t.Fatalf("the Nodes never reported a Mesh path: %v", err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

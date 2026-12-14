@@ -3,12 +3,15 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zibyn/orrery/client"
 )
 
 // TestServiceDNS is ticket 05's end-to-end scenario: an application Sandbox
@@ -45,28 +48,23 @@ func TestServiceDNS(t *testing.T) {
 	addr := waitSandboxAddress(t, admin, endpoint)
 
 	serviceName := fmt.Sprintf("postgres-%d", suffix)
-	status, data := call(t, http.MethodPost, "/api/v1/services", admin, map[string]any{
-		"name": serviceName, "ports": []int{28001},
-	})
-	if status != http.StatusCreated {
-		t.Fatalf("create Service: %d %s", status, data)
+	c := sdkClient(t)
+	ctx := context.Background()
+	svc, err := c.CreateService(ctx, client.CreateServiceRequest{
+		Name: serviceName, Ports: []int32{28001},
+	}, "")
+	if err != nil {
+		t.Fatalf("create Service: %v", err)
 	}
-	var svc struct {
-		ID string `json:"id"`
+	t.Cleanup(func() { _, _ = c.DeleteService(context.Background(), svc.ID) })
+	if _, err := c.AddServiceEndpoint(ctx, svc.ID, endpoint); err != nil {
+		t.Fatalf("add Endpoint: %v", err)
 	}
-	mustJSON(t, data, &svc)
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/services/"+svc.ID, admin, nil) })
-	if status, data := call(t, http.MethodPost, "/api/v1/services/"+svc.ID+"/endpoints", admin,
-		map[string]any{"sandbox_id": endpoint}); status != http.StatusCreated {
-		t.Fatalf("add Endpoint: %d %s", status, data)
+	if _, err := c.SetServiceEndpointReady(ctx, svc.ID, endpoint, true); err != nil {
+		t.Fatalf("mark Endpoint ready: %v", err)
 	}
-	if status, data := call(t, http.MethodPatch, "/api/v1/services/"+svc.ID+"/endpoints/"+endpoint, admin,
-		map[string]any{"ready": true}); status != http.StatusOK {
-		t.Fatalf("mark Endpoint ready: %d %s", status, data)
-	}
-	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+app+"/bindings", admin,
-		map[string]any{"service": svc.ID}); status != http.StatusCreated {
-		t.Fatalf("bind the application: %d %s", status, data)
+	if _, err := c.CreateSandboxBinding(ctx, app, svc.ID); err != nil {
+		t.Fatalf("bind the application: %v", err)
 	}
 
 	// The name resolves through the owner zone's search domain to the ready
@@ -85,6 +83,20 @@ func TestServiceDNS(t *testing.T) {
 	// Egress Policy allows it; the platform only answers its own zone.
 	if _, stderr, code := execInSandbox(t, admin, endpoint, "getent", "ahosts", "example.com"); code != 0 {
 		t.Fatalf("external DNS no longer resolves: %s", stderr)
+	}
+
+	// The recommended flow ends by unbinding and deleting the Service: new
+	// connections are cut and the name stops resolving.
+	if _, err := c.DeleteSandboxBinding(ctx, app, svc.ID); err != nil {
+		t.Fatalf("unbind the application: %v", err)
+	}
+	assertUnreachableSoon(t, admin, app, addr, 28001)
+	waitServiceNameGone(t, admin, app, serviceName)
+	if _, err := c.DeleteService(ctx, svc.ID); err != nil {
+		t.Fatalf("delete Service: %v", err)
+	}
+	if resolved, ok := resolveServiceName(t, admin, app, serviceName); ok {
+		t.Fatalf("%s still resolves to %s after its Service was deleted", serviceName, resolved)
 	}
 }
 
