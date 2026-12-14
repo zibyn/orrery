@@ -25,8 +25,8 @@ const maxFileSize = int64(5) << 30
 // kernel (file-transfer-mechanics-and-path-safety.md §9).
 var errBadPath = errors.New("path must stay inside the Sandbox's filesystem")
 
-// errMountPath is a path at or under a Volume or Resource mount (api.md §5).
-var errMountPath = errors.New("the path is on a Volume or Resource mount: use /volumes/{id}/files or the Resource manifest")
+// errMountPath is a path at or under a Volume mount (api.md §5).
+var errMountPath = errors.New("the path is on a Volume mount: use /volumes/{id}/files")
 
 // errNotRunning is a Sandbox without a running Runtime on this Node.
 var errNotRunning = errors.New("the Sandbox is not running on this Node")

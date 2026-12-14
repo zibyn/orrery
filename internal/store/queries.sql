@@ -585,23 +585,6 @@ SET state = 'stopped', conditions = NULL, address = NULL, updated_at = now()
 WHERE id = $1 AND generation = $2 AND desired_state = 'stopped'
   AND state IN ('pending', 'provisioning', 'ready', 'stopping');
 
--- Sandbox Resource mounts: versions pinned at create time. The Reconciler
--- sends the address on every create, so a restarted Sandbox mounts what it was
--- created with (runtime.md §11).
--- name: CreateSandboxResource :exec
-INSERT INTO sandbox_resources (sandbox_id, resource_version_id, mount)
-VALUES ($1, $2, $3);
-
--- name: ListSandboxResourceMounts :many
-SELECT sr.mount, rv.address
-FROM sandbox_resources sr
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-WHERE sr.sandbox_id = $1
-ORDER BY sr.mount;
-
--- name: CountSandboxResources :one
-SELECT count(*)::bigint FROM sandbox_resources WHERE sandbox_id = $1;
-
 -- Admission requests
 
 -- name: CreateAdmissionRequest :one
@@ -828,199 +811,6 @@ LIMIT sqlc.arg('limit');
 -- name: DeleteSecret :one
 DELETE FROM secrets WHERE owner_id = $1 AND name = $2 RETURNING *;
 
--- Resources
-
--- name: CreateResource :one
-INSERT INTO resources (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
-RETURNING *;
-
--- GetResource includes tombstones so DELETE can be idempotent; reads hide
--- them in the handler (api.md §1).
--- name: GetResource :one
-SELECT * FROM resources WHERE id = $1;
-
--- name: GetResourceByIdempotencyKey :one
-SELECT * FROM resources
-WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
-
--- name: ListResources :many
-SELECT * FROM resources
-WHERE owner_id = sqlc.arg('owner_id')
-  AND deleted_at IS NULL
-  AND (sqlc.narg('after')::uuid IS NULL OR id > sqlc.narg('after'))
-ORDER BY id
-LIMIT sqlc.arg('limit');
-
--- LockResource serializes current-pointer moves of one Resource.
--- name: LockResource :one
-SELECT * FROM resources WHERE id = $1 AND deleted_at IS NULL FOR UPDATE;
-
--- name: SoftDeleteResource :one
-UPDATE resources
-SET deleted_at = now()
-WHERE id = $1 AND deleted_at IS NULL
-RETURNING *;
-
--- name: SetResourceCurrent :one
-UPDATE resources
-SET current_version_id = $2
-WHERE id = $1
-RETURNING *;
-
--- PurgeResourceIdempotencyKeys expires Idempotency Keys after 24 hours
--- (defaults.md).
--- name: PurgeResourceIdempotencyKeys :exec
-UPDATE resources SET idempotency_key = NULL
-WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
-
--- Resource versions
-
--- name: CreateResourceVersion :one
-INSERT INTO resource_versions (
-    id, resource_id, address, manifest_key, size, provenance,
-    state, idempotency_key
-) VALUES ($1, $2, $3, $4, $5, $6, 'ready', $7)
-RETURNING *;
-
--- CreatePendingResourceVersion is the Sandbox and Volume publish
--- path: the version starts pending, and the Agent (or, for a Volume, the
--- Control Plane) fills in the manifest (node-protocol.md "Sandbox publish").
--- Exactly one of the publish_*_id columns is set.
--- name: CreatePendingResourceVersion :one
-INSERT INTO resource_versions (
-    id, resource_id, provenance, state,
-    publish_sandbox_id, publish_volume_id, publish_idempotency_key
-) VALUES ($1, $2, $3, 'pending', $4, $5, $6)
-RETURNING *;
-
--- name: GetResourceVersion :one
-SELECT * FROM resource_versions WHERE id = $1;
-
--- name: GetResourceVersionBySandboxPublishIdempotencyKey :one
-SELECT * FROM resource_versions
-WHERE publish_sandbox_id = $1 AND publish_idempotency_key = $2;
-
--- name: GetResourceVersionByVolumePublishIdempotencyKey :one
-SELECT * FROM resource_versions
-WHERE publish_volume_id = $1 AND publish_idempotency_key = $2;
-
--- SetResourceVersionManifest records what SubmitManifest normalized. Only a
--- pending version can accept a manifest: a terminal one must not be revived.
--- name: SetResourceVersionManifest :one
-UPDATE resource_versions
-SET address = $2, manifest_key = $3, size = $4
-WHERE id = $1 AND state = 'pending'
-RETURNING *;
-
--- name: DeleteResourceVersionObjects :exec
-DELETE FROM resource_version_objects WHERE version_id = $1;
-
--- MarkResourceVersionReady and MarkResourceVersionFailed are conditional on
--- pending so a redelivered command after a restart cannot overwrite a
--- terminal state.
--- name: MarkResourceVersionReady :execrows
-UPDATE resource_versions
-SET state = 'ready', cause = NULL
-WHERE id = $1 AND state = 'pending';
-
--- name: MarkResourceVersionFailed :execrows
-UPDATE resource_versions
-SET state = 'failed', cause = $2
-WHERE id = $1 AND state = 'pending';
-
--- ListPendingSandboxPublishes is the Reconciler's desired-state query for
--- Sandbox publishes, sent to the Node the Sandbox runs on.
--- name: ListPendingSandboxPublishes :many
-SELECT rv.id, rv.provenance, rv.publish_sandbox_id, s.node_id
-FROM resource_versions rv
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-WHERE rv.state = 'pending' AND rv.publish_sandbox_id IS NOT NULL
-ORDER BY rv.id;
-
--- ListPendingVolumePublishes is the Control Plane's own publish work: no Node
--- is involved.
--- name: ListPendingVolumePublishes :many
-SELECT rv.*, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
-ORDER BY rv.id
-LIMIT $1;
-
--- GetPendingSandboxPublish authorizes SubmitManifest and CommandResult: the
--- version must still be pending and its Sandbox on the calling Node.
--- name: GetPendingSandboxPublish :one
-SELECT rv.*, s.node_id, r.owner_id
-FROM resource_versions rv
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.id = $1
-  AND rv.state = 'pending';
-
--- FindPublishObjectOwner answers the Presign PUT question: is sha256 one of
--- the objects of a pending publish assigned to this Node, and which owner's
--- CAS key addresses it ?
--- name: FindPublishObjectOwner :one
-SELECT r.owner_id
-FROM resource_version_objects rvo
-JOIN resource_versions rv ON rv.id = rvo.version_id
-JOIN resources r ON r.id = rv.resource_id
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-WHERE rv.state = 'pending'
-  AND s.node_id = $1
-  AND rvo.sha256 = $2
-LIMIT 1;
-
--- GetLiveResourceByName resolves a publish's Resource name without creating
--- it (api.md §3: a name is unique among live Resources of one owner).
--- name: GetLiveResourceByName :one
-SELECT * FROM resources
-WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL;
-
--- name: GetResourceVersionByIdempotencyKey :one
-SELECT * FROM resource_versions WHERE resource_id = $1 AND idempotency_key = $2;
-
--- name: ListResourceVersions :many
-SELECT * FROM resource_versions
-WHERE resource_id = $1
-  AND (sqlc.narg('after')::uuid IS NULL OR id < sqlc.narg('after'))
-ORDER BY id DESC
-LIMIT sqlc.arg('limit');
-
--- name: PurgeResourceVersionIdempotencyKeys :exec
-UPDATE resource_versions
-SET idempotency_key = NULL, publish_idempotency_key = NULL
-WHERE (idempotency_key IS NOT NULL OR publish_idempotency_key IS NOT NULL)
-  AND created_at < now() - interval '24 hours';
-
--- name: InsertResourceVersionObject :exec
-INSERT INTO resource_version_objects (version_id, sha256)
-VALUES ($1, $2)
-ON CONFLICT (version_id, sha256) DO NOTHING;
-
--- name: ListResourceVersionObjects :many
-SELECT sha256 FROM resource_version_objects WHERE version_id = $1 ORDER BY sha256;
-
--- A successful publish validation proves the uploaded objects are present, so
--- the owner's unavailable versions that reference them are re-checked and may
--- return to ready (api.md §3).
--- name: ListUnavailableVersionsReferencing :many
-SELECT DISTINCT rv.id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-JOIN resource_version_objects rvo ON rvo.version_id = rv.id
-WHERE r.owner_id = sqlc.arg('owner_id')
-  AND rv.state = 'unavailable'
-  AND rvo.sha256 = ANY(sqlc.arg('sha256')::text[]);
-
--- MarkResourceVersionAvailable is conditional on unavailable so a concurrent
--- state change is not overwritten.
--- name: MarkResourceVersionAvailable :execrows
-UPDATE resource_versions
-SET state = 'ready'
-WHERE id = $1 AND state = 'unavailable';
-
 -- CAS objects (owner-scoped)
 
 -- name: UpsertCASObject :exec
@@ -1034,55 +824,36 @@ SELECT * FROM cas_objects WHERE owner_id = $1 AND sha256 = $2;
 -- name: DeleteCASObject :exec
 DELETE FROM cas_objects WHERE owner_id = $1 AND sha256 = $2;
 
--- Upload sessions
+-- Volume upload sessions (Volumes, api.md §3 "Volume"). A session holds the
+-- requested entries and deletes until commit merges them onto
+-- base_generation_id.
 
--- name: CreateUpload :one
-INSERT INTO uploads (id, resource_id, address, manifest, expires_at)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING *;
+-- name: CreateVolumeUpload :exec
+INSERT INTO volume_uploads (id, owner_id, volume_id, base_generation_id, address, manifest, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
--- name: GetUpload :one
-SELECT * FROM uploads WHERE id = $1;
+-- name: GetVolumeUpload :one
+SELECT * FROM volume_uploads WHERE id = $1;
 
--- ReusableUpload is the resume rule: an unexpired session for the same
--- Resource and manifest address is reused (api.md §3).
--- name: ReusableUpload :one
-SELECT * FROM uploads
-WHERE resource_id = $1 AND address = $2 AND expires_at > now()
+-- ReusableVolumeUpload is the resume rule: an unexpired session for the same
+-- Volume and request address is reused (api.md §3).
+-- name: ReusableVolumeUpload :one
+SELECT * FROM volume_uploads
+WHERE volume_id = $1 AND address = $2 AND expires_at > now()
 ORDER BY created_at DESC, id
 LIMIT 1;
 
--- name: DeleteUpload :exec
-DELETE FROM uploads WHERE id = $1;
+-- name: DeleteVolumeUpload :exec
+DELETE FROM volume_uploads WHERE id = $1;
+
+-- name: DeleteExpiredVolumeUploads :execrows
+DELETE FROM volume_uploads WHERE expires_at <= now();
 
 -- Presign authorization (node-protocol.md "Presign")
 --
--- Only objects and manifests of versions mounted by a Sandbox (including a
--- build row later) allocated to this Node may be signed for GET. CAS keys are
--- owner-scoped, so the caller needs the Resource's owner.
-
--- name: ListNodeSandboxObjectRefs :many
-SELECT DISTINCT r.owner_id, rv.id AS version_id
-FROM sandbox_resources sr
-JOIN sandboxes sb ON sb.id = sr.sandbox_id
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-JOIN resources r ON r.id = rv.resource_id
-JOIN resource_version_objects rvo ON rvo.version_id = rv.id
-WHERE sb.node_id = $1 AND sb.state <> 'deleted' AND rvo.sha256 = $2;
-
--- name: ListNodeSandboxManifestOwner :one
-SELECT r.owner_id
-FROM sandbox_resources sr
-JOIN sandboxes sb ON sb.id = sr.sandbox_id
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-JOIN resources r ON r.id = rv.resource_id
-WHERE sb.node_id = $1 AND sb.state <> 'deleted' AND rv.address = $2
-LIMIT 1;
-
--- name: MarkResourceVersionUnavailable :execrows
-UPDATE resource_versions
-SET state = 'unavailable'
-WHERE id = $1 AND state = 'ready';
+-- Only objects and manifests of a Generation mounted by a Sandbox allocated
+-- to this Node may be signed for GET. CAS keys are owner-scoped, so the
+-- caller needs the owner.
 
 -- M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
 
@@ -1221,100 +992,21 @@ WHERE v.source = 'build' AND s.kind = 'build'
 ORDER BY v.id;
 -- M4 ticket #90: Retention, CAS sweep and tombstone cleanup.
 
--- ListExpiredResourceVersions is the ResourceVersion TTL sweep. The handler
--- re-applies the eligibility predicate; the filters here keep the batch small.
--- name: ListExpiredResourceVersions :many
-SELECT rv.id, rv.address, rv.manifest_key, rv.state, rv.created_at,
-       (r.current_version_id IS NOT DISTINCT FROM rv.id) AS current, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE r.deleted_at IS NULL
-  AND rv.created_at < sqlc.arg('cutoff')
-  AND rv.state <> 'pending'
-  AND (r.current_version_id IS NULL OR r.current_version_id <> rv.id)
-  AND NOT EXISTS (
-    SELECT 1 FROM sandbox_resources sr
-    JOIN sandboxes sb ON sb.id = sr.sandbox_id
-    WHERE sr.resource_version_id = rv.id AND sb.state <> 'deleted'
-  )
-ORDER BY rv.created_at
-LIMIT sqlc.arg('limit');
-
--- name: DeleteResourceVersion :exec
-DELETE FROM resource_versions WHERE id = $1;
-
--- name: DeleteExpiredUploads :execrows
-DELETE FROM uploads WHERE expires_at <= now();
-
--- ListSweepableCASObjects finds objects past the grace window that no version
--- or Generation of the same owner references and no unexpired upload will
--- still write. The owner join is what makes the sweep owner-scoped.
+-- ListSweepableCASObjects finds objects past the grace window that no
+-- Generation of the same owner references. The owner join is what makes the
+-- sweep owner-scoped.
 -- name: ListSweepableCASObjects :many
 SELECT c.owner_id, c.sha256, c.created_at
 FROM cas_objects c
 WHERE c.created_at < sqlc.arg('cutoff')
   AND NOT EXISTS (
     SELECT 1
-    FROM resource_version_objects rvo
-    JOIN resource_versions rv ON rv.id = rvo.version_id
-    JOIN resources r ON r.id = rv.resource_id
-    WHERE r.owner_id = c.owner_id AND rvo.sha256 = c.sha256
-  )
-  AND NOT EXISTS (
-    SELECT 1
     FROM generation_objects go
     JOIN generations g ON g.id = go.generation_id
     WHERE g.owner_id = c.owner_id AND go.sha256 = c.sha256
   )
-  AND NOT EXISTS (
-    SELECT 1
-    FROM uploads u
-    JOIN resources r ON r.id = u.resource_id
-    WHERE r.owner_id = c.owner_id
-      AND u.expires_at > now()
-      AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements(u.manifest->'entries') e
-        WHERE e->>'sha256' = c.sha256
-      )
-  )
 ORDER BY c.created_at
 LIMIT sqlc.arg('limit');
-
--- Tombstoned Resources keep their versions until no Sandbox references them,
--- then the version, its objects and the manifest go, and finally the row.
--- name: ListDeletedResources :many
-SELECT * FROM resources
-WHERE deleted_at IS NOT NULL
-ORDER BY deleted_at
-LIMIT $1;
-
--- name: ClearResourceCurrent :exec
-UPDATE resources SET current_version_id = NULL
-WHERE id = $1 AND deleted_at IS NOT NULL;
-
--- name: ListResourceVersionsForCleanup :many
-SELECT rv.id, rv.address, rv.manifest_key, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.resource_id = $1
-  AND rv.state <> 'pending'
-  AND NOT EXISTS (
-    SELECT 1 FROM sandbox_resources sr
-    JOIN sandboxes sb ON sb.id = sr.sandbox_id
-    WHERE sr.resource_version_id = rv.id AND sb.state <> 'deleted'
-  )
-ORDER BY rv.id
-LIMIT $2;
-
--- name: CountResourceVersions :one
-SELECT count(*)::bigint FROM resource_versions WHERE resource_id = $1;
-
--- name: CountResourceUploads :one
-SELECT count(*)::bigint FROM uploads WHERE resource_id = $1;
-
--- name: DeleteDeletedResource :exec
-DELETE FROM resources
-WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL;
 
 -- Tombstoned Snapshots drop each version once the last Sandbox reference is
 -- gone (registry manifest first), then the row.
@@ -1345,15 +1037,6 @@ SELECT count(*)::bigint FROM snapshot_versions WHERE snapshot_id = $1;
 DELETE FROM snapshots
 WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL;
 
--- Manifest objects are content-addressed, so two versions (or a current and a
--- non-current one) can share one manifest. The sweep only deletes it when no
--- other version of the owner still names the address.
--- name: CountResourceManifestReferences :one
-SELECT count(*)::bigint
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE r.owner_id = $1 AND rv.address = $2 AND rv.id <> $3;
-
 -- Snapshot digests are unique content too; deleting a version must not remove
 -- a manifest another version of the same Snapshot still uses.
 -- name: CountSnapshotVersionDigestReferences :one
@@ -1373,14 +1056,6 @@ SELECT * FROM snapshot_versions
 WHERE deleted_at IS NOT NULL AND state <> 'building'
 ORDER BY deleted_at
 LIMIT $1;
-
--- A deleted Sandbox no longer retains versions, but its sandbox_resources
--- rows outlive it (the row is kept for API idempotency). The sweep releases
--- those references before the version/FK checks run.
--- name: DeleteDeletedSandboxResources :execrows
-DELETE FROM sandbox_resources sr
-USING sandboxes sb
-WHERE sb.id = sr.sandbox_id AND sb.state = 'deleted';
 
 -- Node pause/resume/delete (#94)
 
@@ -1454,12 +1129,6 @@ SET state = 'failed', cause = 'node_lost'
 WHERE state = 'building'
   AND build_sandbox_id IN (SELECT id FROM sandboxes WHERE node_id = $1);
 
--- name: FailPublishesOnNodeLost :execrows
-UPDATE resource_versions
-SET state = 'failed', cause = 'node_lost'
-WHERE state = 'pending'
-  AND publish_sandbox_id IN (SELECT sb.id FROM sandboxes sb WHERE sb.node_id = $1);
-
 -- Generations (Volumes, node-protocol.md "Generation 提交").
 
 -- LockGenerationSandbox reads the committing Sandbox under a row lock, so
@@ -1521,7 +1190,7 @@ WHERE id = $1 AND head_generation_id IS NOT DISTINCT FROM sqlc.narg('base')::uui
 SELECT * FROM volumes WHERE id = $1 FOR UPDATE;
 
 -- ListGarbageGenerations finds Generations that are no live Sandbox's or
--- Volume's head and that no pending Volume publish reads. Heads only move
+-- Volume's head and that no Sandbox Volume mount pins. Heads only move
 -- forward, so such a row never becomes a head again.
 -- name: ListGarbageGenerations :many
 SELECT g.* FROM generations g
@@ -1532,9 +1201,9 @@ WHERE NOT EXISTS (
     SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id AND v.state <> 'deleted'
 )
   AND NOT EXISTS (
-    SELECT 1 FROM resource_versions rv
-    WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
-      AND rv.provenance -> 'volume' ->> 'generation_id' = g.id::text
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
 )
 ORDER BY g.created_at
 LIMIT $1;
@@ -1553,7 +1222,12 @@ WHERE head_generation_id = $1 AND deleted_at IS NOT NULL;
 DELETE FROM generations g
 WHERE g.id = $1
   AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.head_generation_id = g.id)
-  AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id);
+  AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
+  );
 
 -- Presign authorization (node-protocol.md "Presign"). An open upload signs
 -- PUTs only while its Sandbox is on this Node under the same fence.
@@ -1571,7 +1245,8 @@ JOIN sandboxes s ON s.id = u.sandbox_id
 WHERE u.id = $2 AND u.node_id = $1 AND s.node_id = $1 AND s.generation = u.generation
   AND u.expires_at > now();
 
--- A Volume's head counts for the Node of the Sandbox holding it.
+-- A Volume's head counts for the Node of the Sandbox holding it, and a
+-- read-only mount's pinned Generation for the Node of a Sandbox mounting it.
 -- name: FindNodeHeadGenerationOwner :one
 SELECT s.owner_id FROM sandboxes s
 WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND s.head_generation_id = sqlc.arg('head_generation_id')
@@ -1580,6 +1255,11 @@ SELECT v.owner_id FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 WHERE s.node_id = sqlc.arg('node_id') AND v.head_generation_id = sqlc.arg('head_generation_id')
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND sv.generation_id = sqlc.arg('head_generation_id')
 LIMIT 1;
 
 -- name: FindNodeHeadGenerationObjectOwner :one
@@ -1592,13 +1272,19 @@ JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 JOIN generation_objects go ON go.generation_id = v.head_generation_id
 WHERE s.node_id = sqlc.arg('node_id') AND go.sha256 = sqlc.arg('sha256')
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+JOIN generation_objects go ON go.generation_id = sv.generation_id
+WHERE s.node_id = sqlc.arg('node_id') AND s.state <> 'deleted' AND go.sha256 = sqlc.arg('sha256')
 LIMIT 1;
 
 -- Volumes (Volumes, api.md §3 "Volume").
 
 -- name: CreateVolume :one
-INSERT INTO volumes (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
+INSERT INTO volumes (id, owner_id, name, mode, idempotency_key)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: GetVolume :one
@@ -1637,27 +1323,42 @@ SELECT * FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE;
 SELECT * FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE;
 
 -- MarkVolumeDeleted runs after LockVolume, so the hold check sees every
--- committed create and start.
+-- committed create and start. A read-only mount never holds, so a live
+-- Sandbox also blocks the delete while it is in a running state.
 -- name: MarkVolumeDeleted :execrows
 UPDATE volumes v
 SET state = 'deleted', deleted_at = now(), updated_at = now()
 WHERE v.id = $1 AND v.state = 'ready'
-  AND NOT EXISTS (SELECT 1 FROM sandbox_volumes sv WHERE sv.volume_id = v.id AND sv.held);
+  AND NOT EXISTS (
+    SELECT 1
+    FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.volume_id = v.id
+      AND (sv.held OR s.state IN ('pending', 'provisioning', 'ready', 'stopping'))
+  );
 
 -- name: PurgeVolumeIdempotencyKeys :exec
 UPDATE volumes SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
 -- name: CreateSandboxVolume :exec
-INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held)
-VALUES ($1, $2, $3, true);
+INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held, mode, generation_id)
+VALUES (sqlc.arg('sandbox_id'), sqlc.arg('volume_id'), sqlc.arg('path'), sqlc.arg('mode') = 'rw', sqlc.arg('mode'), sqlc.narg('generation_id'));
 
 -- name: ListSandboxVolumes :many
 SELECT * FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path;
 
+-- PinSandboxVolumeGenerations pins each mount to the Volume's head as of a
+-- start (api.md §3, runtime.md §17).
+-- name: PinSandboxVolumeGenerations :exec
+UPDATE sandbox_volumes sv
+SET generation_id = v.head_generation_id
+FROM volumes v
+WHERE v.id = sv.volume_id AND sv.sandbox_id = sqlc.arg('sandbox_id');
+
 -- ListSandboxVolumeMounts is CreateSandbox's volumes (node-protocol.md).
 -- name: ListSandboxVolumeMounts :many
-SELECT sv.volume_id, sv.path, v.name, v.head_generation_id
+SELECT sv.volume_id, sv.path, v.name, v.head_generation_id, sv.mode, sv.generation_id
 FROM sandbox_volumes sv JOIN volumes v ON v.id = sv.volume_id
 WHERE sv.sandbox_id = $1 ORDER BY sv.path;
 

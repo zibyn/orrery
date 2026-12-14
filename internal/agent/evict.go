@@ -26,7 +26,7 @@ import (
 const evictionInterval = 15 * time.Second
 
 // evictionKind is one of the caches the disk budget covers (runtime.md §11,
-// §16): Resource blocks, stopped Sandboxes' committed diffs, local images and
+// §16): Volume blocks, stopped Sandboxes' committed diffs, local images and
 // BuildKit cache.
 type evictionKind int
 
@@ -58,8 +58,8 @@ func sortEvictionCandidates(candidates []evictionCandidate) {
 // Sandbox's data-root record (not in memory) for two reasons:
 //
 //   - A stopped Sandbox still references its image, and a stopped Sandbox
-//     survives an Agent restart. Its Resource addresses rebuild the mount
-//     reference counts after an Agent restart (resources.go).
+//     survives an Agent restart. Its recorded Volume mounts rebuild the
+//     Generation reference counts after an Agent restart (resources.go).
 //   - The Agent has no "Sandbox deleted" command: StopSandbox is sent for both
 //     stop and delete. Dropping the record on stop would let the next sweep
 //     evict a stopped Sandbox's cache. So the record is retained (it is
@@ -248,10 +248,10 @@ func (r *Runtime) evictOnce(ctx context.Context, watermark float64) {
 		}
 		switch candidate.kind {
 		case evictBlock:
-			// resourcefs re-fetches a block it finds missing, and a reader
+			// volumefs re-fetches a block it finds missing, and a reader
 			// that already opened it keeps the inode.
 			if err := os.Remove(candidate.key); err != nil && !os.IsNotExist(err) {
-				slog.Warn("evict Resource block", "path", candidate.key, "error", err)
+				slog.Warn("evict Volume block", "path", candidate.key, "error", err)
 			}
 		case evictSandboxDisk:
 			r.evictSandboxDisk(ctx, candidate.key)
@@ -287,7 +287,7 @@ func (r *Runtime) evictionCandidates(ctx context.Context, imagePins map[string]b
 			if err != nil {
 				continue
 			}
-			// resourcefs refreshes a block's mtime when it is read.
+			// volumefs refreshes a block's mtime when it is read.
 			candidates = append(candidates, evictionCandidate{
 				kind: evictBlock, key: filepath.Join(blocks, name), size: info.Size(), lastUsed: info.ModTime(),
 			})

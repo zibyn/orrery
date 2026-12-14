@@ -34,7 +34,7 @@ func TestMigrateRefusesUnlinkedPasswordUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := Migrate(ctx, pool, dbDSN, "https://polaris.test")
+	err := Migrate(ctx, pool, dbDSN, "https://polaris.test", nil)
 	if err == nil || !strings.Contains(err.Error(), "orrery-polaris-migrate") || !strings.Contains(err.Error(), "alice") {
 		t.Fatalf("Migrate with an unlinked password User = %v, want a refusal naming alice and the script", err)
 	}
@@ -42,7 +42,7 @@ func TestMigrateRefusesUnlinkedPasswordUsers(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE users SET oidc_issuer = 'https://polaris.test', oidc_subject = 'sub-alice' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, pool, dbDSN, "https://polaris.test"); err != nil {
+	if err := Migrate(ctx, pool, dbDSN, "https://polaris.test", nil); err != nil {
 		t.Fatalf("Migrate once every password User is linked: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO users (id, name) VALUES ($1, 'bot')`, uuid.New()); err != nil {
@@ -74,16 +74,60 @@ func TestMigrateRefusesUsersOnAnotherIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := Migrate(ctx, pool, dbDSN, "https://polaris.test")
+	err := Migrate(ctx, pool, dbDSN, "https://polaris.test", nil)
 	if err == nil || !strings.Contains(err.Error(), "(bob)") {
 		t.Fatalf("Migrate with a User on another issuer = %v, want a refusal naming only bob", err)
 	}
 	// Login compares the issuer byte for byte, so a trailing slash differs.
-	if err := Migrate(ctx, pool, dbDSN, "https://old/"); err == nil {
+	if err := Migrate(ctx, pool, dbDSN, "https://old/", nil); err == nil {
 		t.Fatal("Migrate accepted an issuer differing only by a trailing slash")
 	}
-	if err := Migrate(ctx, pool, dbDSN, "https://old"); err != nil {
+	if err := Migrate(ctx, pool, dbDSN, "https://old", nil); err != nil {
 		t.Fatalf("Migrate with every User on the configured issuer: %v", err)
+	}
+}
+
+// migrateDatabase applies the SQL migrations up or down to version, without
+// the Resource backfill (which needs the object store). Tests that assert on
+// the Resource schema use it to stop before the drop.
+func migrateDatabase(t *testing.T, dbDSN string, version uint) {
+	t.Helper()
+	src, err := iofs.New(store.Migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, migrateDSN(dbDSN))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close() //nolint:errcheck // test cleanup
+	if err := m.Migrate(version); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("migrate to %d: %v", version, err)
+	}
+}
+
+// The drop migration's down recreates the Resource tables (empty), so a
+// rollback can run the release's code (db.go).
+func TestDropResourceSchemaDown(t *testing.T) {
+	dsn := os.Getenv("ORRERY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("ORRERY_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, dbDSN := scratchDatabaseAt(t, ctx, dsn, resourceMigrationVersion)
+	if err := Migrate(ctx, pool, dbDSN, "", nil); err != nil {
+		t.Fatalf("migrate to the drop: %v", err)
+	}
+	for _, table := range resourceTables {
+		if resourceTableExists(t, ctx, pool, table) {
+			t.Fatalf("%s exists after the drop", table)
+		}
+	}
+	migrateDatabase(t, dbDSN, resourceMigrationVersion)
+	for _, table := range resourceTables {
+		if !resourceTableExists(t, ctx, pool, table) {
+			t.Fatalf("%s was not recreated by the down migration", table)
+		}
 	}
 }
 

@@ -13,30 +13,33 @@ const items: FileEntry[] = [
 ]
 
 // Server rendering shows what the cached listing renders, without a DOM.
-function render(source: string, readOnly: boolean) {
+function render(source: string) {
   const client = new QueryClient()
   client.setQueryData(['files', source, ''], { items })
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <SandboxFiles source={source} readOnly={readOnly} />
+      <SandboxFiles source={source} />
     </QueryClientProvider>,
   )
 }
 
 describe('SandboxFiles', () => {
-  it('offers upload for a Sandbox', () => {
-    const html = render('/sandboxes/sb-1', false)
+  it('uploads a file and has no Resource publish action for a Sandbox', () => {
+    const html = render('/sandboxes/sb-1')
     expect(html).toContain('type="file"')
     expect(html).toContain(m.files_upload())
+    expect(html).not.toContain(m.files_upload_dir())
+    expect(html).not.toContain('webkitdirectory')
   })
 
-  it('in read-only mode lists, downloads and publishes but offers no write action', () => {
-    const html = render('/volumes/v-1', true)
+  it('uploads files and directories into a Volume without publishing a Resource', () => {
+    const html = render('/volumes/v-1')
     expect(html).toContain('/api/v1/volumes/v-1/files/content?path=a.txt')
     expect(html).toContain('/api/v1/volumes/v-1/files/archive?path=data')
-    expect(html).toContain('data-testid="files-publish-dir"')
-    expect(html).not.toContain('type="file"')
-    expect(html).not.toContain(m.files_upload())
-    expect(html).not.toMatch(/rename|delete/i)
+    expect(html).toContain('type="file"')
+    expect(html).toContain(m.files_upload())
+    // Directory upload is a Volume-only control.
+    expect(html).toContain('webkitdirectory')
+    expect(html).toContain(m.files_upload_dir())
   })
 })

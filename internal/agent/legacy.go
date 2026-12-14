@@ -139,7 +139,10 @@ func (r *Runtime) seedLegacyVolumes(ctx context.Context, volumes []volumeMount) 
 		} else if err != nil {
 			return err
 		}
-		if v.head != "" {
+		if v.readOnly() {
+			continue // a read-only Volume has no writable mount to seed
+		}
+		if v.Head != "" {
 			slog.Warn("a Volume already committed elsewhere keeps its head; its old directory stays", "volume_id", v.ID, "dir", dir)
 			continue
 		}

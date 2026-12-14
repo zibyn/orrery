@@ -14,7 +14,6 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 - **幂等**：创建接口接受 `Idempotency-Key` 请求头，按 (User, 接口, key) 唯一（接口含路径参数，所以沙箱下的创建按 (Sandbox, key) 唯一），重复请求返回已有资源，不比较请求体；key 保留 24 小时。例外是 `POST /enrollment-packets`：响应里的 secret 只存哈希，重试拿不回旧值，只能新发一个，所以不读该头。
 - **等待**：`GET /sandboxes/{id}?wait_for=<state>` 最多挂起 60 秒，到期返回当前状态，不报错。`wait_for=committed` 等的是 `commit_pending` 变为假。
 - **分页**：`?limit=`（默认 50，上限 200）和不透明的 `?cursor=`；响应 `{items, next_cursor}`。
-- **条件更新**：`If-Match` 只用于移动 Resource 的 current 指针。
 
 ## 2. 错误
 
@@ -27,16 +26,16 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 | `permission_denied` | 403 | token 的 scope 不够；修改平台 Snapshot |
 | `not_found` | 404 | 不存在，或不属于调用方 |
 | `conflict` | 409 | 与当前状态冲突：卷已被另一个 Sandbox 持有、删除仍被持有的卷、Sandbox 不在 `ready`、Node 删除前提不满足、宣告可达的 Node lost、删除 current 版本、删除被引用或构建中（build 来源）的 SnapshotVersion、发布时对象缺失或 sha256 不符、所用平台 Snapshot 没有 `ready` 版本 |
-| `precondition_failed` | 412 | `If-Match` 不匹配 |
+| `precondition_failed` | 412 | 请求带的前提条件不满足（当前没有接口使用） |
 | `payload_too_large` | 413 | 单文件超过 1 TiB、Secret 超过 24 KiB |
-| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot` 或 `resources`；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
+| `unsupported` | 422 | 所选 Runtime 不能 `enforced` 一项必需能力；`runtime: local` 带了 `snapshot`；`egress.mode` 不是 `open`，但没有 Node 的 `egress_policy` 为 `enforced` |
 | `quota_exceeded` | 429 | 创建时已超出 User Quota 或 Secret 个数上限；未过期的 CLI 登录达到上限 |
 | `internal` | 500 | 平台缺陷 |
 | `unavailable` | 503 | 运行中的 Sandbox 所在 Node 不可达，OIDC 登录、Back-Channel Logout 时 Polaris discovery 失败，或 import 的源 registry 在解析期限内没有响应；可以重试 |
 
 `incompatible` 只出现在 Node Agent 的 gRPC 握手里（`node-protocol.md`）。
 
-生命周期原因不是错误码：它们写在资源的 `cause` 字段里（Sandbox 的 `admission_timeout`、`unsatisfiable`、`quota_exceeded`、`runtime_create_failed`、`image_pull_failed`、`resource_fetch_failed`、`commit_failed`、`runtime_lost`、`node_lost`；Exec 见 §4；SnapshotVersion 的 `timed_out`、`build_interrupted`、`node_lost`、`import_failed`、`build_failed`；ResourceVersion 的 `node_lost`）。创建时的配额判定只是预检：能确定超限时直接返回 `429`，不创建行、不入队。是否占用配额由 admission 权威判定，并发下预检通过仍可能在 admission 失败；`start` 一个 `stopped` 的 Sandbox 时重新准入，超限则以 `failed/quota_exceeded` 结束。
+生命周期原因不是错误码：它们写在资源的 `cause` 字段里（Sandbox 的 `admission_timeout`、`unsatisfiable`、`quota_exceeded`、`runtime_create_failed`、`image_pull_failed`、`volume_fetch_failed`、`commit_failed`、`runtime_lost`、`node_lost`；Exec 见 §4；SnapshotVersion 的 `timed_out`、`build_interrupted`、`node_lost`、`import_failed`、`build_failed`）。创建时的配额判定只是预检：能确定超限时直接返回 `429`，不创建行、不入队。是否占用配额由 admission 权威判定，并发下预检通过仍可能在 admission 失败；`start` 一个 `stopped` 的 Sandbox 时重新准入，超限则以 `failed/quota_exceeded` 结束。
 
 ## 3. 资源与路径
 
@@ -69,13 +68,20 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 
 | 方法与路径 | 说明 |
 |---|---|
-| `POST /volumes` · `GET /volumes` · `GET /volumes/{id}` · `DELETE /volumes/{id}` | `{name}`，名字在调用方未删除的卷里唯一，字符规则同 Sandbox 名字；接受 `Idempotency-Key`。卷不绑 Node，没有 provisioning，创建即 `ready`。被 Sandbox 持有时删除返回 `409`；删除立即变成 `deleted`，不向 Node 下发命令，对象由 CAS 清扫回收 |
-| `GET /volumes/{id}/files?path=` · `/files/stat` · `/files/content` · `/files/archive` | 只读，参数和返回同 §5 的同名接口，路径相对卷根。由 Control Plane 读 head Generation 的 manifest，内容由 Control Plane 经对象存储的内部地址读取并校验 sha256（预签名 URL 签的是给 Node 和客户端的公开地址），不经 Node，不要求有 Sandbox，不推迟任何 Sandbox 的 Idle Stop。卷被持有时看到的是最近一次提交；还没有 Generation 时是空目录；卷已删除时返回 `409`。`files/content` 同样支持 `Range`。没有写接口 |
-| `POST /volumes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion；Control Plane 从 head Generation 取出 `path` 下的条目写成 manifest，不搬数据，不经 Node（`node-protocol.md`）。接受 `Idempotency-Key` |
+| `POST /volumes` · `GET /volumes` · `GET /volumes/{id}` · `DELETE /volumes/{id}` | `{name, mode?}`，`mode` 取 `rw`（默认）或 `ro`，创建后不变；名字在调用方未删除的卷里唯一，字符规则同 Sandbox 名字；接受 `Idempotency-Key`。卷不绑 Node，没有 provisioning，创建即 `ready`。被 Sandbox 持有时删除返回 `409`；删除立即变成 `deleted`，不向 Node 下发命令，对象由 CAS 清扫回收 |
+| `GET /volumes/{id}/files?path=` · `/files/stat` · `/files/content` · `/files/archive` | 只读，参数和返回同 §5 的同名接口，路径相对卷根。由 Control Plane 读 head Generation 的 manifest，内容由 Control Plane 经对象存储的内部地址读取并校验 sha256（预签名 URL 签的是给 Node 和客户端的公开地址），不经 Node，不要求有 Sandbox，不推迟任何 Sandbox 的 Idle Stop。卷被持有时看到的是最近一次提交；还没有 Generation 时是空目录；卷已删除时返回 `409`。`files/content` 同样支持 `Range` |
+| `POST /volumes/{id}/uploads` | `{base_generation_id, entries[], delete[]}` → `201` 上传会话、过期时间和缺失对象的预签名 PUT（带 `x-amz-checksum-sha256`）。24 小时内带同一份清单重复提交即续传：只为仍然缺失的对象重新签发 PUT |
+| `POST /volumes/{id}/uploads/{upload_id}/commit` | 对每个对象做 `HeadObject`（`ChecksumMode`），把 entries/delete 应用到 base manifest，写入新的 `kind=tree` Generation 并推进 head；返回 `{generation_id, size}`。`base_generation_id` 与当前 head 不一致、卷是 `rw` 且正被 Sandbox 持有、或对象缺失时返回 `409` 并列出问题对象 |
+| `GET /volumes/{id}/manifest` | head Generation 的规范化条目 |
+| `POST /volumes/{id}/files/downloads` | `{sha256[], filename?}` → 预签名 GET。`sha256` 是对象的摘要：不超过 4 MiB 的文件，或大文件的块。`filename` 只能配一个 sha256，只用于整个是一个对象的文件，是单段名字，对象存储按它返回 `Content-Disposition: attachment`，浏览器存成这个名字而不是 sha256；tar 由 CLI 在本地拼装，Control Plane 不读内容 |
 
-卷用来放数据：它经 FUSE 挂载，写开销是本地盘的 2.5–16 倍，有改动时每 60 秒和停止时提交，Node 丢失时丢掉最近一次提交之后的写入。Git 仓库和构建应放在 Sandbox 自己的文件系统里（`runtime.md` §17），平台不拦。
+卷是唯一的持久数据面。`rw` 卷同一时间只被一个 Sandbox 持有，持有期间可写；`ro` 卷可被任意多个 Sandbox 同时只读挂载，每个挂载在创建和每次 `start` 时钉住当时的 head Generation，运行中不随后续上传变化。`ro` 挂载内写入失败；`rw` 卷被持有时经 API 写入返回 `409`，停止后再写。上传文件按 0644（可执行 0755）、uid/gid 0、mtime 为提交时间写入，大文件按 4 MiB 分块，单文件上限 1 TiB。
 
-字段：`name`、`state`（`ready`、`deleted`）、`held_by`（持有它的 Sandbox，没有时为 `null`）、`committed_at`（head Generation 的提交时间，没有时为 `null`）、`size`（head Generation 的字节数）、`pending_migration`（从 Workspace 迁移来、目录还在原 Node 上没有上传：挂着它的 Sandbox 在那台 Node 上启动并提交之后才有内容，在此之前文件接口看到的是空目录；`runtime.md` §16 的升级迁移）。
+卷经 FUSE 挂载，写开销是本地盘的 2.5–16 倍，有改动时每 60 秒和停止时提交，Node 丢失时丢掉最近一次提交之后的写入。Git 仓库和构建应放在 Sandbox 自己的文件系统里（`runtime.md` §17），平台不拦。
+
+字段：`name`、`mode`（`rw`、`ro`）、`state`（`ready`、`deleted`）、`head_generation_id`、`held_by`（持有它的 Sandbox，没有时为 `null`）、`committed_at`（head Generation 的提交时间，没有时为 `null`）、`size`（head Generation 的字节数）、`pending_migration`（从 Workspace 迁移来、目录还在原 Node 上没有上传：挂着它的 Sandbox 在那台 Node 上启动并提交之后才有内容，在此之前文件接口看到的是空目录；`runtime.md` §16 的升级迁移）。
+
+上传的条目是 `{path, type: file|dir|symlink, size?, sha256?, blocks?, executable?, target?}`：权限只记可执行位，空目录保留，最多 1,000,000 条。超过 4 MiB 的文件带 `blocks`：按 4 MiB 切分后各块的 sha256，按顺序排列，最后一块可以更短。这种文件的 `sha256` 由服务端按 `SHA-256("orrery-blocks-v1\n" ‖ 各块 32 字节原始摘要按序拼接)` 计算，客户端提交时不填。加前缀，是为了不与内容恰好等于这串摘要的小文件撞上。
 
 **Sandbox**
 
@@ -86,7 +92,6 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 | `GET /sandboxes/{id}` | 支持 `?wait_for=` |
 | `GET /sandboxes/{id}/usage` | 复用 Sandbox 归属权限；只返回当前 Node、当前运行代次的最新采样。包含采样时间、新鲜度和不可用项；未知值不是零 |
 | `DELETE /sandboxes/{id}` | 先取消正在跑的 Exec，再删除；它的 Generation 和上次运行它的 Node 上的缓存一并删除（`DropSandboxDisk`），持有的卷随之释放 |
-| `POST /sandboxes/{id}/publish` | `{path, resource}` → `202` 和一个 `pending` 的 ResourceVersion，变成 `ready` 时移动 current 指针，失败时不动（`node-protocol.md`）。`path` 按 §5 解析；Sandbox 必须是 `ready`，否则 `409`；落在卷或 Resource 挂载点下返回 `400`，卷用 `POST /volumes/{id}/publish`。接受 `Idempotency-Key`；Node 不可达返回 `503` |
 | `POST /sandboxes/{id}/commit` | `202`，`commit_pending` 置真；Agent 冻结 Sandbox 取一个时间点，把文件系统和它持有的卷都提交成新的 Generation，两者都成为 head 后 `commit_pending` 变为假（`runtime.md` §16、§17）。用来让写入离开 Node：之后 Node 丢失，也只丢这个时间点之后的写入。Sandbox 必须是 `ready`，否则 `409`；它所在 Node 的 Agent 协议 minor 低于 8（不认识 `CommitSandbox`）时也返回 `409`，detail 说明须先升级这台 Node 的 Agent，`commit_requested` 不增加（`node-protocol.md`）。请求在已有请求未完成时到达，会在它之后再提交一次，所以 `commit_pending` 变为假时，覆盖了所有已返回 `202` 的请求。接受 `Idempotency-Key` |
 | `POST /sandboxes/{id}/start` · `POST /sandboxes/{id}/stop` | `start` 重新进入 `pending` |
 | `POST /sandboxes/{id}/execs` · `GET /sandboxes/{id}/execs` | 见 §4 |
@@ -98,9 +103,8 @@ REST/OpenAPI 是唯一语义权威。本文锁定资源、路径、错误码和�
 ```
 name?, labels?
 runtime?: container|local       # 默认 container；调用方分不出 runc Node 和 runsc Node
-volumes?: [{volume, path}]        # 最多 16 个，创建后不变；卷 id 或名字；挂载时持有该卷，见下
+volumes?: [{volume, path}]        # 最多 16 个，创建后不变；卷 id 或名字；挂载时按卷的 mode 持有或只读挂载，见下
 snapshot?: SnapshotVersion id 或 Snapshot 名   # 名字解析到 current 版本，先找自己的再找平台的；container 不写就用 `platform_snapshots` 的默认项（`gpu.count > 0` 时用 `default_gpu` 项，没有则退回 `default`），local 没有 Snapshot
-resources?: [{resource, version?, mount?}]   # 创建时解析成具体版本，只读挂载到 /resources/<mount>；mount 是单段名字，默认取 Resource 名
 secrets?: {ENV_NAME: secret_name}
 cpu, memory, gpu?: {count, model?}
 disk?: 非负整数字节                # 单 Sandbox 本地磁盘硬上限；下文定义默认值
@@ -119,8 +123,8 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 
 `volumes`：
 
-- `path` 是绝对路径，规范化后不能是 `/`，不能落在 `/resources`、`/proc`、`/sys`、`/dev`、`/.orrery` 之下，彼此不能互相包含；可以是 `/workspace`，这时卷盖住根文件系统里的 `/workspace`。不合规返回 `400`。
-- 一个卷同一时间只被一个 Sandbox 持有，总是读写：从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时卷被别人持有返回 `409`。没有只读挂载：要共享，就把卷 publish 成 Resource 再挂载。
+- `path` 是绝对路径，规范化后不能是 `/`，不能落在 `/proc`、`/sys`、`/dev`、`/.orrery` 之下，彼此不能互相包含；可以是 `/workspace`，这时卷盖住根文件系统里的 `/workspace`。`/resources/<mount>` 不再是保留路径，迁移出的卷可以挂在那里，但只作为普通卷路径。不合规返回 `400`。
+- 卷的 `mode` 在创建时确定：`rw` 卷同一时间只被一个 Sandbox 持有，总是读写，从进入 `pending` 起，到 `stopped`、`failed` 或删除完成为止（以 `failed/commit_failed` 结束的保持持有，直到删除，`runtime.md` §17）；从 `stopped`/`failed` 删除不重新持有。创建或 `start` 时 `rw` 卷被别人持有返回 `409`。`ro` 卷可被任意多个 Sandbox 同时挂载，挂载只读并钉住创建或 `start` 时的 head Generation。
 - 卷不增加放置约束。卷的写入每 60 秒、停止时和 `POST /sandboxes/{id}/commit` 时提交，Node 丢失时丢掉最近一次提交之后的写入；`fsync` 过的写入能扛住守护进程崩溃和 Node 重启（`runtime.md` §17）。
 
 响应字段另有 `runtime`、`egress`（不写时也回 `{mode: open}`）、`links`（不写时不返回）、`address`（Sandbox 当前的 IPv4 地址，每次 start 都会变，不在运行时为空）、`volumes`、`state`、`cause`、`node_id`（运行中为所在 Node；停止后为上次运行它的 Node，只作放置偏好；那台 Node 淘汰了它的缓存后为 `null`）、`commit_pending`（有 `POST …/commit` 还没完成；Sandbox 停止时，停止时的提交覆盖它，置假；Node 丢失时也置假，同时挂上 `changes_lost`）、`conditions`（`commit_stalled`：提交在重试，停止时 Sandbox 停在 `stopping`，运行中的提交照常运行；`changes_lost`：所在 Node 丢失，最近一次提交之后的改动没了），`pending` 时还有 `queue_position` 和 `blocked_reason`。
@@ -128,8 +132,8 @@ Sandbox 的文件系统属于它自己：根文件系统里写下的一切（装
 `runtime`：
 
 - `container` 只放到 containerd Node 上（runc 和 runsc 都算），`local` 只放到 Local Node 上；重启后仍作为准入约束。Isolation Runtime 不能在请求里选；要全部跑在 gVisor 下，就只注册 runsc Node。
-- `local` 带了 `snapshot` 或 `resources` 时返回 `422 unsupported`。
-- Local 上没有 `/workspace`：cwd 是 Sandbox 工作目录在宿主上的路径，也写在环境变量 `ORRERY_WORKSPACE` 里；Exec 的 `cwd` 相对于这个路径，停止后保留的只有这个目录。卷不挂到 `path`，而是 `ORRERY_VOLUMES` 指向的目录下每个卷名一个子目录。同样没有 `/resources`：`ORRERY_RESOURCES` 指向一个目录，其中每个 `<mount>` 是一个只读的 Resource 版本。
+- `local` 带了 `snapshot` 时返回 `422 unsupported`。
+- Local 上没有 `/workspace`：cwd 是 Sandbox 工作目录在宿主上的路径，也写在环境变量 `ORRERY_WORKSPACE` 里；Exec 的 `cwd` 相对于这个路径，停止后保留的只有这个目录。卷不挂到 `path`，而是 `ORRERY_VOLUMES` 指向的目录下每个卷名一个子目录；只读挂载同样以只读方式出现。
 - Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之间没有隔离（文件、信号、loopback 端口都互通），只给可信的内部用户用。GPU 可见性为 `best_effort` 时也接受。
 
 `egress`：
@@ -192,8 +196,7 @@ Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经
 - 级联在一个事务里完成：
   - 这台 Node 上运行中、`stopping` 和已绑定到这台 Node 的 `pending` 的 Sandbox 变成 `stopped`，cause 为 `node_lost`，挂上 `changes_lost`，释放 Allocation、GPU 和卷的持有；之后 `start` 从各自的 head Generation 在别处启动。已经 `stopped` 的不受影响，它们的数据在 head Generation 里；`deleting` 的直接变成 `deleted`；
   - 未结束的 Exec 以 `node_lost` 结束；
-  - 进行中的构建变成 `failed/node_lost`；
-  - 进行中的 publish：对应的 ResourceVersion 变成 `failed`，cause 为 `node_lost`。
+  - 进行中的构建变成 `failed/node_lost`。
 
 **删除 Node**：
 
@@ -201,22 +204,6 @@ Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经
 - 这一行留作墓碑：写 `deleted_at`，清空 Node Token，删掉它的 `gpus` 行；墓碑不清理。
 - 删除后的 Node 不出现在 `GET /nodes` 和 `/capacity` 里。
 - 还连着的 Agent 收到 `UNAUTHENTICATED`，流被关闭。
-
-**Resource**
-
-| 方法与路径 | 说明 |
-|---|---|
-| `POST /resources` · `GET /resources` · `GET /resources/{id}` · `DELETE /resources/{id}` | |
-| `POST /resources/{id}/uploads` | 请求体是 manifest：不超过 4 MiB 的文件带 `sha256`，更大的文件带 `blocks`（见下）。返回 upload 会话和缺失对象（文件或块）的预签名 PUT（带 `x-amz-checksum-sha256`）。24 小时内带同一份 manifest 重复提交即续传：只为仍然缺失的对象重新签发 PUT |
-| `POST /resources/{id}/versions` | `{upload_id}`：对每个对象（文件或块）做 `HeadObject`（`ChecksumMode`），并按块列表算出大文件的 `sha256`；全部存在且一致就发布 `ready` 的 ResourceVersion 并移动 current 指针，否则 `409` 并列出问题对象 |
-| `GET /resources/{id}/versions` · `GET /resources/{id}/versions/{v}` | |
-| `GET /resources/{id}/versions/{v}/manifest` | 返回规范化的 manifest |
-| `POST /resources/{id}/versions/{v}/downloads` | `{sha256[], filename?}` → 预签名 GET。`sha256` 是对象的摘要：不超过 4 MiB 的文件，或大文件的块。`filename` 只能配一个 sha256，只用于整个是一个对象的文件，是单段名字，对象存储按它返回 `Content-Disposition: attachment`，浏览器存成这个名字而不是 sha256；tar 由 CLI 在本地拼装，Control Plane 不读内容 |
-| `PUT /resources/{id}/current` | `{version}`，可带 `If-Match` |
-
-manifest 的条目是 `{path, type: file|dir|symlink, size?, sha256?, blocks?, executable?, target?}`：权限只记可执行位，空目录保留，最多 1,000,000 条。超过 4 MiB 的文件带 `blocks`：按 4 MiB 切分后各块的 sha256，按顺序排列，最后一块可以更短。这种文件的 `sha256` 由服务端按 `SHA-256("orrery-blocks-v1\n" ‖ 各块 32 字节原始摘要按序拼接)` 计算，客户端提交时不填。加前缀，是为了不与内容恰好等于这串摘要的小文件撞上。之前发布的版本里，大文件没有 `blocks`，`sha256` 是整个文件的摘要。服务端规范化后，规范化 manifest 的 sha256 就是地址。publish 单个文件，得到只含这一个条目的树。
-
-ResourceVersion 的 `state`：`pending → ready | failed`，另有 `unavailable`（对象在对象存储上 404）。对象缺失时上传会再次为它签发 PUT，重新上传同样的内容即修复：之后任何一次发布校验通过该对象，引用它的 `unavailable` 版本复查后回到 `ready`。
 
 **Snapshot**
 
@@ -236,10 +223,10 @@ ResourceVersion 的 `state`：`pending → ready | failed`，另有 `unavailable
 - **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_snapshots` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像。
 - **build**：
   - `dockerfile` 是文本；没有默认构建上下文。
-  - `contexts?: {name: resource[@version]}`，创建时解析为具体版本，作为命名上下文传入。
+  - `contexts?: {name: volume}`，创建时钉住该卷的 head Generation，作为命名上下文只读传入。
   - `base?` 是平台内的 Snapshot 引用（同 Sandbox 的 `snapshot`），以命名上下文 `base` 注入；`FROM` 也可以写外部镜像 `ref:tag` 或 `ref@sha256:…`，tag 由 BuildKit 在构建时解析，provenance 记录解析出的 digest。
   - `secrets?: {id: secret_name}`，Dockerfile 用 `RUN --mount=type=secret,id=<id>` 读取；带 `secrets` 的构建不用缓存。
-  - 构建以 `system` 优先级准入，资源上限和超时见 `defaults.md`，不计入 User Quota；只放到 `snapshot_build` 为 `enforced` 的 Node 上，与 Node 用哪种 Runtime 无关。provenance 记录 BuildKit 实际解析出的 FROM digest 和各 context 的版本地址。执行细节见 `runtime.md` §12。
+  - 构建以 `system` 优先级准入，资源上限和超时见 `defaults.md`，不计入 User Quota；只放到 `snapshot_build` 为 `enforced` 的 Node 上，与 Node 用哪种 Runtime 无关。provenance 记录 BuildKit 实际解析出的 FROM digest 和各 context 钉住的 Generation。执行细节见 `runtime.md` §12。
 
 构建中的 SnapshotVersion 带 `build_exec_id`，构建日志用 `GET /execs/{id}/output` 读。
 
@@ -280,7 +267,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 
 ## 5. 文件
 
-挂在 Sandbox 下，访问它自己的文件系统。路径参数 `path` 相对于 `/workspace`，以 `/` 开头时是根文件系统里的绝对路径（Local 上一律相对 Sandbox 工作目录的宿主路径）。卷和 Resource 的挂载点下不可访问（`400`）：卷用 `/volumes/{id}/files`，Resource 用 manifest 接口。前提条件：Sandbox 必须是 `ready`，否则 `409`；Node 不可达返回 `503`。
+挂在 Sandbox 下，访问它自己的文件系统。路径参数 `path` 相对于 `/workspace`，以 `/` 开头时是根文件系统里的绝对路径（Local 上一律相对 Sandbox 工作目录的宿主路径）。卷的挂载点下不可访问（`400`）：卷用 `/volumes/{id}/files`。前提条件：Sandbox 必须是 `ready`，否则 `409`；Node 不可达返回 `503`。
 
 | 方法与路径 | 说明 |
 |---|---|
@@ -320,7 +307,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 - `tools/list` 的顺序固定，并标为可缓存。
 - 提供 server `instructions`，用一小段话说明典型流程：`sandbox_create` → `exec_run` → `exec_output` → `sandbox_delete`。
 
-**工具清单**（共 24 个，名字都是 snake_case）
+**工具清单**（共 19 个，名字都是 snake_case）
 
 | 工具 | 对应 REST | annotations |
 |---|---|---|
@@ -340,11 +327,6 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 | `file_mkdir` | `POST …/files/mkdir` | idempotent，destructive=false |
 | `file_move` | `POST …/files/move` | destructive |
 | `file_delete` | `DELETE …/files` | idempotent，destructive |
-| `resource_list` | `GET /resources` | readOnly |
-| `resource_versions` | `GET /resources/{id}/versions` | readOnly |
-| `resource_version` | `GET /resources/{id}/versions/{version}` | readOnly |
-| `sandbox_publish` | `POST /sandboxes/{id}/publish`，然后轮询版本 | destructive |
-| `volume_publish` | `POST /volumes/{id}/publish`，然后轮询版本 | destructive |
 | `port_url` | `POST …/ports/{port}/ticket` | readOnly=false，destructive=false |
 
 每个工具都要有：
@@ -377,16 +359,6 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - 上限 1 MiB。
   - UTF-8 内容返回 text content；`image/*` 返回 image content；其它二进制放进 `structuredContent.content_base64`，并标出 `encoding: base64`。
 - `file_write{sandbox_id, path, content, encoding: text|base64}`：上限 1 MiB。
-- `resource_list{limit, cursor}` / `resource_versions{resource_id, limit, cursor}` / `resource_version{resource_id, version}`：
-  - 分别对应 `GET /resources`、`GET /resources/{id}/versions`、`GET /resources/{id}/versions/{version}`，分页参数原样透传。
-  - `resource_version` 是发布后的轮询入口；版本进入 `ready`、`failed` 或 `unavailable` 时立即返回。
-- `sandbox_publish{sandbox_id, path, resource, wait_seconds}` / `volume_publish{volume_id, path, resource, wait_seconds}`：
-  - `resource` 是 Resource 名字；名字不存在时创建 Resource。
-  - `sandbox_publish` 要求 Sandbox 是 `ready`，`path` 相对 `/workspace`，以 `/` 开头时是 Sandbox 根文件系统里的绝对路径。`volume_publish` 的 `path` 相对卷根，发布卷最近一次提交的内容，不经 Node。
-  - 卷和 Resource 的挂载点下的路径返回 `400`。
-  - 两个工具都是写操作：创建版本并移动 current 指针，不幂等。
-  - 调用后最多等 `wait_seconds`（默认 30，上限 300，`0` 立即返回），每 200 ms 轮询 `GET /resources/{id}/versions/{version}`；`ready` / `failed` / `unavailable` 立即返回，仍 `pending` 就返回版本 id，调用方用 `resource_version` 继续轮询。
-  - 返回值是 `client.ResourceVersion`（含 `resource_id`），不额外包一层 `{resource, version}`。
 - 不提供 tar 归档工具，大文件和归档走 CLI。
 - `port_url{sandbox_id, port}`：返回带票据的 URL，交给人在浏览器里打开；在描述里写明票据 1 分钟内有效。
 
@@ -418,12 +390,11 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 |---|---|
 | 登录 `/login?return=` | `GET /oidc/login`，只有「使用 Polaris 登录」 |
 | CLI 授权 `/cli-auth?code=` | `POST /cli-logins/approve`：页面预填 `code`，提示与终端核对，点「授权」才调用；打开或刷新页面不生成任何东西，token 不在页面上出现。不在侧边栏里，只由 `orrery login` 打印的链接进入 |
-| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、disk（留空取部署默认，0 在部署默认不限时表示不限）、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。详情另显示 `GET /sandboxes/{id}/usage` 的采样与新鲜度，并把单沙箱已用/上限和节点剩余空间分开展示。resources、secrets、labels 用 CLI |
+| Sandbox 列表与详情 | `GET /sandboxes`（admin 多一个 owner 下拉，选项来自 `GET /users`，默认自己）；创建、start、stop、删除；`queue_position`、`blocked_reason`、`conditions`。创建表单：name、snapshot（`GET /snapshots`，自己的和平台的）、cpu、memory、disk（留空取部署默认，0 在部署默认不限时表示不限）、gpu 数量与型号（`GET /capacity`）、卷（从 `GET /volumes` 选，可加多个，每个填挂载路径）、idle_stop。详情另显示 `GET /sandboxes/{id}/usage` 的采样与新鲜度，并把单沙箱已用/上限和节点剩余空间分开展示。secrets、labels 用 CLI |
 | Exec | `GET /sandboxes/{id}/execs`、`output?follow=true` 跟随、`POST /execs/{id}/cancel` |
 | 终端 | `POST /sandboxes/{id}/execs` 带 `pty`，argv 默认 `["/bin/sh", "-l"]`，可改；然后 `GET /execs/{id}/pty`。不提供非 PTY 的运行表单 |
-| 文件 | §5 的列目录；单文件上传 `PUT files/content`；下载走同源链接，文件用 `files/content`，目录用 `files/archive`；对当前目录或某个文件、目录「发布为 Resource」：`POST /sandboxes/{id}/publish`（名字不存在时新建 Resource），之后轮询该版本直到 `ready` 或 `failed`。不做浏览器内 tar 上传、删除、移动、mkdir、编辑 |
-| 卷 | 列表与详情：`GET /volumes`、`GET /volumes/{id}`，显示名字、state、持有它的 Sandbox、最近一次提交时间、大小；`POST /volumes` 新建；删除（被持有时禁用并说明原因）。详情页用 §5 同样的浏览组件只读浏览 `GET /volumes/{id}/files`（标明「截至最近一次提交」），下载文件和目录归档，「发布为 Resource」走 `POST /volumes/{id}/publish`，另有「用这个卷新建 Sandbox」 |
-| Resource | 列表、详情、删除；版本列表（state、cause、size、provenance、expires_at），标出 current，`PUT /resources/{id}/current` 切换，服务端的 `conflict` 原样显示；`ready` 版本的文件：`GET .../versions/{v}/manifest` 列出条目，单文件下载用 `POST .../downloads` 带 `filename`（条目路径的最后一段）拿预签名 GET；分块存储的大文件不提供浏览器下载，改为显示对应的 `orrery resource pull` 命令。上传（manifest + 分片 PUT）用 `orrery resource push` |
+| 文件 | §5 的列目录；单文件上传 `PUT files/content`；下载走同源链接，文件用 `files/content`，目录用 `files/archive`。不做浏览器内 tar 上传、删除、移动、mkdir、编辑 |
+| 卷 | 列表与详情：`GET /volumes`、`GET /volumes/{id}`，显示名字、模式、state、持有它的 Sandbox、最近一次提交时间、大小；`POST /volumes` 新建（可选 `rw`/`ro`）；删除（`rw` 被持有时禁用并说明原因）。详情页用 §5 同样的浏览组件只读浏览 `GET /volumes/{id}/files`（标明「截至最近一次提交」），经 `POST /volumes/{id}/uploads` 上传文件和目录并提交，下载文件和目录归档，另有「用这个卷新建 Sandbox」 |
 | 端口 | 详情页输入端口号，`POST /sandboxes/{id}/ports/{port}/ticket` 后打开返回的 URL |
 | Snapshot | 列表、创建、删除；版本：构建（dockerfile、base、secrets）、导入、cancel、删除、设为 current；构建日志。构建的 contexts 用 CLI |
 | Secret | 名字列表、覆盖写入、删除 |
@@ -447,7 +418,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
   - Python ≥ 3.10，唯一依赖是 httpx，模型用 `dataclasses`。
   - 错误类型 `OrreryError(status, code, detail)`。
   - 覆盖范围：Sandbox 生命周期（含 `wait_for`）、Exec（create、wait、按 `after` 跟随输出、cancel）、文件（§5 全部，包括 tar 上传和下载）、Secret。
-  - 不覆盖 Resource 上传、Sandbox 和卷的 publish、端口转发和 PTY。
+  - 不覆盖卷上传、端口转发和 PTY。
 - **发布**：
   - 不发布到 PyPI，用 `pip install "git+…#subdirectory=sdk/python"` 安装。
   - 版本号与仓库 tag 锁步，不维护兼容矩阵。

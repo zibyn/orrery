@@ -102,9 +102,8 @@ export ORRERY_EXEC_LOG_CAP="${ORRERY_EXEC_LOG_CAP:-1048576}"
 export ORRERY_PTY_IDLE_SECONDS="${ORRERY_PTY_IDLE_SECONDS:-10}"
 export ORRERY_ADMISSION_TIMEOUT="${ORRERY_ADMISSION_TIMEOUT:-10s}"
 # The retention scenario (#90) observes a real sweep without waiting for the
-# documented 10-minute cadence and 30-day TTL. Production defaults are
-# untouched; these are e2e-only overrides.
-export ORRERY_RESOURCE_VERSION_TTL="${ORRERY_RESOURCE_VERSION_TTL:-1s}"
+# documented 10-minute cadence. Production defaults are untouched; this is an
+# e2e-only override.
 # Test hook only: production uses the 10-minute constant (defaults.md).
 export ORRERY_TEST_PURGE_INTERVAL="${ORRERY_TEST_PURGE_INTERVAL:-1s}"
 # The Agents inherit it: a running Volume commits every 5s instead of 60s, so
@@ -272,7 +271,6 @@ logs:
   exec_cap: ${ORRERY_EXEC_LOG_CAP}
   exec_retention: 720h
   audit_retention: 0
-  resource_version_ttl: ${ORRERY_RESOURCE_VERSION_TTL}
   cas_grace: 24h
 lifecycle:
   pty_idle_seconds: ${ORRERY_PTY_IDLE_SECONDS}

@@ -85,7 +85,7 @@ stat -c %h /data/run/late`)
 
 // TestVolumeFsyncSurvivesADaemonCrash is #311's scenario (runtime.md §17
 // "元数据日志", "丢失"): a file a Sandbox fsynced on a Volume survives
-// orrery-resourcefs being killed with SIGKILL. The restarted daemon rebuilds
+// orrery-volumefs being killed with SIGKILL. The restarted daemon rebuilds
 // the Volume from its metadata log; the Sandbox, restarted on the same Node,
 // reads the file, and the stop commit puts it in the Volume's file API.
 func TestVolumeFsyncSurvivesADaemonCrash(t *testing.T) {
@@ -109,7 +109,7 @@ head -c 300000 /dev/urandom > /tmp/a && sha256sum /tmp/a | cut -d' ' -f1 > /tmp/
 dd if=/tmp/a of=/data/a conv=fsync status=none
 printf 'unsynced' > /data/b`)
 	want := strings.TrimSpace(execOutput(t, admin, sandbox, "cat /tmp/a.sum"))
-	killResourceFS(t, dataRoot)
+	killVolumeFS(t, dataRoot)
 
 	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sandbox+"/stop", admin, nil); status != http.StatusAccepted {
 		t.Fatalf("stop: %d %s", status, data)

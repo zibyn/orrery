@@ -74,6 +74,12 @@ func New(cfg Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
 	return s
 }
 
+// Migrate applies the schema migrations with this Server's generation store,
+// so the Resource backfill runs before the drop.
+func (s *Server) Migrate(ctx context.Context, dsn, issuer string) error {
+	return Migrate(ctx, s.pool, dsn, issuer, s.generations)
+}
+
 func (s *Server) Serve(ctx context.Context) error {
 	go s.purgeExpired(ctx)
 	go s.reconcile.run(ctx)

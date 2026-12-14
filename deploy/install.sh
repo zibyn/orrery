@@ -679,27 +679,27 @@ WantedBy=multi-user.target
 EOF
 }
 
-# The lazy Resource mount daemon (runtime.md §11). An upgrade
+# The lazy Volume mount daemon (runtime.md §11, §17). An upgrade
 # reloads it: ExecReload starts the new binary with --takeover, which takes
 # every /dev/fuse session over from the running one and makes itself the
 # main process (MAINPID, hence NotifyAccess=all), so no mount breaks. A
 # restart would break every mount; Restart=always only covers a crash, after
 # which the old mounts stay broken until their Sandboxes restart.
-# resourcefs_unit [DATA_ROOT] takes the Agent's --data-root, if it has one,
+# volumefs_unit [DATA_ROOT] takes the Agent's --data-root, if it has one,
 # so both use the same mounts and cache.
-resourcefs_unit() {
+volumefs_unit() {
   local flags=""
   [ -z "${1:-}" ] || flags=" --data-root $1"
   cat <<EOF
 [Unit]
-Description=Orrery Resource mounts (orrery-resourcefs)
+Description=Orrery Volume mounts (orrery-volumefs)
 After=local-fs.target
 
 [Service]
 Type=notify
 NotifyAccess=all
-ExecStart=$NODE_BIN/orrery-agent resourcefs$flags
-ExecReload=$NODE_BIN/orrery-agent resourcefs$flags --takeover
+ExecStart=$NODE_BIN/orrery-agent volumefs$flags
+ExecReload=$NODE_BIN/orrery-agent volumefs$flags --takeover
 Restart=always
 RestartSec=5
 
@@ -710,7 +710,7 @@ EOF
 
 # agent_unit RUNTIME EXEC_START prints orrery-agent.service.
 agent_unit() {
-  local deps="network-online.target orrery-resourcefs.service"
+  local deps="network-online.target orrery-volumefs.service"
   [ "$1" != containerd ] || deps="$deps orrery-containerd.service"
   cat <<EOF
 [Unit]
@@ -939,22 +939,29 @@ node() {
   if write_if_changed "$sd/orrery-buildkitd.service" < <(buildkitd_unit); then restart_bk=1; reload=1; fi
   if grep -qx buildkitd <<<"$changed"; then restart_bk=1; fi
   [ -n "$exec_start" ] || exec_start="$(drop_host_daemons "$bin/orrery-agent" run --runtime "$runtime" "${ca_flag[@]}" "${extra[@]}")"
-  local upgrade_rfs=0
+  local upgrade_vfs=0
   local data_root
   data_root="$(sed -n 's/.* --data-root[= ]\([^ ]*\).*/\1/p' <<<"$exec_start")"
-  if write_if_changed "$sd/orrery-resourcefs.service" < <(resourcefs_unit "$data_root"); then upgrade_rfs=1; reload=1; fi
-  if grep -qx orrery-agent <<<"$changed"; then upgrade_rfs=1; fi
+  # orrery-resourcefs was renamed to orrery-volumefs; its subcommand is gone,
+  # so stop and remove the old unit before the new one starts.
+  if [ -f "$sd/orrery-resourcefs.service" ]; then
+    systemctl disable --quiet --now orrery-resourcefs || true
+    rm -f "$sd/orrery-resourcefs.service"
+    reload=1
+  fi
+  if write_if_changed "$sd/orrery-volumefs.service" < <(volumefs_unit "$data_root"); then upgrade_vfs=1; reload=1; fi
+  if grep -qx orrery-agent <<<"$changed"; then upgrade_vfs=1; fi
   if write_if_changed "$unit" < <(agent_unit "$runtime" "$exec_start"); then reload=1; fi
   [ "$reload" = 0 ] || systemctl daemon-reload
 
-  # Never restart orrery-resourcefs: a running one is reloaded (handed over),
+  # Never restart orrery-volumefs: a running one is reloaded (handed over),
   # a stopped one started; unchanged, start is a no-op.
-  systemctl enable --quiet orrery-resourcefs
-  if [ "$upgrade_rfs" = 1 ]; then
-    systemctl reload-or-restart orrery-resourcefs ||
-      die "orrery-resourcefs did not hand over to the new binary; the running one keeps serving (journalctl -u orrery-resourcefs)"
+  systemctl enable --quiet orrery-volumefs
+  if [ "$upgrade_vfs" = 1 ]; then
+    systemctl reload-or-restart orrery-volumefs ||
+      die "orrery-volumefs did not hand over to the new binary; the running one keeps serving (journalctl -u orrery-volumefs)"
   else
-    systemctl start orrery-resourcefs
+    systemctl start orrery-volumefs
   fi
 
   [ "$runtime" != containerd ] || start_unit orrery-containerd "$restart_ctrd"

@@ -3,12 +3,11 @@ package api
 import (
 	"archive/tar"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -17,8 +16,6 @@ import (
 
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
-	"github.com/zibyn/orrery/internal/objectstore"
-	"github.com/zibyn/orrery/internal/store"
 )
 
 // volumeFileEntry is §5's FileEntry, read from a Generation manifest.
@@ -45,6 +42,29 @@ type volumeTree struct {
 
 // errVolumePath marks a path that escapes the Volume.
 var errVolumePath = errors.New("path must stay inside the Volume")
+
+// cleanLocalPath is raw cleaned, when it is lexically inside its root: no
+// NUL, no ".." segment, not absolute. "" and "." name the root. A path that
+// escapes is refused, never rewritten.
+func cleanLocalPath(raw string) (string, bool) {
+	if strings.ContainsRune(raw, 0) {
+		return "", false
+	}
+	if raw == "" || raw == "." {
+		return ".", true
+	}
+	for _, segment := range strings.Split(raw, "/") {
+		if segment == ".." {
+			return "", false
+		}
+	}
+	// filepath.IsLocal is the same containment rule the Agent's file API
+	// applies; on Linux it shares the slash separator.
+	if !filepath.IsLocal(raw) {
+		return "", false
+	}
+	return path.Clean(raw), true
+}
 
 // volumeLocalPath is a request path relative to the Volume root; a leading
 // "/" names the root too. Paths that escape are refused, never rewritten.
@@ -354,189 +374,4 @@ func (s *Server) handleVolumeArchive(w http.ResponseWriter, r *http.Request, p *
 		}
 	}
 	_ = tw.Close()
-}
-
-// volumeProvenance is `source: volume{id, path, generation_id}` (schema.md);
-// a pending publish keeps its Generation from the purge.
-type volumeProvenance struct {
-	Source string `json:"source"`
-	Volume struct {
-		ID           string  `json:"id"`
-		Path         string  `json:"path"`
-		GenerationID *string `json:"generation_id"`
-	} `json:"volume"`
-}
-
-// handlePublishVolume creates a pending ResourceVersion of a path of the
-// Volume's head Generation (api.md §3). The Control Plane writes its
-// manifest from the Generation; no data moves and no Node is involved.
-func (s *Server) handlePublishVolume(w http.ResponseWriter, r *http.Request, p *principal) {
-	key, ok := idempotencyKey(r)
-	if !ok {
-		writeProblem(w, "invalid_request", "Idempotency-Key is too long")
-		return
-	}
-	v, ok := s.volumeFromPath(w, r, p)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	lookup := func() (store.ResourceVersion, error) {
-		return s.q.GetResourceVersionByVolumePublishIdempotencyKey(ctx, store.GetResourceVersionByVolumePublishIdempotencyKeyParams{
-			PublishVolumeID: &v.ID, PublishIdempotencyKey: key,
-		})
-	}
-	if replayOr(s, w, "look up idempotent publish", key, lookup, func(version store.ResourceVersion) {
-		writeJSON(w, http.StatusAccepted, resourceVersionToDTO(version))
-	}) {
-		return
-	}
-	if v.State == VolumeDeleted {
-		writeProblem(w, "conflict", "the Volume is deleted")
-		return
-	}
-	var request publishRequest
-	if !decodeJSON(w, r, &request) {
-		return
-	}
-	rel, err := volumeLocalPath(request.Path)
-	if err != nil {
-		writeProblem(w, "invalid_request", err.Error())
-		return
-	}
-	if !validDisplayName(request.Resource) {
-		writeProblem(w, "invalid_request", "resource must be a non-empty, trimmed name of at most 255 characters")
-		return
-	}
-	var prov volumeProvenance
-	prov.Source, prov.Volume.ID, prov.Volume.Path = "volume", v.ID.String(), rel
-	if v.HeadGenerationID != nil {
-		head := v.HeadGenerationID.String()
-		prov.Volume.GenerationID = &head
-	}
-	raw, err := json.Marshal(prov)
-	if err != nil {
-		s.internal(w, "encode provenance", err)
-		return
-	}
-	s.createPendingPublish(w, ctx, v.OwnerID, request.Resource, key, lookup, raw,
-		store.CreatePendingResourceVersionParams{PublishVolumeID: &v.ID})
-}
-
-type publishRequest struct {
-	Path     string `json:"path"`
-	Resource string `json:"resource"`
-}
-
-// createPendingPublish resolves (or creates) the owner's Resource and inserts
-// the pending version; params carries the source column.
-func (s *Server) createPendingPublish(w http.ResponseWriter, ctx context.Context, owner uuid.UUID, resourceName string, key *string,
-	lookup func() (store.ResourceVersion, error), provenance json.RawMessage, params store.CreatePendingResourceVersionParams) {
-	resource, err := s.ensureOwnedResource(ctx, owner, resourceName)
-	if err != nil {
-		s.internal(w, "resolve Resource", err)
-		return
-	}
-	versionID, err := uuid.NewV7()
-	if err != nil {
-		s.internal(w, "generate ResourceVersion id", err)
-		return
-	}
-	params.ID, params.ResourceID, params.Provenance, params.PublishIdempotencyKey = versionID, resource.ID, provenance, key
-	version, _, err := createIdempotent(key, lookup, func() (store.ResourceVersion, error) {
-		return s.q.CreatePendingResourceVersion(ctx, params)
-	})
-	if err != nil {
-		s.internal(w, "create pending ResourceVersion", err)
-		return
-	}
-	s.changed(ctx)
-	writeJSON(w, http.StatusAccepted, resourceVersionToDTO(version))
-}
-
-// publishVolumes finishes pending Volume publishes: each becomes ready with
-// a manifest taken from its Generation, or failed when the path is missing
-// or the manifest cannot be built.
-func (s *Server) publishVolumes(ctx context.Context) {
-	if s.generations == nil {
-		return
-	}
-	rows, err := s.q.ListPendingVolumePublishes(ctx, gcBatch)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.log.Warn("list pending Volume publishes", "error", err)
-		}
-		return
-	}
-	for _, row := range rows {
-		m, err := s.volumePublishManifest(ctx, row)
-		if errors.Is(err, manifest.ErrInvalid) {
-			s.log.Warn("Volume publish failed", "version_id", row.ID, "error", err)
-			s.markPublishFailed(ctx, row.ID)
-			continue
-		}
-		if err != nil {
-			s.log.Warn("Volume publish", "version_id", row.ID, "error", err)
-			continue // retried on the next pass
-		}
-		s.finishPublish(ctx, row.ID, row.ResourceID, row.OwnerID, m, true)
-	}
-}
-
-// volumePublishManifest is the Resource manifest of the provenance path in
-// its Generation. Mode, owner, mtime and xattrs are dropped: a Resource keeps
-// only the executable bit. A hard link becomes a copy of its file.
-func (s *Server) volumePublishManifest(ctx context.Context, row store.ListPendingVolumePublishesRow) (manifest.Manifest, error) {
-	var prov volumeProvenance
-	if err := json.Unmarshal(row.Provenance, &prov); err != nil || prov.Source != "volume" {
-		return manifest.Manifest{}, fmt.Errorf("%w: not a Volume provenance", manifest.ErrInvalid)
-	}
-	var head *uuid.UUID
-	if prov.Volume.GenerationID != nil {
-		id, err := uuid.Parse(*prov.Volume.GenerationID)
-		if err != nil {
-			return manifest.Manifest{}, fmt.Errorf("%w: generation_id", manifest.ErrInvalid)
-		}
-		head = &id
-	}
-	tree, err := s.readVolumeTree(ctx, row.OwnerID, head)
-	if errors.Is(err, objectstore.ErrNotFound) {
-		return manifest.Manifest{}, fmt.Errorf("%w: the Generation is gone", manifest.ErrInvalid)
-	}
-	if err != nil {
-		return manifest.Manifest{}, err
-	}
-	base := prov.Volume.Path
-	if _, ok := tree.lookup(base); !ok {
-		return manifest.Manifest{}, fmt.Errorf("%w: %q is not in the Volume", manifest.ErrInvalid, base)
-	}
-	var out manifest.Manifest
-	for p, e := range tree.entries {
-		var relative string
-		switch {
-		case e.Type == generation.TypeFIFO:
-			continue // a Resource has no FIFOs
-		case base == ".":
-			relative = p
-		case p == base:
-			if e.Type == manifest.TypeDir {
-				continue // a directory's own entry is the root
-			}
-			relative = path.Base(p)
-		case strings.HasPrefix(p, base+"/"):
-			relative = strings.TrimPrefix(p, base+"/")
-		default:
-			continue
-		}
-		content := tree.file(e)
-		entry := manifest.Entry{Path: relative, Type: e.Type, Target: e.Target}
-		if e.Type == manifest.TypeFile || e.Type == generation.TypeHardlink {
-			entry = manifest.Entry{
-				Path: relative, Type: manifest.TypeFile, Size: content.Size, SHA256: content.SHA256,
-				Blocks: content.Blocks, Executable: content.Mode&0o111 != 0,
-			}
-		}
-		out.Entries = append(out.Entries, entry)
-	}
-	return manifest.Normalize(out)
 }

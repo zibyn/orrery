@@ -106,10 +106,12 @@ describe('the disk field', () => {
 })
 
 describe('volumeMountProblem', () => {
-  it('accepts absolute, normalized paths, /workspace included', () => {
+  it('accepts absolute, normalized paths, /workspace and /resources included', () => {
     expect(volumeMountProblem('/workspace', [])).toBeUndefined()
     expect(volumeMountProblem('/data/models', ['/workspace'])).toBeUndefined()
     expect(volumeMountProblem('/resourcesx', [])).toBeUndefined()
+    // /resources is an ordinary path now that Resources are gone.
+    expect(volumeMountProblem('/resources/data', [])).toBeUndefined()
   })
 
   it('rejects what the server rejects (api.md §3 volumes)', () => {
@@ -117,7 +119,7 @@ describe('volumeMountProblem', () => {
       expect(volumeMountProblem(path, [])).toBe(m.sandbox_form_volume_path_invalid())
     }
     expect(volumeMountProblem('/', [])).toBe(m.sandbox_form_volume_path_root())
-    for (const dir of ['/resources', '/proc', '/sys', '/dev', '/.orrery']) {
+    for (const dir of ['/proc', '/sys', '/dev', '/.orrery']) {
       expect(volumeMountProblem(`${dir}/x`, [])).toBe(m.sandbox_form_volume_path_reserved({ dir }))
       expect(volumeMountProblem(dir, [])).toBe(m.sandbox_form_volume_path_reserved({ dir }))
     }

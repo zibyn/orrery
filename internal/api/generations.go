@@ -26,11 +26,19 @@ import (
 type generationStore interface {
 	HeadSHA256(ctx context.Context, ownerID, sha256hex string) (string, error)
 	GetGeneration(ctx context.Context, ownerID, id string) ([]byte, error)
+	PutGeneration(ctx context.Context, ownerID, id string, data []byte) error
 	DeleteGeneration(ctx context.Context, ownerID, id string) error
 	// GetObject reads and verifies a CAS object over the internal endpoint;
 	// presigned URLs name the public one, for Nodes and clients.
 	GetObject(ctx context.Context, ownerID, sha256hex string) ([]byte, error)
 	PutManifest(ctx context.Context, ownerID, address string, data []byte) error
+	// GetManifest reads a Generation manifest; the Resource-to-Volume
+	// migration converts it into a Generation.
+	GetManifest(ctx context.Context, ownerID, address string) ([]byte, error)
+	// PresignPutURL and PresignGetURL sign client object uploads and
+	// downloads of a Volume's CAS objects with their checksum.
+	PresignPutURL(ctx context.Context, ownerID, sha256hex string) (string, error)
+	PresignGetURL(ctx context.Context, ownerID, sha256hex string) (string, error)
 }
 
 // SubmitGeneration opens a Generation commit (node-protocol.md "Generation
@@ -388,10 +396,50 @@ func sameGeneration(a, b *uuid.UUID) bool {
 	return *a == *b
 }
 
+// badObject is one object that failed validation; it is the problem's
+// `objects` extension (api.md §3).
+type badObject struct {
+	SHA256 string `json:"sha256"`
+	Reason string `json:"reason"`
+}
+
+// verifyObjects checks every object (whole file or block) with head, the
+// store's checksum-mode HeadObject, and lists those that are missing or hold
+// other bytes.
+func verifyObjects(objects []manifest.FileObject, head func(string) (string, error)) ([]badObject, error) {
+	bad := []badObject{}
+	for _, object := range objects {
+		stored, err := head(object.SHA256)
+		switch {
+		case errors.Is(err, objectstore.ErrNotFound):
+			bad = append(bad, badObject{SHA256: object.SHA256, Reason: "missing"})
+		case err != nil:
+			return nil, err
+		case stored != object.SHA256:
+			bad = append(bad, badObject{SHA256: object.SHA256, Reason: "checksum_mismatch"})
+		}
+	}
+	return bad, nil
+}
+
+// missingObjects is the ManifestAck calculation. It asks the store, not the
+// database, so a resumed commit does not re-upload what already landed. A
+// corrupt blob counts as missing: the Agent repairs it with a verified PUT.
+func missingObjects(objects []manifest.FileObject, head func(string) (string, error)) ([]string, error) {
+	bad, err := verifyObjects(objects, head)
+	if err != nil {
+		return nil, err
+	}
+	missing := make([]string, 0, len(bad))
+	for _, object := range bad {
+		missing = append(missing, object.SHA256)
+	}
+	return missing, nil
+}
+
 // purgeGenerations keeps only heads (schema.md generations): the rest lose
 // their manifest and then their row, and the CAS sweep collects the objects
-// no remaining Generation or version references. Expired uploads go the same
-// way.
+// no remaining Generation references. Expired uploads go the same way.
 func (s *Server) purgeGenerations(ctx context.Context) error {
 	if s.generations == nil {
 		return nil

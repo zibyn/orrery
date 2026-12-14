@@ -88,7 +88,7 @@ func CASKey(ownerID, sha256hex string) string {
 	return "cas/" + ownerID + "/sha256/" + sha256hex
 }
 
-// ManifestKey is where a ResourceVersion manifest is stored.
+// ManifestKey is where a Generation manifest is stored.
 func ManifestKey(ownerID, address string) string {
 	return "manifests/" + ownerID + "/" + address
 }
@@ -202,6 +202,18 @@ func (s *Store) PresignGenerationPutURL(ctx context.Context, ownerID, id string)
 // GetGeneration reads a Generation manifest, or ErrNotFound.
 func (s *Store) GetGeneration(ctx context.Context, ownerID, id string) ([]byte, error) {
 	return s.get(ctx, GenerationKey(ownerID, id))
+}
+
+// PutGeneration stores a Generation manifest the Control Plane committed
+// itself (a Volume upload). Agents upload theirs through a presigned URL.
+func (s *Store) PutGeneration(ctx context.Context, ownerID, id string, data []byte) error {
+	_, err := s.ops.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(GenerationKey(ownerID, id)),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String("application/json"),
+	})
+	return err
 }
 
 // GetObject reads a CAS object over the internal endpoint and rejects bytes

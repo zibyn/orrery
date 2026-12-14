@@ -28,11 +28,6 @@ const (
 	CapDiskCapacityQuota     = "disk_capacity_quota"
 	CapExecSupervisor        = "exec_supervisor"
 	CapArbitraryMounts       = "arbitrary_mounts_privileged_mode"
-	// CapResourceMount is the Runtime's ability to bind-mount Resource version
-	// trees read-only. It is optional: a Sandbox without Resources does not
-	// need it, and the Scheduler filters Nodes that do not enforce it when the
-	// Sandbox has Resources (runtime.md §10-11).
-	CapResourceMount = "resource_mount"
 	// CapSnapshotBuild is the Runtime's ability to run a Snapshot build on the
 	// host build API. It is optional: Local Runtime reports it unsupported and
 	// the Scheduler filters build rows to Nodes that enforce it.

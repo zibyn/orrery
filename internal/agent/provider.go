@@ -77,27 +77,22 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	if err := r.prepareSandboxQuota(ctx, id, cmd); err != nil {
 		return "runtime_create_failed", err
 	}
-	// Versions are mounted before the Runtime starts, so a restart that adopts
-	// a running Runtime also re-takes its hold (runtime.md §11).
-	if cause, err := r.mountResources(ctx, id, cmd.resources); err != nil {
-		return cause, err
-	}
 	// shortcut: a Volume mounted for a Create that then fails stays mounted
 	// until a later mount of it here finds it stale (runtime.md §17), unmount
 	// it on failure if stale mounts pile up on Nodes.
 	if cause, err := r.mountVolumes(ctx, id, cmd.volumes); err != nil {
-		r.releaseResources(context.WithoutCancel(ctx), id)
+		r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
 	if cmd.disk > 0 {
 		if err := r.verifyVolumeProjects(id, cmd.volumes); err != nil {
-			r.releaseResources(context.WithoutCancel(ctx), id)
+			r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 			return "runtime_create_failed", err
 		}
 	}
 	cause, err := r.driver.createSandbox(ctx, cmd)
 	if err != nil {
-		r.releaseResources(context.WithoutCancel(ctx), id)
+		r.releaseVolumeGenerations(context.WithoutCancel(ctx), id)
 		return cause, err
 	}
 	r.startRunningCommits(id, cmd.generation)
@@ -109,7 +104,7 @@ type sandboxReport func(phase nodeproto.SandboxPhase, cause string, retrying boo
 
 // stopSandbox ends the Runtime, commits its filesystem and reports gone only
 // after the commit (runtime.md §16); StopSandbox and a Runtime death both
-// end here. It also releases the Sandbox's Resource versions: StopSandbox is
+// end here. It also releases the Sandbox's read-only Volume Generation mounts: StopSandbox is
 // the last command a Node sees for a stopped or deleted Sandbox, and a
 // restart mounts them again. Callers serialize it per Sandbox.
 func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generation int64, report sandboxReport) error {
@@ -123,7 +118,6 @@ func (r *Runtime) stopSandbox(ctx context.Context, sandboxID uuid.UUID, generati
 	if err := r.driver.stopSandbox(ctx, sandboxID); err != nil {
 		return err
 	}
-	r.releaseResources(ctx, sandboxID)
 	// Volumes first: their holds end with this stop (runtime.md §17).
 	if len(readVolumeRecord(r.dataRoot, sandboxID)) > 0 {
 		report(nodeproto.SandboxPhaseCommitting, "", false)
@@ -200,31 +194,13 @@ func (r *Runtime) startExec(ctx context.Context, cmd *nodev1.StartExec) error {
 	return r.driver.startExec(ctx, cmd)
 }
 
-// probe adds resource_mount, decided on every Provider by a mount and read
-// through orrery-resourcefs (runtime.md §11).
-func (r *Runtime) probe(ctx context.Context) (nodeproto.CapabilityReport, error) {
-	report, err := r.driver.probe(ctx)
-	if err != nil {
-		return report, err
-	}
-	ok := false
-	if r.resourcefs != nil {
-		if err := r.resourcefs.SelfTest(ctx); err != nil {
-			slog.Warn("resourcefs self-check failed", "error", err)
-		} else {
-			ok = true
-		}
-	}
-	return withSelfCheck(report, nodeproto.CapResourceMount, ok), nil
-}
-
 func (r *Runtime) healthy(ctx context.Context) bool {
 	return r.driver.healthy(ctx)
 }
 
 func (r *Runtime) adopt(ctx context.Context, report func(string, int64)) {
 	r.driver.adopt(ctx, report)
-	r.rebuildResourceRefs(ctx)
+	r.rebuildVolumeGenerationRefs(ctx)
 	r.resumeRunningCommits(ctx)
 }
 

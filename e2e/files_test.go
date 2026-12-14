@@ -93,9 +93,9 @@ func TestFilesAPI(t *testing.T) {
 		t.Fatalf("deleted file = %d, want 404", status)
 	}
 
-	// Paths that escape the root filesystem, or lie on a Resource mount, are
-	// rejected, never rewritten; other absolute paths are in the root (api.md §5).
-	for _, p := range []string{"../escape.txt", "/../escape.txt", "/resources/x", "src/../../escape.txt"} {
+	// Paths that escape the root filesystem are rejected, never rewritten;
+	// other absolute paths are in the root (api.md §5).
+	for _, p := range []string{"../escape.txt", "/../escape.txt", "src/../../escape.txt"} {
 		if status := put(p, []byte("x")); status != http.StatusBadRequest {
 			t.Fatalf("upload %q = %d, want 400", p, status)
 		}
@@ -237,7 +237,7 @@ func TestFilesAPI(t *testing.T) {
 
 	// The SDK surfaces escaping paths as 400 invalid_request.
 	var problem *client.Error
-	for _, p := range []string{"../escape.txt", "/../escape.txt", "/resources/x", "src/../../escape.txt"} {
+	for _, p := range []string{"../escape.txt", "/../escape.txt", "src/../../escape.txt"} {
 		err := c.WriteFile(ctx, sandboxID, p, strings.NewReader("x"), 1)
 		if !errors.As(err, &problem) || problem.Status != http.StatusBadRequest || problem.Code != "invalid_request" {
 			t.Fatalf("sdk write %q = %v, want 400 invalid_request", p, err)

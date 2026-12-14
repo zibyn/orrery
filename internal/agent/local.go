@@ -226,8 +226,7 @@ func findSliceDir(root, name string) string {
 
 // localCapabilities is the Local posture in the Runtime Provider contract. Only facts the
 // self-check verified are `enforced`; GPU visibility degrades to best_effort
-// when the DevicePolicy probe was rejected, and Local reports Resource mounts
-// unsupported.
+// when the DevicePolicy probe was rejected.
 func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, devicePolicy bool) nodeproto.CapabilityReport {
 	value := func(ok bool) string {
 		if ok {
@@ -261,13 +260,12 @@ func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, device
 }
 
 // localExecEnv adds the Local-only variables to the common Exec environment:
-// the Sandbox's working directory, the Resource symlink directory and the
-// cards CUDA may see (node-protocol.md, runtime.md §10). A GPU-less Exec
-// still names the variable as empty.
-func localExecEnv(caller map[string]string, basePath, binDir, workdir, resources string, gpus []string) map[string]string {
+// the Sandbox's working directory and the cards CUDA may see
+// (node-protocol.md, runtime.md §10). A GPU-less Exec still names the
+// variable as empty.
+func localExecEnv(caller map[string]string, basePath, binDir, workdir string, gpus []string) map[string]string {
 	env := execEnv(caller, basePath, binDir)
 	env["ORRERY_WORKSPACE"] = workdir
-	env["ORRERY_RESOURCES"] = resources
 	env["CUDA_VISIBLE_DEVICES"] = strings.Join(gpus, ",")
 	return env
 }
@@ -610,7 +608,7 @@ func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) erro
 	if err != nil {
 		return err
 	}
-	env := localExecEnv(cmd.Env, os.Getenv("PATH"), d.binDir, workdir, sandboxResourcesPath(d.r.dataRoot, sandboxID), gpus)
+	env := localExecEnv(cmd.Env, os.Getenv("PATH"), d.binDir, workdir, gpus)
 	env["ORRERY_VOLUMES"] = sandboxVolumesPath(d.r.dataRoot, sandboxID)
 	return d.r.deliverExecSpec(ctx, sandboxID, execID, dir, cmd, env, cwd)
 }
@@ -625,7 +623,7 @@ func (d *localDriver) workdir(id uuid.UUID) string {
 }
 
 // filesystem is the working directory: every path is relative to it, an
-// absolute one included (api.md §5). Volumes and Resources live outside it.
+// absolute one included (api.md §5). Volumes live outside it.
 func (d *localDriver) filesystem(ctx context.Context, id uuid.UUID) (sandboxFS, error) {
 	if active, _, _ := localUnitState(ctx, localPlaceholderService(id)); !active {
 		return sandboxFS{}, errNotRunning

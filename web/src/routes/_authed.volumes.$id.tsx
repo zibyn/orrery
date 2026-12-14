@@ -150,6 +150,11 @@ function VolumeDetailPage() {
               <Detail label={m.sandbox_state()}>
                 <StatusBadge state={current.state} data-testid="volume-state" />
               </Detail>
+              <Detail label={m.volume_mode()}>
+                <span data-testid="volume-mode">
+                  {current.mode === 'ro' ? m.volume_mode_ro() : m.volume_mode_rw()}
+                </span>
+              </Detail>
               <Detail label={m.volume_held_by()}>
                 {current.held_by ? (
                   <Link
@@ -186,7 +191,7 @@ function VolumeDetailPage() {
                 ? m.volume_files_as_of({ time: formatTimestamp(current.committed_at) })
                 : m.volume_files_never()}
           </p>
-          <SandboxFiles source={`/volumes/${id}`} readOnly />
+          <SandboxFiles source={`/volumes/${id}`} baseGenerationId={current.head_generation_id} />
         </div>
       )}
     </div>

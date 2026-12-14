@@ -10,7 +10,7 @@
 | 判定 Unreachable | 30 秒 | 常量 | 心跳间隔的 2 倍 |
 | Enrollment Packet 有效期 | 1 小时 | 部署 | 对应 GitHub runner 注册令牌的有效期；Coder 和 Daytona 只有长期 key，相当于我们的 Node Token |
 | purge 周期 | 10 分钟 | 常量 | — |
-| 磁盘水位 | 剩余低于 10% | Node | 低于水位就不接新分配，开始按 LRU 淘汰 Resource 缓存、卷的块缓存、已等于 head 的停止 Sandbox 缓存差异、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像和 BuildKit 缓存（`runtime.md` §11、§16）；对应 kubelet 的 `nodefs.available<10%` |
+| 磁盘水位 | 剩余低于 10% | Node | 低于水位就不接新分配，开始按 LRU 淘汰卷的块缓存、已等于 head 的停止 Sandbox 缓存差异、Agent 的 containerd namespace 里未被本 Node 上任何 Sandbox（含 stopped）引用的镜像和 BuildKit 缓存（`runtime.md` §11、§16）；对应 kubelet 的 `nodefs.available<10%` |
 | 宿主预留 | 1 CPU + 2 GiB | Node | 从总量里扣掉，不参与分配 |
 | 每 GPU 份额 | 可分配量 × 3/4 ÷ 卡数 | Node | CPU 和内存各算一份；剩下的 1/4 给无 GPU 的 Sandbox |
 | containerd socket | `/run/orrery/containerd/containerd.sock` | Node | `--containerd`，Agent 私有的 containerd（`runtime.md` §9）；改它只用于开发和测试 |
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | 准入期限 | 1 小时 | 部署 | 到期后以 `failed/admission_timeout` 结束 |
 | Idle Stop | 900 秒 | 部署给默认值，请求可覆盖 | `idle_stop`，`0` 表示关闭；与 Daytona 一致 |
-| Resource manifest 读取重试 | 5 次，间隔 1、2、4、8、16 秒 | 常量 | 用尽后 Sandbox 以 `failed/resource_fetch_failed` 结束 |
+| 卷 manifest 读取重试 | 5 次，间隔 1、2、4、8、16 秒 | 常量 | 用尽后 Sandbox 以 `failed/volume_fetch_failed` 结束 |
 | Generation 提交重试 | 间隔从 1 秒起翻倍，封顶 5 分钟，直到成功 | 常量 | 第 3 次失败起挂上 `commit_stalled`；Sandbox 停在 `stopping` |
 | 卷的提交间隔 | 60 秒 | 常量 | 有未提交的写入才提交；Sandbox 停止时和 `POST …/commit` 时另提交一次 |
 | Sandbox 文件系统运行中提交间隔 | 5 分钟 | 常量 | stat 表没有变化就跳过，不冻结；有变化时一次冻结最多约 1 秒（30k 个文件），平时几十毫秒（`runtime.md` §16，`docs/research/running-commit-freeze-spike.md`） |
@@ -56,12 +56,11 @@
 |---|---|---|---|
 | Execution Log 保留期 | 30 天 | 部署 | 从 Exec 进入终态起算 |
 | Audit Record 保留期 | 0（永久） | 部署 | 与 Coder 一致 |
-| 非 current、无引用的 ResourceVersion | 30 天 | 部署 | |
 | CAS 对象与未完成上传的 GC 宽限 | 24 小时 | 部署 | 必须长于预签名 URL 的有效期 |
 | 预签名 URL 有效期 | 1 小时 | 常量 | 上传和 Node 拉取都用它 |
 | 单文件上传上限 | 1 TiB | 常量 | 1 TiB 是 262,144 块，条目约 17 MB，在 manifest 大小限制以内 |
 | 块大小 | 4 MiB | 常量 | 不超过它的文件整个是一个对象 |
-| Resource 顺序读预取 | 4 块 | 常量 | 单流冷读预取 1 块只有 228 MiB/s，预取 4 块是 585 MiB/s（`docs/research/resource-lazy-read-spike.md`） |
+| 卷顺序读预取 | 4 块 | 常量 | 单流冷读预取 1 块只有 228 MiB/s，预取 4 块是 585 MiB/s（`docs/research/resource-lazy-read-spike.md`） |
 | Node 并发对象下载 | 200 | 常量 | 与 JuiceFS `--max-downloads` 一致 |
 | Node 并发对象上传 | 20 | 常量 | 整台 Node 共用一个上限，发布、Sandbox 和卷的提交共享；周期性提交（卷和 Sandbox 文件系统）最多用其中一半，其余留给停止和显式提交；与 JuiceFS `--max-uploads` 一致 |
 | 单次对象 GET 超时 / 重试 | 60 秒 / 10 次 | 常量 | 与 JuiceFS `--get-timeout`、`--io-retries` 一致；用尽后读取返回 `EIO` |
@@ -135,7 +134,6 @@ Control Plane 的应用配置只有一个文件：`ORRERY_CONFIG_FILE` 指向的
 | `logs.exec_cap` | `16777216`（16 MiB，字节） | `ORRERY_EXEC_LOG_CAP` | Execution Log 上限 |
 | `logs.exec_retention` | `720h` | `ORRERY_EXEC_LOG_RETENTION` | Execution Log 保留期，`0` 表示永久 |
 | `logs.audit_retention` | `0` | `ORRERY_AUDIT_RETENTION` | Audit Record 保留期，`0` 表示永久 |
-| `logs.resource_version_ttl` | `720h` | `ORRERY_RESOURCE_VERSION_TTL` | 非 current、无引用的 ResourceVersion 保留期 |
 | `logs.cas_grace` | `24h` | `ORRERY_CAS_GRACE` | CAS 对象与未完成上传的 GC 宽限 |
 
 带 `_seconds` 的键是整数秒；其余时长使用 Go duration 语法（`1h`、`720h`）。字节数以整数表示。

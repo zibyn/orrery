@@ -126,8 +126,6 @@ func (r *reconciler) once(ctx context.Context) {
 			r.commitSandbox(ctx, sb)
 		}
 	}
-	r.publishSandboxes(ctx)
-	r.s.publishVolumes(ctx)
 	r.builds(ctx)
 	r.execs(ctx)
 	r.idle(ctx)
@@ -275,40 +273,40 @@ func (r *reconciler) create(ctx context.Context, sb store.Sandbox) {
 		r.s.log.Warn("reconcile: list sandbox GPUs", "sandbox_id", sb.ID, "error", err)
 		return
 	}
-	mounts, err := r.s.q.ListSandboxResourceMounts(ctx, sb.ID)
-	if err != nil {
-		r.s.log.Warn("reconcile: list sandbox Resource mounts", "sandbox_id", sb.ID, "error", err)
-		return
-	}
-	resources := make([]*nodev1.ResourceMount, 0, len(mounts))
-	for _, mount := range mounts {
-		if mount.Address == nil {
-			// A version without a manifest cannot be mounted; creation already
-			// rejects non-ready versions, so this is defensive.
-			continue
-		}
-		resources = append(resources, &nodev1.ResourceMount{Address: *mount.Address, Mount: mount.Mount})
-	}
 	volumes, err := r.s.q.ListSandboxVolumeMounts(ctx, sb.ID)
 	if err != nil {
 		r.s.log.Warn("reconcile: list sandbox Volumes", "sandbox_id", sb.ID, "error", err)
 		return
 	}
 	id := commandID("create-sandbox", sb.ID, sb.Generation)
-	cmd := createSandboxCommand(id, sb, gpus, resources)
-	for _, v := range volumes {
-		mount := &nodev1.VolumeMount{VolumeId: v.VolumeID.String(), Path: v.Path, Name: v.Name}
-		if v.HeadGenerationID != nil {
-			mount.HeadGenerationId = v.HeadGenerationID.String()
-		}
-		cmd.Volumes = append(cmd.Volumes, mount)
-	}
+	cmd := createSandboxCommand(id, sb, gpus)
+	cmd.Volumes = sandboxVolumeMounts(volumes)
 	r.send(ctx, sb.NodeID, id, &nodev1.ControlMessage{Message: &nodev1.ControlMessage_CreateSandbox{CreateSandbox: cmd}})
+}
+
+// sandboxVolumeMounts is a Sandbox's Volumes as CreateSandbox sends them: a
+// read-only mount names the Generation pinned at create or start; a read-write
+// mount names the current head, so a re-sent Create keeps the mount its own
+// periodic commits advanced.
+func sandboxVolumeMounts(rows []store.ListSandboxVolumeMountsRow) []*nodev1.VolumeMount {
+	out := make([]*nodev1.VolumeMount, 0, len(rows))
+	for _, v := range rows {
+		mount := &nodev1.VolumeMount{VolumeId: v.VolumeID.String(), Path: v.Path, Name: v.Name, Mode: v.Mode}
+		head := v.HeadGenerationID
+		if v.Mode == VolumeModeReadOnly {
+			head = v.GenerationID
+		}
+		if head != nil {
+			mount.HeadGenerationId = head.String()
+		}
+		out = append(out, mount)
+	}
+	return out
 }
 
 // createSandboxCommand is the same on every (re)send of one generation
 // (node-protocol.md).
-func createSandboxCommand(id string, sb store.Sandbox, gpus []string, resources []*nodev1.ResourceMount) *nodev1.CreateSandbox {
+func createSandboxCommand(id string, sb store.Sandbox, gpus []string) *nodev1.CreateSandbox {
 	return &nodev1.CreateSandbox{
 		CommandId:   id,
 		SandboxId:   sb.ID.String(),
@@ -316,7 +314,6 @@ func createSandboxCommand(id string, sb store.Sandbox, gpus []string, resources 
 		ImageDigest: sb.SnapshotDigest,
 		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk},
 		GpuUuids:    gpus,
-		Resources:   resources,
 		Egress:      &nodev1.EgressMode{Mode: sandboxEgressValue(sb.EgressMode), Allow: sb.EgressAllow},
 		LinkTarget:  len(sb.LinksFrom) > 0,
 		Restore:     restoreOf(sb.HeadGenerationID),
@@ -446,37 +443,6 @@ func (r *reconciler) execsDrained(ctx context.Context, sandboxID uuid.UUID) bool
 		return false
 	}
 	return active == 0
-}
-
-// publishSandboxes derives PublishSandbox for every pending Sandbox publish
-// and sends it to the Sandbox's Node. nodeHub clears its dedupe memory on
-// reconnect, so an Agent restart redelivers the command and the walk
-// converges (publish-agent-restart).
-func (r *reconciler) publishSandboxes(ctx context.Context) {
-	rows, err := r.s.q.ListPendingSandboxPublishes(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			r.s.log.Warn("reconcile: list pending Sandbox publishes", "error", err)
-		}
-		return
-	}
-	for _, row := range rows {
-		publishPath, ok := parseSandboxProvenance(row.Provenance)
-		if row.NodeID == nil || row.PublishSandboxID == nil || !ok {
-			continue
-		}
-		id := publishSandboxCommandID(row.ID)
-		r.send(ctx, row.NodeID, id, &nodev1.ControlMessage{
-			Message: &nodev1.ControlMessage_PublishSandbox{
-				PublishSandbox: &nodev1.PublishSandbox{
-					CommandId: id,
-					VersionId: row.ID.String(),
-					SandboxId: row.PublishSandboxID.String(),
-					Path:      publishPath,
-				},
-			},
-		})
-	}
 }
 
 // idleExpired reports whether a ready Sandbox has been idle long enough to

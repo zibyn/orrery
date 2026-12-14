@@ -48,17 +48,16 @@ func TestSandboxListOwner(t *testing.T) {
 }
 
 // api.md §3: runtime is `container` (the default) or `local`; anything else is
-// invalid. Local has no Snapshot and no Resources.
+// invalid. Local has no Snapshot.
 func TestSandboxRuntimeRequest(t *testing.T) {
 	str := func(v string) *string { return &v }
 	tests := []struct {
-		name      string
-		raw       *string
-		runtime   string
-		code      string
-		snapshot  *string
-		resources bool
-		wantCode  string
+		name     string
+		raw      *string
+		runtime  string
+		code     string
+		snapshot *string
+		wantCode string
 	}{
 		{name: "omitted defaults to container", raw: nil, runtime: "container"},
 		{name: "empty defaults to container", raw: str(""), runtime: "container"},
@@ -67,8 +66,7 @@ func TestSandboxRuntimeRequest(t *testing.T) {
 		{name: "unknown", raw: str("podman"), code: "invalid_request"},
 		{name: "local with a Snapshot", raw: str("local"), code: "unsupported", snapshot: str("default")},
 		{name: "local with an empty Snapshot is fine", raw: str("local"), runtime: "local", snapshot: str("")},
-		{name: "local with Resources", raw: str("local"), code: "unsupported", resources: true},
-		{name: "container with a Snapshot and Resources", raw: str("container"), runtime: "container", snapshot: str("default"), resources: true},
+		{name: "container with a Snapshot", raw: str("container"), runtime: "container", snapshot: str("default")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,9 +75,6 @@ func TestSandboxRuntimeRequest(t *testing.T) {
 				snapshot = tt.snapshot
 			}
 			req := createSandboxRequest{Runtime: tt.raw, Snapshot: snapshot}
-			if tt.resources {
-				req.Resources = []sandboxResourceRequest{{Resource: "r"}}
-			}
 			got, code, _ := sandboxRuntime(req)
 			if tt.code != "" {
 				if code != tt.code {

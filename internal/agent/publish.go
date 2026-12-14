@@ -2,13 +2,11 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 
-	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
@@ -16,7 +14,7 @@ import (
 	"github.com/zibyn/orrery/internal/manifest"
 )
 
-// publishChunkEntries bounds one SubmitManifest message (well under gRPC's
+// publishChunkEntries bounds one SubmitGeneration message (well under gRPC's
 // default 4 MiB frame limit).
 const publishChunkEntries = 500
 
@@ -90,100 +88,6 @@ var publishHTTP = &http.Client{Transport: func() http.RoundTripper {
 	t.MaxIdleConnsPerHost = castransfer.MaxUploads
 	return t
 }()}
-
-// publishSandbox publishes a path of a running Sandbox's own filesystem
-// (node-protocol.md "Sandbox publish"). The path is resolved like the file API (api.md §5).
-// The command is redelivered after a reconnect, so every step is repeatable.
-func (r *Runtime) publishSandbox(ctx context.Context, sandboxID uuid.UUID, cmd *nodev1.PublishSandbox) error {
-	sfs, err := r.driver.filesystem(ctx, sandboxID)
-	if err != nil {
-		return err
-	}
-	publishPath, err := sfs.resolve(cmd.GetPath())
-	if err != nil {
-		return err
-	}
-	return r.publishDir(ctx, sfs.dir, cmd.GetVersionId(), publishPath)
-}
-
-// publishDir walks publishPath under dir and publishes it as versionID.
-func (r *Runtime) publishDir(ctx context.Context, dir, versionID, publishPath string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close() //nolint:errcheck // read-only handle
-
-	m, files, err := walkManifest(root, publishPath)
-	if err != nil {
-		return err
-	}
-	missing, err := r.submitManifest(ctx, versionID, m)
-	if err != nil {
-		return err
-	}
-	return r.uploadPublishObjects(ctx, root, missing, files, uploadHigh)
-}
-
-// walkManifest builds the manifest rooted at publishPath inside root.
-// Symlinks are recorded and never followed, empty directories and
-// the executable bit survive, and devices/FIFOs/sockets are rejected
-func walkManifest(root *os.Root, publishPath string) (manifest.Manifest, map[string]manifest.Source, error) {
-	base, err := localPath(publishPath)
-	if err != nil {
-		return manifest.Manifest{}, nil, err
-	}
-	return manifest.Walk(root.FS(), base)
-}
-
-// submitManifest streams the tree and returns the objects the store lacks.
-func (r *Runtime) submitManifest(ctx context.Context, versionID string, m manifest.Manifest) ([]string, error) {
-	if r.client == nil {
-		return nil, errors.New("the Node is not connected")
-	}
-	stream, err := r.client.SubmitManifest(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(m.Entries) == 0 {
-		if err := stream.Send(&nodev1.ManifestChunk{VersionId: versionID}); err != nil {
-			return nil, sendStatus(err, stream.CloseAndRecv)
-		}
-	}
-	for start := 0; start < len(m.Entries); start += publishChunkEntries {
-		end := start + publishChunkEntries
-		if end > len(m.Entries) {
-			end = len(m.Entries)
-		}
-		chunk := &nodev1.ManifestChunk{Entries: make([]*nodev1.ManifestEntry, 0, end-start)}
-		if start == 0 {
-			chunk.VersionId = versionID
-		}
-		for _, entry := range m.Entries[start:end] {
-			converted := &nodev1.ManifestEntry{
-				Path: entry.Path, Type: entry.Type, Sha256: entry.SHA256,
-				Executable: entry.Executable, Target: entry.Target,
-				Blocks: entry.Blocks,
-			}
-			if entry.Blocks != nil {
-				converted.Sha256 = "" // the Control Plane computes it
-			}
-			if entry.Size != nil {
-				size := *entry.Size
-				converted.Size = &size
-			}
-			chunk.Entries = append(chunk.Entries, converted)
-		}
-		if err := stream.Send(chunk); err != nil {
-			return nil, sendStatus(err, stream.CloseAndRecv)
-		}
-	}
-	ack, err := stream.CloseAndRecv()
-	if err != nil {
-		return nil, err
-	}
-	return ack.GetMissingSha256(), nil
-}
 
 // uploadPublishObjects PUTs the missing CAS objects through Presign,
 // castransfer.MaxUploads at a time and through the Node-wide upload gate; the

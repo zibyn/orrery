@@ -395,20 +395,10 @@ func orderPlacementNodes(nodes []placementNode, sb store.Sandbox) {
 // pinned. A GPU Sandbox claims whole cards; their primary key keeps the cards
 // exclusive.
 func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sandbox, pinned *uuid.UUID, nodes []store.Node, now time.Time) (bool, error) {
-	// A Sandbox with Resources can only run where the Runtime can bind-mount
-	// them (runtime.md §10-11). Filtering placement rather than rejecting the
-	// create keeps a mixed fleet working: api.md's Local `422 unsupported` is
-	// the single-Runtime case, and here a fleet with no capable Node ends the
-	// admission request `unsatisfiable` instead.
 	isBuild := sb.Kind == string(SandboxKindBuild)
-	var resourceMounts int64
 	var linkNodes []uuid.UUID
 	if !isBuild {
 		var err error
-		resourceMounts, err = q.CountSandboxResources(ctx, sb.ID)
-		if err != nil {
-			return false, err
-		}
 		if linkNodes, err = linkPeerNodes(ctx, q, sb); err != nil {
 			return false, err
 		}
@@ -436,9 +426,6 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 			// container Sandbox only goes to containerd, a local one only
 			// to a Local Node.
 			if !runtimeMatches(node.Capabilities, sandboxRuntimeValue(sb.Runtime)) {
-				continue
-			}
-			if resourceMounts > 0 && !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapResourceMount) {
 				continue
 			}
 			if !egressPlaceable(sb.EgressMode)(node) {

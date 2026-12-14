@@ -24,7 +24,6 @@ const (
 	Node_ExecOutput_FullMethodName       = "/orrery.node.v1.Node/ExecOutput"
 	Node_Tunnel_FullMethodName           = "/orrery.node.v1.Node/Tunnel"
 	Node_Presign_FullMethodName          = "/orrery.node.v1.Node/Presign"
-	Node_SubmitManifest_FullMethodName   = "/orrery.node.v1.Node/SubmitManifest"
 	Node_SubmitGeneration_FullMethodName = "/orrery.node.v1.Node/SubmitGeneration"
 	Node_CommitGeneration_FullMethodName = "/orrery.node.v1.Node/CommitGeneration"
 )
@@ -49,10 +48,6 @@ type NodeClient interface {
 	// Presign issues object store URLs for this Node (node-protocol.md
 	// "Presign"). It is authenticated by the Node Token.
 	Presign(ctx context.Context, in *PresignRequest, opts ...grpc.CallOption) (*PresignResponse, error)
-	// SubmitManifest streams a Sandbox publish's tree to the Control Plane.
-	// The first chunk carries version_id; the reply lists the objects the Node
-	// still has to upload (node-protocol.md "Sandbox publish").
-	SubmitManifest(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ManifestChunk, ManifestAck], error)
 	// SubmitGeneration streams the changed entries of a Sandbox's filesystem or
 	// a Volume and opens an upload; the reply lists the objects still missing
 	// (node-protocol.md "Generation 提交", Volumes).
@@ -129,22 +124,9 @@ func (c *nodeClient) Presign(ctx context.Context, in *PresignRequest, opts ...gr
 	return out, nil
 }
 
-func (c *nodeClient) SubmitManifest(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ManifestChunk, ManifestAck], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Node_ServiceDesc.Streams[3], Node_SubmitManifest_FullMethodName, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	x := &grpc.GenericClientStream[ManifestChunk, ManifestAck]{ClientStream: stream}
-	return x, nil
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Node_SubmitManifestClient = grpc.ClientStreamingClient[ManifestChunk, ManifestAck]
-
 func (c *nodeClient) SubmitGeneration(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[GenerationChunk, GenerationAck], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Node_ServiceDesc.Streams[4], Node_SubmitGeneration_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Node_ServiceDesc.Streams[3], Node_SubmitGeneration_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -185,10 +167,6 @@ type NodeServer interface {
 	// Presign issues object store URLs for this Node (node-protocol.md
 	// "Presign"). It is authenticated by the Node Token.
 	Presign(context.Context, *PresignRequest) (*PresignResponse, error)
-	// SubmitManifest streams a Sandbox publish's tree to the Control Plane.
-	// The first chunk carries version_id; the reply lists the objects the Node
-	// still has to upload (node-protocol.md "Sandbox publish").
-	SubmitManifest(grpc.ClientStreamingServer[ManifestChunk, ManifestAck]) error
 	// SubmitGeneration streams the changed entries of a Sandbox's filesystem or
 	// a Volume and opens an upload; the reply lists the objects still missing
 	// (node-protocol.md "Generation 提交", Volumes).
@@ -220,9 +198,6 @@ func (UnimplementedNodeServer) Tunnel(grpc.BidiStreamingServer[TunnelFrame, Tunn
 }
 func (UnimplementedNodeServer) Presign(context.Context, *PresignRequest) (*PresignResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Presign not implemented")
-}
-func (UnimplementedNodeServer) SubmitManifest(grpc.ClientStreamingServer[ManifestChunk, ManifestAck]) error {
-	return status.Errorf(codes.Unimplemented, "method SubmitManifest not implemented")
 }
 func (UnimplementedNodeServer) SubmitGeneration(grpc.ClientStreamingServer[GenerationChunk, GenerationAck]) error {
 	return status.Errorf(codes.Unimplemented, "method SubmitGeneration not implemented")
@@ -308,13 +283,6 @@ func _Node_Presign_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Node_SubmitManifest_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(NodeServer).SubmitManifest(&grpc.GenericServerStream[ManifestChunk, ManifestAck]{ServerStream: stream})
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Node_SubmitManifestServer = grpc.ClientStreamingServer[ManifestChunk, ManifestAck]
-
 func _Node_SubmitGeneration_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(NodeServer).SubmitGeneration(&grpc.GenericServerStream[GenerationChunk, GenerationAck]{ServerStream: stream})
 }
@@ -377,11 +345,6 @@ var Node_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Tunnel",
 			Handler:       _Node_Tunnel_Handler,
 			ServerStreams: true,
-			ClientStreams: true,
-		},
-		{
-			StreamName:    "SubmitManifest",
-			Handler:       _Node_SubmitManifest_Handler,
 			ClientStreams: true,
 		},
 		{

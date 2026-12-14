@@ -103,17 +103,27 @@ export type CreateSandboxRequest = {
   // unlimited (api.md §3).
   disk?: number
   gpu?: { count: number; model?: string }
-  volumes?: SandboxVolume[]
+  volumes?: SandboxVolumeRequest[]
   idle_stop?: number
 }
 
 // `volume` is the Volume id in responses; a request may also give its name.
-export type SandboxVolume = { volume: string; path: string }
+export type SandboxVolume = { volume: string; path: string; mode: VolumeMode }
+// A create request names the Volume; its mode comes from the Volume.
+export type SandboxVolumeRequest = { volume: string; path: string }
+
+// A Volume is read-write (one holder) or read-only (many readers).
+export type VolumeMode = 'rw' | 'ro'
 
 export type Volume = {
   id: string
   name: string
   state: 'ready' | 'deleted'
+  // Fixed at creation (api.md §3).
+  mode: VolumeMode
+  // The Generation a new mount pins; null until the first commit. A write
+  // names it as base_generation_id.
+  head_generation_id: string | null
   // The Sandbox holding the Volume, if any (api.md §3).
   held_by: string | null
   // From the head Generation; null until the first commit.
@@ -125,6 +135,17 @@ export type Volume = {
   created_at: string
   deleted_at: string | null
 }
+
+// One object an upload still needs, with its presigned PUT.
+export type UploadPut = { sha256: string; url: string }
+
+export type VolumeUpload = {
+  upload_id: string
+  expires_at: string
+  puts: UploadPut[]
+}
+
+export type VolumeCommit = { generation_id: string; size: number }
 
 export type Snapshot = {
   id: string
@@ -161,30 +182,6 @@ export type SnapshotVersion = {
   // The body this version was created from; absent on older versions.
   request?: CreateSnapshotVersionRequest
   created_at: string | null
-}
-
-export type Resource = {
-  id: string
-  name: string
-  current_version_id: string | null
-  created_at: string
-  deleted_at: string | null
-}
-
-export type ResourceVersionState = 'pending' | 'ready' | 'failed' | 'unavailable'
-
-export type ResourceVersion = {
-  id: string
-  resource_id: string
-  address: string | null
-  size: number
-  state: ResourceVersionState
-  cause: string | null
-  // {source: 'upload'}, {source: 'sandbox', sandbox: {id, path}} or
-  // {source: 'volume', volume: {id, path, generation_id}}.
-  provenance: Record<string, unknown>
-  created_at: string
-  expires_at: string | null
 }
 
 export type ManifestEntry = {

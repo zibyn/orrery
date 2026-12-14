@@ -95,6 +95,19 @@ func TestCreatedTokenEmbedsTokenAndDecodesPlaintext(t *testing.T) {
 	}
 }
 
+// A Sandbox response's Volume mounts carry their mode, so `sandbox get` shows
+// whether a mount is read-only.
+func TestSandboxVolumeDecodesMode(t *testing.T) {
+	var sb Sandbox
+	body := `{"id":"sb1","state":"ready","volumes":[{"volume":"v1","path":"/data","mode":"ro"}]}`
+	if err := json.Unmarshal([]byte(body), &sb); err != nil {
+		t.Fatal(err)
+	}
+	if len(sb.Volumes) != 1 || sb.Volumes[0].Mode != "ro" {
+		t.Fatalf("volumes = %+v, want one ro mount", sb.Volumes)
+	}
+}
+
 func TestGetSandboxQueriesWaitFor(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("wait_for"); got != "ready" {

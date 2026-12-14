@@ -28,18 +28,17 @@ type createSandboxRequest struct {
 	Runtime *string           `json:"runtime"`
 	// Removed by Volumes without an alias period; present only to name
 	// its replacement when a caller still sends it.
-	Removed   json.RawMessage          `json:"workspace"`
-	Volumes   []sandboxVolumeDTO       `json:"volumes"`
-	Snapshot  *string                  `json:"snapshot"`
-	Resources []sandboxResourceRequest `json:"resources"`
-	Secrets   map[string]string        `json:"secrets"`
-	CPU       *float64                 `json:"cpu"`
-	Memory    *int64                   `json:"memory"`
-	Disk      *int64                   `json:"disk"`
-	GPU       *sandboxGPURequest       `json:"gpu"`
-	IdleStop  *int32                   `json:"idle_stop"`
-	Egress    *sandboxEgress           `json:"egress"`
-	Links     *sandboxLinks            `json:"links"`
+	Removed  json.RawMessage    `json:"workspace"`
+	Volumes  []sandboxVolumeDTO `json:"volumes"`
+	Snapshot *string            `json:"snapshot"`
+	Secrets  map[string]string  `json:"secrets"`
+	CPU      *float64           `json:"cpu"`
+	Memory   *int64             `json:"memory"`
+	Disk     *int64             `json:"disk"`
+	GPU      *sandboxGPURequest `json:"gpu"`
+	IdleStop *int32             `json:"idle_stop"`
+	Egress   *sandboxEgress     `json:"egress"`
+	Links    *sandboxLinks      `json:"links"`
 }
 
 // sandboxLinks is the Sandbox's Links as the target, as requested
@@ -146,8 +145,8 @@ func sandboxEgressMode(req createSandboxRequest, runtime string) (mode string, a
 }
 
 // sandboxRuntime resolves the requested Runtime. `container` is the
-// default and the only choice that accepts a Snapshot or Resources; `local`
-// has neither, so naming one is `unsupported` (api.md §3).
+// default and the only choice that accepts a Snapshot; `local` has none, so
+// naming one is `unsupported` (api.md §3).
 func sandboxRuntime(req createSandboxRequest) (runtime, code, detail string) {
 	runtime = "container"
 	if req.Runtime != nil && *req.Runtime != "" {
@@ -159,9 +158,6 @@ func sandboxRuntime(req createSandboxRequest) (runtime, code, detail string) {
 	case "local":
 		if req.Snapshot != nil && *req.Snapshot != "" {
 			return "", "unsupported", "runtime: local has no Snapshot"
-		}
-		if len(req.Resources) > 0 {
-			return "", "unsupported", "runtime: local has no Resources"
 		}
 		return runtime, "", ""
 	default:
@@ -194,15 +190,6 @@ func egressPlaceable(mode string) func(store.Node) bool {
 		return sandboxEgressValue(mode) == nodeproto.EgressOpen ||
 			nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapEgressPolicy)
 	}
-}
-
-// sandboxResourceRequest pins one Resource version at create time (api.md §3).
-// Version is a ResourceVersion id; omitted means the Resource's current
-// version. Mount defaults to the Resource name and must be one path segment.
-type sandboxResourceRequest struct {
-	Resource string  `json:"resource"`
-	Version  *string `json:"version"`
-	Mount    *string `json:"mount"`
 }
 
 type sandboxGPURequest struct {
@@ -423,12 +410,8 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		writeProblem(w, "quota_exceeded", problem)
 		return
 	}
-	// Resources resolve to concrete versions now; the rows pin them for the
+	// Volumes resolve to concrete mounts now; the rows pin them for the
 	// Sandbox's whole life, restarts included (api.md §3, runtime.md §11).
-	resources, ok := s.resolveSandboxResources(w, ctx, q, p.user.ID, req.Resources)
-	if !ok {
-		return
-	}
 	volumes, ok := s.resolveSandboxVolumes(w, ctx, q, p, req.Volumes)
 	if !ok {
 		return
@@ -461,14 +444,6 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	if replayed {
 		writeJSON(w, http.StatusOK, s.sandboxToDTO(ctx, sandbox))
 		return
-	}
-	for _, resource := range resources {
-		if err := q.CreateSandboxResource(ctx, store.CreateSandboxResourceParams{
-			SandboxID: sandbox.ID, ResourceVersionID: resource.ResourceVersionID, Mount: resource.Mount,
-		}); err != nil {
-			s.internal(w, "pin Sandbox Resource", err)
-			return
-		}
 	}
 	// Creation enters pending, so each Volume is held from now on; another
 	// holder fails sandbox_volumes_held.
@@ -513,110 +488,6 @@ func quotaProblem(owner store.User, usage store.CountActiveSandboxResourcesRow, 
 		return fmt.Sprintf("GPU quota is %d", owner.GpuQuota)
 	}
 	return ""
-}
-
-// resolveSandboxResources turns the request's Resource references into the
-// concrete ResourceVersions the Sandbox pins. A missing Resource is 404, a
-// missing or non-ready version is 409, and a malformed or duplicate mount is
-// 400 (issue #86; api.md §2/§3).
-func (s *Server) resolveSandboxResources(w http.ResponseWriter, ctx context.Context, q *store.Queries, ownerID uuid.UUID, refs []sandboxResourceRequest) ([]store.CreateSandboxResourceParams, bool) {
-	if len(refs) == 0 {
-		return nil, true
-	}
-	mounts := make(map[string]struct{}, len(refs))
-	resolved := make([]store.CreateSandboxResourceParams, 0, len(refs))
-	for _, ref := range refs {
-		resource, ok := s.resolveSandboxResource(w, ctx, q, ownerID, ref.Resource)
-		if !ok {
-			return nil, false
-		}
-		version, ok := s.resolveSandboxResourceVersion(w, ctx, q, resource, ref.Version)
-		if !ok {
-			return nil, false
-		}
-		mount := resource.Name
-		if ref.Mount != nil && *ref.Mount != "" {
-			mount = *ref.Mount
-		}
-		if !validMountName(mount) {
-			writeProblem(w, "invalid_request", "mount must be a single non-empty path segment")
-			return nil, false
-		}
-		if _, duplicate := mounts[mount]; duplicate {
-			writeProblem(w, "invalid_request", "mount names must be unique within a Sandbox")
-			return nil, false
-		}
-		mounts[mount] = struct{}{}
-		resolved = append(resolved, store.CreateSandboxResourceParams{
-			ResourceVersionID: version.ID, Mount: mount,
-		})
-	}
-	return resolved, true
-}
-
-// resolveSandboxResource accepts a Resource id or its owner-scoped name.
-func (s *Server) resolveSandboxResource(w http.ResponseWriter, ctx context.Context, q *store.Queries, ownerID uuid.UUID, reference string) (store.Resource, bool) {
-	if reference == "" {
-		writeProblem(w, "invalid_request", "resource is required")
-		return store.Resource{}, false
-	}
-	var resource store.Resource
-	var err error
-	if id, parseErr := uuid.Parse(reference); parseErr == nil {
-		resource, err = q.GetResource(ctx, id)
-	} else {
-		resource, err = q.GetLiveResourceByName(ctx, store.GetLiveResourceByNameParams{OwnerID: ownerID, Name: reference})
-	}
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (resource.OwnerID != ownerID || resource.DeletedAt.Valid)) {
-		writeProblem(w, "not_found", "no such Resource")
-		return store.Resource{}, false
-	}
-	if err != nil {
-		s.internal(w, "get Resource for Sandbox", err)
-		return store.Resource{}, false
-	}
-	return resource, true
-}
-
-// resolveSandboxResourceVersion pins the requested version, or the current
-// one. Only a ready version can be mounted (api.md §2).
-func (s *Server) resolveSandboxResourceVersion(w http.ResponseWriter, ctx context.Context, q *store.Queries, resource store.Resource, reference *string) (store.ResourceVersion, bool) {
-	var versionID uuid.UUID
-	if reference == nil || *reference == "" {
-		if resource.CurrentVersionID == nil {
-			writeProblem(w, "conflict", "the Resource has no current version")
-			return store.ResourceVersion{}, false
-		}
-		versionID = *resource.CurrentVersionID
-	} else {
-		id, err := uuid.Parse(*reference)
-		if err != nil {
-			writeProblem(w, "invalid_request", "version must be a ResourceVersion id")
-			return store.ResourceVersion{}, false
-		}
-		versionID = id
-	}
-	version, err := q.GetResourceVersion(ctx, versionID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && version.ResourceID != resource.ID) {
-		writeProblem(w, "conflict", "the ResourceVersion does not belong to the Resource")
-		return store.ResourceVersion{}, false
-	}
-	if err != nil {
-		s.internal(w, "read ResourceVersion for Sandbox", err)
-		return store.ResourceVersion{}, false
-	}
-	if ResourceVersionState(version.State) != ResourceVersionReady {
-		writeProblem(w, "conflict", "the ResourceVersion is not ready")
-		return store.ResourceVersion{}, false
-	}
-	return version, true
-}
-
-// validMountName keeps the mount a single path segment: no separators, no
-// traversal, no NUL (runtime.md §2).
-func validMountName(mount string) bool {
-	return mount != "" && mount != "." && mount != ".." &&
-		len(mount) <= maxNameLen && !strings.ContainsAny(mount, "/\x00")
 }
 
 // enqueueAdmission opens the admission request that holds the Sandbox's quota
@@ -811,6 +682,12 @@ func (s *Server) handleStartSandbox(w http.ResponseWriter, r *http.Request, p *p
 			return
 		}
 		writeProblem(w, "conflict", problem)
+		return
+	}
+	// Every start pins each mount to the Volume's head as of now; a running
+	// mount does not follow later uploads (runtime.md §17).
+	if err := q.PinSandboxVolumeGenerations(ctx, id); err != nil {
+		s.internal(w, "pin Sandbox Volumes", err)
 		return
 	}
 	// Admission re-acquires the Allocation.

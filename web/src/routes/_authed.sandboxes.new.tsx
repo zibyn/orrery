@@ -334,6 +334,8 @@ function NewSandboxPage() {
                                       {volume.held_by
                                         ? m.new_volume_in_use({ name: volume.name })
                                         : volume.name}
+                                      {' · '}
+                                      {volume.mode === 'ro' ? m.volume_mode_ro() : m.volume_mode_rw()}
                                     </NativeSelectOption>
                                   ))}
                                 </NativeSelect>

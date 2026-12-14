@@ -79,9 +79,10 @@ func TestMigrateDirectoriesToSandboxesAndVolumes(t *testing.T) {
 	fromSandbox := version("ready", ephemeralDir)
 	pending := version("pending", persistent)
 
-	if err := Migrate(ctx, pool, dbDSN, ""); err != nil {
-		t.Fatal(err)
-	}
+	// Stop before the Resource drop (ticket 08): the assertions below read the
+	// ResourceVersion rows 000035 wrote, and the backfill needs the object
+	// store, which this fixture does not seed.
+	migrateDatabase(t, dbDSN, resourceTablesVersion)
 
 	type legacy struct {
 		Node    uuid.UUID

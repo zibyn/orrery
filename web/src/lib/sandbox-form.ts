@@ -3,11 +3,11 @@ import { z } from 'zod'
 import type { CreateSandboxRequest } from '@/api'
 import { m } from '@/paraglide/messages'
 
-// The create form covers exactly the fields api.md §8 lists; resources,
-// secrets and labels stay CLI-only. Inputs hold strings, so the numeric fields
-// coerce. Validation messages resolve in the console's current language.
+// The create form covers exactly the fields api.md §8 lists; Secrets and
+// labels stay CLI-only. Inputs hold strings, so the numeric fields coerce.
+// Validation messages resolve in the console's current language.
 
-const RESERVED_MOUNT_DIRS = ['/resources', '/proc', '/sys', '/dev', '/.orrery']
+const RESERVED_MOUNT_DIRS = ['/proc', '/sys', '/dev', '/.orrery']
 
 function within(path: string, dir: string): boolean {
   return path === dir || path.startsWith(`${dir}/`)

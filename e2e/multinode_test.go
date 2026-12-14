@@ -197,9 +197,9 @@ func sandboxContainerLabel(t *testing.T, sandboxID, key string) string {
 
 // TestRetireNode is #94's "retire-node" scenario (#39). There is no
 // eviction: a running Sandbox's data leaves a Node the way a caller moves data
-// — publish it to a Resource, restore it into a Sandbox on another Node. Only
-// a paused Node with no non-terminal Sandbox can be deleted; the row stays as
-// a tombstone.
+// — mount a Volume, stop the Sandbox so it commits, and mount the Volume in a
+// Sandbox on another Node. Only a paused Node with no non-terminal Sandbox can
+// be deleted; the row stays as a tombstone.
 func TestRetireNode(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)
@@ -218,13 +218,18 @@ func TestRetireNode(t *testing.T) {
 	waitForNodeReady(t, admin, newName)
 	replacement := findNode(t, admin, newName)
 
-	sbOld := getSandbox(t, admin, createReadySandbox(t, admin, fmt.Sprintf("retire-%d", suffix), 128<<20))
+	volumeName := fmt.Sprintf("retire-vol-%d", suffix)
+	createVolume(t, admin, volumeName)
+	sbOld := getSandbox(t, admin, createReadySandboxWith(t, admin, map[string]any{
+		"name": fmt.Sprintf("retire-%d", suffix), "cpu": 0.5, "memory": 128 << 20, "idle_stop": 0,
+		"volumes": []map[string]string{{"volume": volumeName, "path": "/data"}},
+	}))
 	if sbOld.NodeID == nil || *sbOld.NodeID != old.ID {
 		t.Fatalf("Sandbox node_id = %v, want the older Node %s (the other is %s)",
 			sbOld.NodeID, old.ID, replacement.ID)
 	}
 	runExecScript(t, admin, sbOld.ID,
-		"printf 'retire me\\n' > /workspace/data.txt\nchmod -R a+rwX /workspace")
+		"printf 'retire me\\n' > /data/data.txt\nchmod -R a+rwX /data")
 
 	// A stopped Sandbox only prefers its Node and does not block deleting it
 	// it is stopped before the pause, which takes no restarts.
@@ -254,13 +259,12 @@ func TestRetireNode(t *testing.T) {
 	}
 	requireProblemCode(t, data, "conflict")
 
-	// The archive: a paused Node still publishes its running Sandbox.
-	resourceName := fmt.Sprintf("retire-%d", suffix)
-	version := publishSandbox(t, admin, sbOld.ID, ".", resourceName)
-	if version.State != "ready" || version.Address == nil {
-		t.Fatalf("published version = %+v, want a ready version with an address", version)
+	// The archive: a paused Node still commits its running Sandbox's Volume on
+	// stop.
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+sbOld.ID+"/stop", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("stop Sandbox: %d %s", status, data)
 	}
-
+	waitForSandboxState(t, admin, sbOld.ID, "stopped", 3*time.Minute)
 	deleteSandbox(t, admin, sbOld.ID)
 
 	// Restore into a Sandbox on the other Node; the paused Node takes no new
@@ -270,16 +274,12 @@ func TestRetireNode(t *testing.T) {
 		"cpu":       0.5,
 		"memory":    128 << 20,
 		"idle_stop": 0,
-		"resources": []map[string]any{{"resource": resourceName, "version": version.ID, "mount": "archive"}},
+		"volumes":   []map[string]string{{"volume": volumeName, "path": "/data"}},
 	}))
 	if sbNew.NodeID == nil || *sbNew.NodeID != replacement.ID {
 		t.Fatalf("restoring Sandbox node_id = %v, want %s", sbNew.NodeID, replacement.ID)
 	}
-	// cp -a copies the read-only mount's mode onto /workspace; restore write
-	// permission so t.TempDir's cleanup can remove the tree (as the publish
-	// scenario does).
-	runExecScript(t, admin, sbNew.ID,
-		`cp -a /resources/archive/. /workspace/ && chmod -R a+rwX /workspace && test "$(cat /workspace/data.txt)" = "retire me"`)
+	runExecScript(t, admin, sbNew.ID, `test "$(cat /data/data.txt)" = "retire me"`)
 
 	deleteSandbox(t, admin, sbStopped.ID)
 

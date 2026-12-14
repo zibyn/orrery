@@ -284,16 +284,6 @@ func (q *Queries) ClearDeletedVolumeHead(ctx context.Context, headGenerationID *
 	return err
 }
 
-const clearResourceCurrent = `-- name: ClearResourceCurrent :exec
-UPDATE resources SET current_version_id = NULL
-WHERE id = $1 AND deleted_at IS NOT NULL
-`
-
-func (q *Queries) ClearResourceCurrent(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, clearResourceCurrent, id)
-	return err
-}
-
 const clearSnapshotCurrent = `-- name: ClearSnapshotCurrent :exec
 UPDATE snapshots SET current_version_id = NULL
 WHERE id = $1 AND deleted_at IS NOT NULL
@@ -405,51 +395,6 @@ func (q *Queries) CountQueuedAdmissions(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
-const countResourceManifestReferences = `-- name: CountResourceManifestReferences :one
-SELECT count(*)::bigint
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE r.owner_id = $1 AND rv.address = $2 AND rv.id <> $3
-`
-
-type CountResourceManifestReferencesParams struct {
-	OwnerID uuid.UUID
-	Address *string
-	ID      uuid.UUID
-}
-
-// Manifest objects are content-addressed, so two versions (or a current and a
-// non-current one) can share one manifest. The sweep only deletes it when no
-// other version of the owner still names the address.
-func (q *Queries) CountResourceManifestReferences(ctx context.Context, arg CountResourceManifestReferencesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countResourceManifestReferences, arg.OwnerID, arg.Address, arg.ID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const countResourceUploads = `-- name: CountResourceUploads :one
-SELECT count(*)::bigint FROM uploads WHERE resource_id = $1
-`
-
-func (q *Queries) CountResourceUploads(ctx context.Context, resourceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countResourceUploads, resourceID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const countResourceVersions = `-- name: CountResourceVersions :one
-SELECT count(*)::bigint FROM resource_versions WHERE resource_id = $1
-`
-
-func (q *Queries) CountResourceVersions(ctx context.Context, resourceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countResourceVersions, resourceID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const countRunningExecs = `-- name: CountRunningExecs :one
 SELECT count(*) FROM execs
 WHERE sandbox_id = $1 AND finished_at IS NULL AND started_at IS NOT NULL
@@ -462,17 +407,6 @@ func (q *Queries) CountRunningExecs(ctx context.Context, sandboxID uuid.UUID) (i
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const countSandboxResources = `-- name: CountSandboxResources :one
-SELECT count(*)::bigint FROM sandbox_resources WHERE sandbox_id = $1
-`
-
-func (q *Queries) CountSandboxResources(ctx context.Context, sandboxID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countSandboxResources, sandboxID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const countSandboxSnapshotReferences = `-- name: CountSandboxSnapshotReferences :one
@@ -1003,141 +937,6 @@ func (q *Queries) CreateOIDCUser(ctx context.Context, arg CreateOIDCUserParams) 
 	return i, err
 }
 
-const createPendingResourceVersion = `-- name: CreatePendingResourceVersion :one
-INSERT INTO resource_versions (
-    id, resource_id, provenance, state,
-    publish_sandbox_id, publish_volume_id, publish_idempotency_key
-) VALUES ($1, $2, $3, 'pending', $4, $5, $6)
-RETURNING id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id
-`
-
-type CreatePendingResourceVersionParams struct {
-	ID                    uuid.UUID
-	ResourceID            uuid.UUID
-	Provenance            json.RawMessage
-	PublishSandboxID      *uuid.UUID
-	PublishVolumeID       *uuid.UUID
-	PublishIdempotencyKey *string
-}
-
-// CreatePendingResourceVersion is the Sandbox and Volume publish
-// path: the version starts pending, and the Agent (or, for a Volume, the
-// Control Plane) fills in the manifest (node-protocol.md "Sandbox publish").
-// Exactly one of the publish_*_id columns is set.
-func (q *Queries) CreatePendingResourceVersion(ctx context.Context, arg CreatePendingResourceVersionParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, createPendingResourceVersion,
-		arg.ID,
-		arg.ResourceID,
-		arg.Provenance,
-		arg.PublishSandboxID,
-		arg.PublishVolumeID,
-		arg.PublishIdempotencyKey,
-	)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
-}
-
-const createResource = `-- name: CreateResource :one
-
-INSERT INTO resources (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
-RETURNING id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at
-`
-
-type CreateResourceParams struct {
-	ID             uuid.UUID
-	OwnerID        uuid.UUID
-	Name           string
-	IdempotencyKey *string
-}
-
-// Resources
-func (q *Queries) CreateResource(ctx context.Context, arg CreateResourceParams) (Resource, error) {
-	row := q.db.QueryRow(ctx, createResource,
-		arg.ID,
-		arg.OwnerID,
-		arg.Name,
-		arg.IdempotencyKey,
-	)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const createResourceVersion = `-- name: CreateResourceVersion :one
-
-INSERT INTO resource_versions (
-    id, resource_id, address, manifest_key, size, provenance,
-    state, idempotency_key
-) VALUES ($1, $2, $3, $4, $5, $6, 'ready', $7)
-RETURNING id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id
-`
-
-type CreateResourceVersionParams struct {
-	ID             uuid.UUID
-	ResourceID     uuid.UUID
-	Address        *string
-	ManifestKey    *string
-	Size           int64
-	Provenance     json.RawMessage
-	IdempotencyKey *string
-}
-
-// Resource versions
-func (q *Queries) CreateResourceVersion(ctx context.Context, arg CreateResourceVersionParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, createResourceVersion,
-		arg.ID,
-		arg.ResourceID,
-		arg.Address,
-		arg.ManifestKey,
-		arg.Size,
-		arg.Provenance,
-		arg.IdempotencyKey,
-	)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
-}
-
 const createSandbox = `-- name: CreateSandbox :one
 
 INSERT INTO sandboxes (
@@ -1234,42 +1033,32 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 	return i, err
 }
 
-const createSandboxResource = `-- name: CreateSandboxResource :exec
-INSERT INTO sandbox_resources (sandbox_id, resource_version_id, mount)
-VALUES ($1, $2, $3)
-`
-
-type CreateSandboxResourceParams struct {
-	SandboxID         uuid.UUID
-	ResourceVersionID uuid.UUID
-	Mount             string
-}
-
-// Sandbox Resource mounts: versions pinned at create time. The Reconciler
-// sends the address on every create, so a restarted Sandbox mounts what it was
-// created with (runtime.md §11).
-func (q *Queries) CreateSandboxResource(ctx context.Context, arg CreateSandboxResourceParams) error {
-	_, err := q.db.Exec(ctx, createSandboxResource, arg.SandboxID, arg.ResourceVersionID, arg.Mount)
-	return err
-}
-
 const createSandboxVolume = `-- name: CreateSandboxVolume :exec
-INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held)
-VALUES ($1, $2, $3, true)
+INSERT INTO sandbox_volumes (sandbox_id, volume_id, path, held, mode, generation_id)
+VALUES ($1, $2, $3, $4 = 'rw', $4, $5)
 `
 
 type CreateSandboxVolumeParams struct {
-	SandboxID uuid.UUID
-	VolumeID  uuid.UUID
-	Path      string
+	SandboxID    uuid.UUID
+	VolumeID     uuid.UUID
+	Path         string
+	Mode         string
+	GenerationID *uuid.UUID
 }
 
 func (q *Queries) CreateSandboxVolume(ctx context.Context, arg CreateSandboxVolumeParams) error {
-	_, err := q.db.Exec(ctx, createSandboxVolume, arg.SandboxID, arg.VolumeID, arg.Path)
+	_, err := q.db.Exec(ctx, createSandboxVolume,
+		arg.SandboxID,
+		arg.VolumeID,
+		arg.Path,
+		arg.Mode,
+		arg.GenerationID,
+	)
 	return err
 }
 
 const createSnapshot = `-- name: CreateSnapshot :one
+
 
 INSERT INTO snapshots (id, owner_id, name, idempotency_key)
 VALUES ($1, $2, $3, $4)
@@ -1283,6 +1072,11 @@ type CreateSnapshotParams struct {
 	IdempotencyKey *string
 }
 
+// Presign authorization (node-protocol.md "Presign")
+//
+// Only objects and manifests of a Generation mounted by a Sandbox allocated
+// to this Node may be signed for GET. CAS keys are owner-scoped, so the
+// caller needs the owner.
 // M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
 func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error) {
 	row := q.db.QueryRow(ctx, createSnapshot,
@@ -1414,53 +1208,18 @@ func (q *Queries) CreateToken(ctx context.Context, arg CreateTokenParams) (ApiTo
 	return i, err
 }
 
-const createUpload = `-- name: CreateUpload :one
-
-INSERT INTO uploads (id, resource_id, address, manifest, expires_at)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, resource_id, address, manifest, expires_at, created_at
-`
-
-type CreateUploadParams struct {
-	ID         uuid.UUID
-	ResourceID uuid.UUID
-	Address    string
-	Manifest   json.RawMessage
-	ExpiresAt  pgtype.Timestamptz
-}
-
-// Upload sessions
-func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upload, error) {
-	row := q.db.QueryRow(ctx, createUpload,
-		arg.ID,
-		arg.ResourceID,
-		arg.Address,
-		arg.Manifest,
-		arg.ExpiresAt,
-	)
-	var i Upload
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.Manifest,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const createVolume = `-- name: CreateVolume :one
 
-INSERT INTO volumes (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
-RETURNING id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at
+INSERT INTO volumes (id, owner_id, name, mode, idempotency_key)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode
 `
 
 type CreateVolumeParams struct {
 	ID             uuid.UUID
 	OwnerID        uuid.UUID
 	Name           string
+	Mode           string
 	IdempotencyKey *string
 }
 
@@ -1470,6 +1229,7 @@ func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Vol
 		arg.ID,
 		arg.OwnerID,
 		arg.Name,
+		arg.Mode,
 		arg.IdempotencyKey,
 	)
 	var i Volume
@@ -1483,8 +1243,41 @@ func (q *Queries) CreateVolume(ctx context.Context, arg CreateVolumeParams) (Vol
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
+}
+
+const createVolumeUpload = `-- name: CreateVolumeUpload :exec
+
+INSERT INTO volume_uploads (id, owner_id, volume_id, base_generation_id, address, manifest, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type CreateVolumeUploadParams struct {
+	ID               uuid.UUID
+	OwnerID          uuid.UUID
+	VolumeID         uuid.UUID
+	BaseGenerationID *uuid.UUID
+	Address          string
+	Manifest         json.RawMessage
+	ExpiresAt        pgtype.Timestamptz
+}
+
+// Volume upload sessions (Volumes, api.md §3 "Volume"). A session holds the
+// requested entries and deletes until commit merges them onto
+// base_generation_id.
+func (q *Queries) CreateVolumeUpload(ctx context.Context, arg CreateVolumeUploadParams) error {
+	_, err := q.db.Exec(ctx, createVolumeUpload,
+		arg.ID,
+		arg.OwnerID,
+		arg.VolumeID,
+		arg.BaseGenerationID,
+		arg.Address,
+		arg.Manifest,
+		arg.ExpiresAt,
+	)
+	return err
 }
 
 const deleteAllocation = `-- name: DeleteAllocation :exec
@@ -1522,33 +1315,6 @@ func (q *Queries) DeleteCASObject(ctx context.Context, arg DeleteCASObjectParams
 	return err
 }
 
-const deleteDeletedResource = `-- name: DeleteDeletedResource :exec
-DELETE FROM resources
-WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL
-`
-
-func (q *Queries) DeleteDeletedResource(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteDeletedResource, id)
-	return err
-}
-
-const deleteDeletedSandboxResources = `-- name: DeleteDeletedSandboxResources :execrows
-DELETE FROM sandbox_resources sr
-USING sandboxes sb
-WHERE sb.id = sr.sandbox_id AND sb.state = 'deleted'
-`
-
-// A deleted Sandbox no longer retains versions, but its sandbox_resources
-// rows outlive it (the row is kept for API idempotency). The sweep releases
-// those references before the version/FK checks run.
-func (q *Queries) DeleteDeletedSandboxResources(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteDeletedSandboxResources)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteDeletedSnapshot = `-- name: DeleteDeletedSnapshot :exec
 DELETE FROM snapshots
 WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL
@@ -1559,12 +1325,12 @@ func (q *Queries) DeleteDeletedSnapshot(ctx context.Context, id uuid.UUID) error
 	return err
 }
 
-const deleteExpiredUploads = `-- name: DeleteExpiredUploads :execrows
-DELETE FROM uploads WHERE expires_at <= now()
+const deleteExpiredVolumeUploads = `-- name: DeleteExpiredVolumeUploads :execrows
+DELETE FROM volume_uploads WHERE expires_at <= now()
 `
 
-func (q *Queries) DeleteExpiredUploads(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredUploads)
+func (q *Queries) DeleteExpiredVolumeUploads(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVolumeUploads)
 	if err != nil {
 		return 0, err
 	}
@@ -1598,6 +1364,11 @@ DELETE FROM generations g
 WHERE g.id = $1
   AND NOT EXISTS (SELECT 1 FROM sandboxes s WHERE s.head_generation_id = g.id)
   AND NOT EXISTS (SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
+  )
 `
 
 func (q *Queries) DeleteGarbageGeneration(ctx context.Context, id uuid.UUID) error {
@@ -1634,24 +1405,6 @@ func (q *Queries) DeleteNodeLegacyDirs(ctx context.Context, nodeID uuid.UUID) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const deleteResourceVersion = `-- name: DeleteResourceVersion :exec
-DELETE FROM resource_versions WHERE id = $1
-`
-
-func (q *Queries) DeleteResourceVersion(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteResourceVersion, id)
-	return err
-}
-
-const deleteResourceVersionObjects = `-- name: DeleteResourceVersionObjects :exec
-DELETE FROM resource_version_objects WHERE version_id = $1
-`
-
-func (q *Queries) DeleteResourceVersionObjects(ctx context.Context, versionID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteResourceVersionObjects, versionID)
-	return err
 }
 
 const deleteSandbox = `-- name: DeleteSandbox :one
@@ -1820,15 +1573,6 @@ func (q *Queries) DeleteToken(ctx context.Context, arg DeleteTokenParams) (int64
 	return result.RowsAffected(), nil
 }
 
-const deleteUpload = `-- name: DeleteUpload :exec
-DELETE FROM uploads WHERE id = $1
-`
-
-func (q *Queries) DeleteUpload(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteUpload, id)
-	return err
-}
-
 const deleteUserSessions = `-- name: DeleteUserSessions :execrows
 DELETE FROM api_tokens WHERE user_id = $1 AND kind = 'session'
 `
@@ -1847,6 +1591,15 @@ DELETE FROM legacy_dirs WHERE volume_id = $1
 
 func (q *Queries) DeleteVolumeLegacyDir(ctx context.Context, volumeID *uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteVolumeLegacyDir, volumeID)
+	return err
+}
+
+const deleteVolumeUpload = `-- name: DeleteVolumeUpload :exec
+DELETE FROM volume_uploads WHERE id = $1
+`
+
+func (q *Queries) DeleteVolumeUpload(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteVolumeUpload, id)
 	return err
 }
 
@@ -1919,21 +1672,6 @@ func (q *Queries) FailPendingSandbox(ctx context.Context, arg FailPendingSandbox
 	return result.RowsAffected(), nil
 }
 
-const failPublishesOnNodeLost = `-- name: FailPublishesOnNodeLost :execrows
-UPDATE resource_versions
-SET state = 'failed', cause = 'node_lost'
-WHERE state = 'pending'
-  AND publish_sandbox_id IN (SELECT sb.id FROM sandboxes sb WHERE sb.node_id = $1)
-`
-
-func (q *Queries) FailPublishesOnNodeLost(ctx context.Context, nodeID *uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, failPublishesOnNodeLost, nodeID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const findGenerationUploadObjectOwner = `-- name: FindGenerationUploadObjectOwner :one
 
 SELECT u.owner_id FROM generation_uploads u
@@ -1986,6 +1724,12 @@ JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 JOIN generation_objects go ON go.generation_id = v.head_generation_id
 WHERE s.node_id = $1 AND go.sha256 = $2
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+JOIN generation_objects go ON go.generation_id = sv.generation_id
+WHERE s.node_id = $1 AND s.state <> 'deleted' AND go.sha256 = $2
 LIMIT 1
 `
 
@@ -2009,6 +1753,11 @@ SELECT v.owner_id FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id AND sv.held
 JOIN sandboxes s ON s.id = sv.sandbox_id
 WHERE s.node_id = $1 AND v.head_generation_id = $2
+UNION ALL
+SELECT v.owner_id FROM volumes v
+JOIN sandbox_volumes sv ON sv.volume_id = v.id
+JOIN sandboxes s ON s.id = sv.sandbox_id
+WHERE s.node_id = $1 AND s.state <> 'deleted' AND sv.generation_id = $2
 LIMIT 1
 `
 
@@ -2017,36 +1766,10 @@ type FindNodeHeadGenerationOwnerParams struct {
 	HeadGenerationID *uuid.UUID
 }
 
-// A Volume's head counts for the Node of the Sandbox holding it.
+// A Volume's head counts for the Node of the Sandbox holding it, and a
+// read-only mount's pinned Generation for the Node of a Sandbox mounting it.
 func (q *Queries) FindNodeHeadGenerationOwner(ctx context.Context, arg FindNodeHeadGenerationOwnerParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, findNodeHeadGenerationOwner, arg.NodeID, arg.HeadGenerationID)
-	var owner_id uuid.UUID
-	err := row.Scan(&owner_id)
-	return owner_id, err
-}
-
-const findPublishObjectOwner = `-- name: FindPublishObjectOwner :one
-SELECT r.owner_id
-FROM resource_version_objects rvo
-JOIN resource_versions rv ON rv.id = rvo.version_id
-JOIN resources r ON r.id = rv.resource_id
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-WHERE rv.state = 'pending'
-  AND s.node_id = $1
-  AND rvo.sha256 = $2
-LIMIT 1
-`
-
-type FindPublishObjectOwnerParams struct {
-	NodeID *uuid.UUID
-	Sha256 string
-}
-
-// FindPublishObjectOwner answers the Presign PUT question: is sha256 one of
-// the objects of a pending publish assigned to this Node, and which owner's
-// CAS key addresses it ?
-func (q *Queries) FindPublishObjectOwner(ctx context.Context, arg FindPublishObjectOwnerParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, findPublishObjectOwner, arg.NodeID, arg.Sha256)
 	var owner_id uuid.UUID
 	err := row.Scan(&owner_id)
 	return owner_id, err
@@ -2378,35 +2101,8 @@ func (q *Queries) GetGenerationUpload(ctx context.Context, id uuid.UUID) (Genera
 	return i, err
 }
 
-const getLiveResourceByName = `-- name: GetLiveResourceByName :one
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources
-WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL
-`
-
-type GetLiveResourceByNameParams struct {
-	OwnerID uuid.UUID
-	Name    string
-}
-
-// GetLiveResourceByName resolves a publish's Resource name without creating
-// it (api.md §3: a name is unique among live Resources of one owner).
-func (q *Queries) GetLiveResourceByName(ctx context.Context, arg GetLiveResourceByNameParams) (Resource, error) {
-	row := q.db.QueryRow(ctx, getLiveResourceByName, arg.OwnerID, arg.Name)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const getLiveVolumeByNameShare = `-- name: GetLiveVolumeByNameShare :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE owner_id = $1 AND name = $2 AND state <> 'deleted' FOR SHARE
 `
 
 type GetLiveVolumeByNameShareParams struct {
@@ -2427,6 +2123,7 @@ func (q *Queries) GetLiveVolumeByNameShare(ctx context.Context, arg GetLiveVolum
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -2497,60 +2194,6 @@ func (q *Queries) GetNodeByName(ctx context.Context, name string) (Node, error) 
 	return i, err
 }
 
-const getPendingSandboxPublish = `-- name: GetPendingSandboxPublish :one
-SELECT rv.id, rv.resource_id, rv.address, rv.manifest_key, rv.size, rv.provenance, rv.state, rv.cause, rv.idempotency_key, rv.expires_at, rv.created_at, rv.publish_idempotency_key, rv.publish_sandbox_id, rv.publish_volume_id, s.node_id, r.owner_id
-FROM resource_versions rv
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.id = $1
-  AND rv.state = 'pending'
-`
-
-type GetPendingSandboxPublishRow struct {
-	ID                    uuid.UUID
-	ResourceID            uuid.UUID
-	Address               *string
-	ManifestKey           *string
-	Size                  int64
-	Provenance            json.RawMessage
-	State                 string
-	Cause                 *string
-	IdempotencyKey        *string
-	ExpiresAt             pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
-	PublishIdempotencyKey *string
-	PublishSandboxID      *uuid.UUID
-	PublishVolumeID       *uuid.UUID
-	NodeID                *uuid.UUID
-	OwnerID               uuid.UUID
-}
-
-// GetPendingSandboxPublish authorizes SubmitManifest and CommandResult: the
-// version must still be pending and its Sandbox on the calling Node.
-func (q *Queries) GetPendingSandboxPublish(ctx context.Context, id uuid.UUID) (GetPendingSandboxPublishRow, error) {
-	row := q.db.QueryRow(ctx, getPendingSandboxPublish, id)
-	var i GetPendingSandboxPublishRow
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-		&i.NodeID,
-		&i.OwnerID,
-	)
-	return i, err
-}
-
 const getPlatformSnapshotByName = `-- name: GetPlatformSnapshotByName :one
 SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
 WHERE owner_id IS NULL AND name = $1 AND deleted_at IS NULL
@@ -2567,173 +2210,6 @@ func (q *Queries) GetPlatformSnapshotByName(ctx context.Context, name string) (S
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
-	)
-	return i, err
-}
-
-const getResource = `-- name: GetResource :one
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources WHERE id = $1
-`
-
-// GetResource includes tombstones so DELETE can be idempotent; reads hide
-// them in the handler (api.md §1).
-func (q *Queries) GetResource(ctx context.Context, id uuid.UUID) (Resource, error) {
-	row := q.db.QueryRow(ctx, getResource, id)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const getResourceByIdempotencyKey = `-- name: GetResourceByIdempotencyKey :one
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources
-WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
-`
-
-type GetResourceByIdempotencyKeyParams struct {
-	OwnerID        uuid.UUID
-	IdempotencyKey *string
-}
-
-func (q *Queries) GetResourceByIdempotencyKey(ctx context.Context, arg GetResourceByIdempotencyKeyParams) (Resource, error) {
-	row := q.db.QueryRow(ctx, getResourceByIdempotencyKey, arg.OwnerID, arg.IdempotencyKey)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const getResourceVersion = `-- name: GetResourceVersion :one
-SELECT id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id FROM resource_versions WHERE id = $1
-`
-
-func (q *Queries) GetResourceVersion(ctx context.Context, id uuid.UUID) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, getResourceVersion, id)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
-}
-
-const getResourceVersionByIdempotencyKey = `-- name: GetResourceVersionByIdempotencyKey :one
-SELECT id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id FROM resource_versions WHERE resource_id = $1 AND idempotency_key = $2
-`
-
-type GetResourceVersionByIdempotencyKeyParams struct {
-	ResourceID     uuid.UUID
-	IdempotencyKey *string
-}
-
-func (q *Queries) GetResourceVersionByIdempotencyKey(ctx context.Context, arg GetResourceVersionByIdempotencyKeyParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, getResourceVersionByIdempotencyKey, arg.ResourceID, arg.IdempotencyKey)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
-}
-
-const getResourceVersionBySandboxPublishIdempotencyKey = `-- name: GetResourceVersionBySandboxPublishIdempotencyKey :one
-SELECT id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id FROM resource_versions
-WHERE publish_sandbox_id = $1 AND publish_idempotency_key = $2
-`
-
-type GetResourceVersionBySandboxPublishIdempotencyKeyParams struct {
-	PublishSandboxID      *uuid.UUID
-	PublishIdempotencyKey *string
-}
-
-func (q *Queries) GetResourceVersionBySandboxPublishIdempotencyKey(ctx context.Context, arg GetResourceVersionBySandboxPublishIdempotencyKeyParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, getResourceVersionBySandboxPublishIdempotencyKey, arg.PublishSandboxID, arg.PublishIdempotencyKey)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
-}
-
-const getResourceVersionByVolumePublishIdempotencyKey = `-- name: GetResourceVersionByVolumePublishIdempotencyKey :one
-SELECT id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id FROM resource_versions
-WHERE publish_volume_id = $1 AND publish_idempotency_key = $2
-`
-
-type GetResourceVersionByVolumePublishIdempotencyKeyParams struct {
-	PublishVolumeID       *uuid.UUID
-	PublishIdempotencyKey *string
-}
-
-func (q *Queries) GetResourceVersionByVolumePublishIdempotencyKey(ctx context.Context, arg GetResourceVersionByVolumePublishIdempotencyKeyParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, getResourceVersionByVolumePublishIdempotencyKey, arg.PublishVolumeID, arg.PublishIdempotencyKey)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
 	)
 	return i, err
 }
@@ -3186,24 +2662,6 @@ func (q *Queries) GetTokenWithUser(ctx context.Context, id uuid.UUID) (GetTokenW
 	return i, err
 }
 
-const getUpload = `-- name: GetUpload :one
-SELECT id, resource_id, address, manifest, expires_at, created_at FROM uploads WHERE id = $1
-`
-
-func (q *Queries) GetUpload(ctx context.Context, id uuid.UUID) (Upload, error) {
-	row := q.db.QueryRow(ctx, getUpload, id)
-	var i Upload
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.Manifest,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
 const getUser = `-- name: GetUser :one
 SELECT id, name, email, is_admin, oidc_issuer, oidc_subject, gpu_quota, sandbox_quota, idempotency_key, created_by, created_at, updated_at, deleted_at, disabled_at, polaris_event_at, polaris_disabled_at FROM users WHERE id = $1 AND deleted_at IS NULL
 `
@@ -3295,7 +2753,7 @@ func (q *Queries) GetUserByOIDCIdentity(ctx context.Context, arg GetUserByOIDCId
 }
 
 const getVolume = `-- name: GetVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1
 `
 
 func (q *Queries) GetVolume(ctx context.Context, id uuid.UUID) (Volume, error) {
@@ -3311,12 +2769,13 @@ func (q *Queries) GetVolume(ctx context.Context, id uuid.UUID) (Volume, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const getVolumeByIdempotencyKey = `-- name: GetVolumeByIdempotencyKey :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes
 WHERE owner_id = $1 AND idempotency_key = $2 AND state <> 'deleted'
 `
 
@@ -3338,6 +2797,7 @@ func (q *Queries) GetVolumeByIdempotencyKey(ctx context.Context, arg GetVolumeBy
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -3352,6 +2812,26 @@ func (q *Queries) GetVolumeHolder(ctx context.Context, volumeID uuid.UUID) (uuid
 	var sandbox_id uuid.UUID
 	err := row.Scan(&sandbox_id)
 	return sandbox_id, err
+}
+
+const getVolumeUpload = `-- name: GetVolumeUpload :one
+SELECT id, owner_id, volume_id, base_generation_id, address, manifest, expires_at, created_at FROM volume_uploads WHERE id = $1
+`
+
+func (q *Queries) GetVolumeUpload(ctx context.Context, id uuid.UUID) (VolumeUpload, error) {
+	row := q.db.QueryRow(ctx, getVolumeUpload, id)
+	var i VolumeUpload
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.VolumeID,
+		&i.BaseGenerationID,
+		&i.Address,
+		&i.Manifest,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertAudit = `-- name: InsertAudit :exec
@@ -3443,22 +2923,6 @@ type InsertNodeGPUParams struct {
 
 func (q *Queries) InsertNodeGPU(ctx context.Context, arg InsertNodeGPUParams) error {
 	_, err := q.db.Exec(ctx, insertNodeGPU, arg.Uuid, arg.NodeID, arg.Model)
-	return err
-}
-
-const insertResourceVersionObject = `-- name: InsertResourceVersionObject :exec
-INSERT INTO resource_version_objects (version_id, sha256)
-VALUES ($1, $2)
-ON CONFLICT (version_id, sha256) DO NOTHING
-`
-
-type InsertResourceVersionObjectParams struct {
-	VersionID uuid.UUID
-	Sha256    string
-}
-
-func (q *Queries) InsertResourceVersionObject(ctx context.Context, arg InsertResourceVersionObjectParams) error {
-	_, err := q.db.Exec(ctx, insertResourceVersionObject, arg.VersionID, arg.Sha256)
 	return err
 }
 
@@ -3767,43 +3231,6 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 	return items, nil
 }
 
-const listDeletedResources = `-- name: ListDeletedResources :many
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources
-WHERE deleted_at IS NOT NULL
-ORDER BY deleted_at
-LIMIT $1
-`
-
-// Tombstoned Resources keep their versions until no Sandbox references them,
-// then the version, its objects and the manifest go, and finally the row.
-func (q *Queries) ListDeletedResources(ctx context.Context, limit int32) ([]Resource, error) {
-	rows, err := q.db.Query(ctx, listDeletedResources, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Resource{}
-	for rows.Next() {
-		var i Resource
-		if err := rows.Scan(
-			&i.ID,
-			&i.OwnerID,
-			&i.Name,
-			&i.CurrentVersionID,
-			&i.IdempotencyKey,
-			&i.DeletedAt,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listDeletedSnapshotVersions = `-- name: ListDeletedSnapshotVersions :many
 SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions
 WHERE deleted_at IS NOT NULL AND state <> 'building'
@@ -4019,71 +3446,6 @@ func (q *Queries) ListExpiredGenerationUploads(ctx context.Context, limit int32)
 	return items, nil
 }
 
-const listExpiredResourceVersions = `-- name: ListExpiredResourceVersions :many
-
-SELECT rv.id, rv.address, rv.manifest_key, rv.state, rv.created_at,
-       (r.current_version_id IS NOT DISTINCT FROM rv.id) AS current, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE r.deleted_at IS NULL
-  AND rv.created_at < $1
-  AND rv.state <> 'pending'
-  AND (r.current_version_id IS NULL OR r.current_version_id <> rv.id)
-  AND NOT EXISTS (
-    SELECT 1 FROM sandbox_resources sr
-    JOIN sandboxes sb ON sb.id = sr.sandbox_id
-    WHERE sr.resource_version_id = rv.id AND sb.state <> 'deleted'
-  )
-ORDER BY rv.created_at
-LIMIT $2
-`
-
-type ListExpiredResourceVersionsParams struct {
-	Cutoff pgtype.Timestamptz
-	Limit  int32
-}
-
-type ListExpiredResourceVersionsRow struct {
-	ID          uuid.UUID
-	Address     *string
-	ManifestKey *string
-	State       string
-	CreatedAt   pgtype.Timestamptz
-	Current     bool
-	OwnerID     uuid.UUID
-}
-
-// M4 ticket #90: Retention, CAS sweep and tombstone cleanup.
-// ListExpiredResourceVersions is the ResourceVersion TTL sweep. The handler
-// re-applies the eligibility predicate; the filters here keep the batch small.
-func (q *Queries) ListExpiredResourceVersions(ctx context.Context, arg ListExpiredResourceVersionsParams) ([]ListExpiredResourceVersionsRow, error) {
-	rows, err := q.db.Query(ctx, listExpiredResourceVersions, arg.Cutoff, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListExpiredResourceVersionsRow{}
-	for rows.Next() {
-		var i ListExpiredResourceVersionsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Address,
-			&i.ManifestKey,
-			&i.State,
-			&i.CreatedAt,
-			&i.Current,
-			&i.OwnerID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listGarbageGenerations = `-- name: ListGarbageGenerations :many
 SELECT g.id, g.owner_id, g.sandbox_id, g.seq, g.kind, g.manifest_key, g.size, g.created_at, g.volume_id FROM generations g
 WHERE NOT EXISTS (
@@ -4093,16 +3455,16 @@ WHERE NOT EXISTS (
     SELECT 1 FROM volumes v WHERE v.head_generation_id = g.id AND v.state <> 'deleted'
 )
   AND NOT EXISTS (
-    SELECT 1 FROM resource_versions rv
-    WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
-      AND rv.provenance -> 'volume' ->> 'generation_id' = g.id::text
+    SELECT 1 FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.generation_id = g.id AND s.deleted_at IS NULL
 )
 ORDER BY g.created_at
 LIMIT $1
 `
 
 // ListGarbageGenerations finds Generations that are no live Sandbox's or
-// Volume's head and that no pending Volume publish reads. Heads only move
+// Volume's head and that no Sandbox Volume mount pins. Heads only move
 // forward, so such a row never becomes a head again.
 func (q *Queries) ListGarbageGenerations(ctx context.Context, limit int32) ([]Generation, error) {
 	rows, err := q.db.Query(ctx, listGarbageGenerations, limit)
@@ -4382,74 +3744,6 @@ func (q *Queries) ListNodeGPUs(ctx context.Context, nodeID uuid.UUID) ([]Gpu, er
 	return items, nil
 }
 
-const listNodeSandboxManifestOwner = `-- name: ListNodeSandboxManifestOwner :one
-SELECT r.owner_id
-FROM sandbox_resources sr
-JOIN sandboxes sb ON sb.id = sr.sandbox_id
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-JOIN resources r ON r.id = rv.resource_id
-WHERE sb.node_id = $1 AND sb.state <> 'deleted' AND rv.address = $2
-LIMIT 1
-`
-
-type ListNodeSandboxManifestOwnerParams struct {
-	NodeID  *uuid.UUID
-	Address *string
-}
-
-func (q *Queries) ListNodeSandboxManifestOwner(ctx context.Context, arg ListNodeSandboxManifestOwnerParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, listNodeSandboxManifestOwner, arg.NodeID, arg.Address)
-	var owner_id uuid.UUID
-	err := row.Scan(&owner_id)
-	return owner_id, err
-}
-
-const listNodeSandboxObjectRefs = `-- name: ListNodeSandboxObjectRefs :many
-
-SELECT DISTINCT r.owner_id, rv.id AS version_id
-FROM sandbox_resources sr
-JOIN sandboxes sb ON sb.id = sr.sandbox_id
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-JOIN resources r ON r.id = rv.resource_id
-JOIN resource_version_objects rvo ON rvo.version_id = rv.id
-WHERE sb.node_id = $1 AND sb.state <> 'deleted' AND rvo.sha256 = $2
-`
-
-type ListNodeSandboxObjectRefsParams struct {
-	NodeID *uuid.UUID
-	Sha256 string
-}
-
-type ListNodeSandboxObjectRefsRow struct {
-	OwnerID   uuid.UUID
-	VersionID uuid.UUID
-}
-
-// Presign authorization (node-protocol.md "Presign")
-//
-// Only objects and manifests of versions mounted by a Sandbox (including a
-// build row later) allocated to this Node may be signed for GET. CAS keys are
-// owner-scoped, so the caller needs the Resource's owner.
-func (q *Queries) ListNodeSandboxObjectRefs(ctx context.Context, arg ListNodeSandboxObjectRefsParams) ([]ListNodeSandboxObjectRefsRow, error) {
-	rows, err := q.db.Query(ctx, listNodeSandboxObjectRefs, arg.NodeID, arg.Sha256)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListNodeSandboxObjectRefsRow{}
-	for rows.Next() {
-		var i ListNodeSandboxObjectRefsRow
-		if err := rows.Scan(&i.OwnerID, &i.VersionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listNodes = `-- name: ListNodes :many
 SELECT id, name, token_hash, paused, lost_at, agent_version, proto_major, proto_minor, last_seen_at, runtime_health, capabilities, hardware, created_at, reserved_cpu, reserved_memory, cpu_per_gpu, memory_per_gpu, deleted_at, mesh_public_key, mesh_endpoint, sandbox_subnet FROM nodes
 WHERE deleted_at IS NULL
@@ -4584,113 +3878,6 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 	return items, nil
 }
 
-const listPendingSandboxPublishes = `-- name: ListPendingSandboxPublishes :many
-SELECT rv.id, rv.provenance, rv.publish_sandbox_id, s.node_id
-FROM resource_versions rv
-JOIN sandboxes s ON s.id = rv.publish_sandbox_id
-WHERE rv.state = 'pending' AND rv.publish_sandbox_id IS NOT NULL
-ORDER BY rv.id
-`
-
-type ListPendingSandboxPublishesRow struct {
-	ID               uuid.UUID
-	Provenance       json.RawMessage
-	PublishSandboxID *uuid.UUID
-	NodeID           *uuid.UUID
-}
-
-// ListPendingSandboxPublishes is the Reconciler's desired-state query for
-// Sandbox publishes, sent to the Node the Sandbox runs on.
-func (q *Queries) ListPendingSandboxPublishes(ctx context.Context) ([]ListPendingSandboxPublishesRow, error) {
-	rows, err := q.db.Query(ctx, listPendingSandboxPublishes)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListPendingSandboxPublishesRow{}
-	for rows.Next() {
-		var i ListPendingSandboxPublishesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Provenance,
-			&i.PublishSandboxID,
-			&i.NodeID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPendingVolumePublishes = `-- name: ListPendingVolumePublishes :many
-SELECT rv.id, rv.resource_id, rv.address, rv.manifest_key, rv.size, rv.provenance, rv.state, rv.cause, rv.idempotency_key, rv.expires_at, rv.created_at, rv.publish_idempotency_key, rv.publish_sandbox_id, rv.publish_volume_id, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.state = 'pending' AND rv.publish_volume_id IS NOT NULL
-ORDER BY rv.id
-LIMIT $1
-`
-
-type ListPendingVolumePublishesRow struct {
-	ID                    uuid.UUID
-	ResourceID            uuid.UUID
-	Address               *string
-	ManifestKey           *string
-	Size                  int64
-	Provenance            json.RawMessage
-	State                 string
-	Cause                 *string
-	IdempotencyKey        *string
-	ExpiresAt             pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
-	PublishIdempotencyKey *string
-	PublishSandboxID      *uuid.UUID
-	PublishVolumeID       *uuid.UUID
-	OwnerID               uuid.UUID
-}
-
-// ListPendingVolumePublishes is the Control Plane's own publish work: no Node
-// is involved.
-func (q *Queries) ListPendingVolumePublishes(ctx context.Context, limit int32) ([]ListPendingVolumePublishesRow, error) {
-	rows, err := q.db.Query(ctx, listPendingVolumePublishes, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListPendingVolumePublishesRow{}
-	for rows.Next() {
-		var i ListPendingVolumePublishesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceID,
-			&i.Address,
-			&i.ManifestKey,
-			&i.Size,
-			&i.Provenance,
-			&i.State,
-			&i.Cause,
-			&i.IdempotencyKey,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.PublishIdempotencyKey,
-			&i.PublishSandboxID,
-			&i.PublishVolumeID,
-			&i.OwnerID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listReconcilableSandboxes = `-- name: ListReconcilableSandboxes :many
 
 SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, links_from, links_ports, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk FROM sandboxes
@@ -4752,174 +3939,6 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 			&i.Stage,
 			&i.Reason,
 			&i.Disk,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listResourceVersionObjects = `-- name: ListResourceVersionObjects :many
-SELECT sha256 FROM resource_version_objects WHERE version_id = $1 ORDER BY sha256
-`
-
-func (q *Queries) ListResourceVersionObjects(ctx context.Context, versionID uuid.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, listResourceVersionObjects, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
-			return nil, err
-		}
-		items = append(items, sha256)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listResourceVersions = `-- name: ListResourceVersions :many
-SELECT id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id FROM resource_versions
-WHERE resource_id = $1
-  AND ($2::uuid IS NULL OR id < $2)
-ORDER BY id DESC
-LIMIT $3
-`
-
-type ListResourceVersionsParams struct {
-	ResourceID uuid.UUID
-	After      *uuid.UUID
-	Limit      int32
-}
-
-func (q *Queries) ListResourceVersions(ctx context.Context, arg ListResourceVersionsParams) ([]ResourceVersion, error) {
-	rows, err := q.db.Query(ctx, listResourceVersions, arg.ResourceID, arg.After, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ResourceVersion{}
-	for rows.Next() {
-		var i ResourceVersion
-		if err := rows.Scan(
-			&i.ID,
-			&i.ResourceID,
-			&i.Address,
-			&i.ManifestKey,
-			&i.Size,
-			&i.Provenance,
-			&i.State,
-			&i.Cause,
-			&i.IdempotencyKey,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.PublishIdempotencyKey,
-			&i.PublishSandboxID,
-			&i.PublishVolumeID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listResourceVersionsForCleanup = `-- name: ListResourceVersionsForCleanup :many
-SELECT rv.id, rv.address, rv.manifest_key, r.owner_id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-WHERE rv.resource_id = $1
-  AND rv.state <> 'pending'
-  AND NOT EXISTS (
-    SELECT 1 FROM sandbox_resources sr
-    JOIN sandboxes sb ON sb.id = sr.sandbox_id
-    WHERE sr.resource_version_id = rv.id AND sb.state <> 'deleted'
-  )
-ORDER BY rv.id
-LIMIT $2
-`
-
-type ListResourceVersionsForCleanupParams struct {
-	ResourceID uuid.UUID
-	Limit      int32
-}
-
-type ListResourceVersionsForCleanupRow struct {
-	ID          uuid.UUID
-	Address     *string
-	ManifestKey *string
-	OwnerID     uuid.UUID
-}
-
-func (q *Queries) ListResourceVersionsForCleanup(ctx context.Context, arg ListResourceVersionsForCleanupParams) ([]ListResourceVersionsForCleanupRow, error) {
-	rows, err := q.db.Query(ctx, listResourceVersionsForCleanup, arg.ResourceID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListResourceVersionsForCleanupRow{}
-	for rows.Next() {
-		var i ListResourceVersionsForCleanupRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Address,
-			&i.ManifestKey,
-			&i.OwnerID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listResources = `-- name: ListResources :many
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources
-WHERE owner_id = $1
-  AND deleted_at IS NULL
-  AND ($2::uuid IS NULL OR id > $2)
-ORDER BY id
-LIMIT $3
-`
-
-type ListResourcesParams struct {
-	OwnerID uuid.UUID
-	After   *uuid.UUID
-	Limit   int32
-}
-
-func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([]Resource, error) {
-	rows, err := q.db.Query(ctx, listResources, arg.OwnerID, arg.After, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Resource{}
-	for rows.Next() {
-		var i Resource
-		if err := rows.Scan(
-			&i.ID,
-			&i.OwnerID,
-			&i.Name,
-			&i.CurrentVersionID,
-			&i.IdempotencyKey,
-			&i.DeletedAt,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -5008,41 +4027,8 @@ func (q *Queries) ListSandboxLinkEnds(ctx context.Context) ([]ListSandboxLinkEnd
 	return items, nil
 }
 
-const listSandboxResourceMounts = `-- name: ListSandboxResourceMounts :many
-SELECT sr.mount, rv.address
-FROM sandbox_resources sr
-JOIN resource_versions rv ON rv.id = sr.resource_version_id
-WHERE sr.sandbox_id = $1
-ORDER BY sr.mount
-`
-
-type ListSandboxResourceMountsRow struct {
-	Mount   string
-	Address *string
-}
-
-func (q *Queries) ListSandboxResourceMounts(ctx context.Context, sandboxID uuid.UUID) ([]ListSandboxResourceMountsRow, error) {
-	rows, err := q.db.Query(ctx, listSandboxResourceMounts, sandboxID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSandboxResourceMountsRow{}
-	for rows.Next() {
-		var i ListSandboxResourceMountsRow
-		if err := rows.Scan(&i.Mount, &i.Address); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSandboxVolumeMounts = `-- name: ListSandboxVolumeMounts :many
-SELECT sv.volume_id, sv.path, v.name, v.head_generation_id
+SELECT sv.volume_id, sv.path, v.name, v.head_generation_id, sv.mode, sv.generation_id
 FROM sandbox_volumes sv JOIN volumes v ON v.id = sv.volume_id
 WHERE sv.sandbox_id = $1 ORDER BY sv.path
 `
@@ -5052,6 +4038,8 @@ type ListSandboxVolumeMountsRow struct {
 	Path             string
 	Name             string
 	HeadGenerationID *uuid.UUID
+	Mode             string
+	GenerationID     *uuid.UUID
 }
 
 // ListSandboxVolumeMounts is CreateSandbox's volumes (node-protocol.md).
@@ -5069,6 +4057,8 @@ func (q *Queries) ListSandboxVolumeMounts(ctx context.Context, sandboxID uuid.UU
 			&i.Path,
 			&i.Name,
 			&i.HeadGenerationID,
+			&i.Mode,
+			&i.GenerationID,
 		); err != nil {
 			return nil, err
 		}
@@ -5081,7 +4071,7 @@ func (q *Queries) ListSandboxVolumeMounts(ctx context.Context, sandboxID uuid.UU
 }
 
 const listSandboxVolumes = `-- name: ListSandboxVolumes :many
-SELECT sandbox_id, volume_id, path, held FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path
+SELECT sandbox_id, volume_id, path, held, mode, generation_id FROM sandbox_volumes WHERE sandbox_id = $1 ORDER BY path
 `
 
 func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) ([]SandboxVolume, error) {
@@ -5098,6 +4088,8 @@ func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 			&i.VolumeID,
 			&i.Path,
 			&i.Held,
+			&i.Mode,
+			&i.GenerationID,
 		); err != nil {
 			return nil, err
 		}
@@ -5387,32 +4379,15 @@ func (q *Queries) ListSnapshots(ctx context.Context, arg ListSnapshotsParams) ([
 }
 
 const listSweepableCASObjects = `-- name: ListSweepableCASObjects :many
+
 SELECT c.owner_id, c.sha256, c.created_at
 FROM cas_objects c
 WHERE c.created_at < $1
   AND NOT EXISTS (
     SELECT 1
-    FROM resource_version_objects rvo
-    JOIN resource_versions rv ON rv.id = rvo.version_id
-    JOIN resources r ON r.id = rv.resource_id
-    WHERE r.owner_id = c.owner_id AND rvo.sha256 = c.sha256
-  )
-  AND NOT EXISTS (
-    SELECT 1
     FROM generation_objects go
     JOIN generations g ON g.id = go.generation_id
     WHERE g.owner_id = c.owner_id AND go.sha256 = c.sha256
-  )
-  AND NOT EXISTS (
-    SELECT 1
-    FROM uploads u
-    JOIN resources r ON r.id = u.resource_id
-    WHERE r.owner_id = c.owner_id
-      AND u.expires_at > now()
-      AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements(u.manifest->'entries') e
-        WHERE e->>'sha256' = c.sha256
-      )
   )
 ORDER BY c.created_at
 LIMIT $2
@@ -5429,9 +4404,10 @@ type ListSweepableCASObjectsRow struct {
 	CreatedAt pgtype.Timestamptz
 }
 
-// ListSweepableCASObjects finds objects past the grace window that no version
-// or Generation of the same owner references and no unexpired upload will
-// still write. The owner join is what makes the sweep owner-scoped.
+// M4 ticket #90: Retention, CAS sweep and tombstone cleanup.
+// ListSweepableCASObjects finds objects past the grace window that no
+// Generation of the same owner references. The owner join is what makes the
+// sweep owner-scoped.
 func (q *Queries) ListSweepableCASObjects(ctx context.Context, arg ListSweepableCASObjectsParams) ([]ListSweepableCASObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listSweepableCASObjects, arg.Cutoff, arg.Limit)
 	if err != nil {
@@ -5498,44 +4474,6 @@ func (q *Queries) ListTokens(ctx context.Context, arg ListTokensParams) ([]ApiTo
 	return items, nil
 }
 
-const listUnavailableVersionsReferencing = `-- name: ListUnavailableVersionsReferencing :many
-SELECT DISTINCT rv.id
-FROM resource_versions rv
-JOIN resources r ON r.id = rv.resource_id
-JOIN resource_version_objects rvo ON rvo.version_id = rv.id
-WHERE r.owner_id = $1
-  AND rv.state = 'unavailable'
-  AND rvo.sha256 = ANY($2::text[])
-`
-
-type ListUnavailableVersionsReferencingParams struct {
-	OwnerID uuid.UUID
-	Sha256  []string
-}
-
-// A successful publish validation proves the uploaded objects are present, so
-// the owner's unavailable versions that reference them are re-checked and may
-// return to ready (api.md §3).
-func (q *Queries) ListUnavailableVersionsReferencing(ctx context.Context, arg ListUnavailableVersionsReferencingParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listUnavailableVersionsReferencing, arg.OwnerID, arg.Sha256)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUsers = `-- name: ListUsers :many
 SELECT id, name, email, is_admin, oidc_issuer, oidc_subject, gpu_quota, sandbox_quota, idempotency_key, created_by, created_at, updated_at, deleted_at, disabled_at, polaris_event_at, polaris_disabled_at FROM users
 WHERE deleted_at IS NULL
@@ -5587,7 +4525,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 }
 
 const listVolumes = `-- name: ListVolumes :many
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes
 WHERE owner_id = $1
   AND state <> 'deleted'
   AND ($2::uuid IS NULL OR id > $2)
@@ -5620,6 +4558,7 @@ func (q *Queries) ListVolumes(ctx context.Context, arg ListVolumesParams) ([]Vol
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.Mode,
 		); err != nil {
 			return nil, err
 		}
@@ -5695,7 +4634,7 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 }
 
 const lockGenerationVolume = `-- name: LockGenerationVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 FOR UPDATE
 `
 
 // LockGenerationVolume reads the committing Volume under a row lock, after
@@ -5713,12 +4652,13 @@ func (q *Queries) LockGenerationVolume(ctx context.Context, id uuid.UUID) (Volum
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const lockLiveVolumeShare = `-- name: LockLiveVolumeShare :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 AND state <> 'deleted' FOR SHARE
 `
 
 func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume, error) {
@@ -5734,32 +4674,13 @@ func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
-	)
-	return i, err
-}
-
-const lockResource = `-- name: LockResource :one
-SELECT id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at FROM resources WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
-`
-
-// LockResource serializes current-pointer moves of one Resource.
-func (q *Queries) LockResource(ctx context.Context, id uuid.UUID) (Resource, error) {
-	row := q.db.QueryRow(ctx, lockResource, id)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const lockSandboxVolumes = `-- name: LockSandboxVolumes :many
-SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at FROM volumes v
+SELECT v.id, v.owner_id, v.name, v.state, v.head_generation_id, v.idempotency_key, v.created_at, v.updated_at, v.deleted_at, v.mode FROM volumes v
 JOIN sandbox_volumes sv ON sv.volume_id = v.id
 WHERE sv.sandbox_id = $1
 ORDER BY v.id
@@ -5787,6 +4708,7 @@ func (q *Queries) LockSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.Mode,
 		); err != nil {
 			return nil, err
 		}
@@ -5850,7 +4772,7 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (User, error) {
 }
 
 const lockVolume = `-- name: LockVolume :one
-SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at FROM volumes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, state, head_generation_id, idempotency_key, created_at, updated_at, deleted_at, mode FROM volumes WHERE id = $1 FOR UPDATE
 `
 
 // LockVolume serializes a delete against a create or start that takes the
@@ -5868,6 +4790,7 @@ func (q *Queries) LockVolume(ctx context.Context, id uuid.UUID) (Volume, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -5900,72 +4823,6 @@ WHERE id = $1
 // paused, and lost_at is what deriveNodeStatus reads.
 func (q *Queries) MarkNodeLost(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markNodeLost, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markResourceVersionAvailable = `-- name: MarkResourceVersionAvailable :execrows
-UPDATE resource_versions
-SET state = 'ready'
-WHERE id = $1 AND state = 'unavailable'
-`
-
-// MarkResourceVersionAvailable is conditional on unavailable so a concurrent
-// state change is not overwritten.
-func (q *Queries) MarkResourceVersionAvailable(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markResourceVersionAvailable, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markResourceVersionFailed = `-- name: MarkResourceVersionFailed :execrows
-UPDATE resource_versions
-SET state = 'failed', cause = $2
-WHERE id = $1 AND state = 'pending'
-`
-
-type MarkResourceVersionFailedParams struct {
-	ID    uuid.UUID
-	Cause *string
-}
-
-func (q *Queries) MarkResourceVersionFailed(ctx context.Context, arg MarkResourceVersionFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markResourceVersionFailed, arg.ID, arg.Cause)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markResourceVersionReady = `-- name: MarkResourceVersionReady :execrows
-UPDATE resource_versions
-SET state = 'ready', cause = NULL
-WHERE id = $1 AND state = 'pending'
-`
-
-// MarkResourceVersionReady and MarkResourceVersionFailed are conditional on
-// pending so a redelivered command after a restart cannot overwrite a
-// terminal state.
-func (q *Queries) MarkResourceVersionReady(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markResourceVersionReady, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const markResourceVersionUnavailable = `-- name: MarkResourceVersionUnavailable :execrows
-UPDATE resource_versions
-SET state = 'unavailable'
-WHERE id = $1 AND state = 'ready'
-`
-
-func (q *Queries) MarkResourceVersionUnavailable(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markResourceVersionUnavailable, id)
 	if err != nil {
 		return 0, err
 	}
@@ -6152,11 +5009,18 @@ const markVolumeDeleted = `-- name: MarkVolumeDeleted :execrows
 UPDATE volumes v
 SET state = 'deleted', deleted_at = now(), updated_at = now()
 WHERE v.id = $1 AND v.state = 'ready'
-  AND NOT EXISTS (SELECT 1 FROM sandbox_volumes sv WHERE sv.volume_id = v.id AND sv.held)
+  AND NOT EXISTS (
+    SELECT 1
+    FROM sandbox_volumes sv
+    JOIN sandboxes s ON s.id = sv.sandbox_id
+    WHERE sv.volume_id = v.id
+      AND (sv.held OR s.state IN ('pending', 'provisioning', 'ready', 'stopping'))
+  )
 `
 
 // MarkVolumeDeleted runs after LockVolume, so the hold check sees every
-// committed create and start.
+// committed create and start. A read-only mount never holds, so a live
+// Sandbox also blocks the delete while it is in a running state.
 func (q *Queries) MarkVolumeDeleted(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, markVolumeDeleted, id)
 	if err != nil {
@@ -6332,6 +5196,20 @@ func (q *Queries) PauseNode(ctx context.Context, id uuid.UUID) (Node, error) {
 	return i, err
 }
 
+const pinSandboxVolumeGenerations = `-- name: PinSandboxVolumeGenerations :exec
+UPDATE sandbox_volumes sv
+SET generation_id = v.head_generation_id
+FROM volumes v
+WHERE v.id = sv.volume_id AND sv.sandbox_id = $1
+`
+
+// PinSandboxVolumeGenerations pins each mount to the Volume's head as of a
+// start (api.md §3, runtime.md §17).
+func (q *Queries) PinSandboxVolumeGenerations(ctx context.Context, sandboxID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, pinSandboxVolumeGenerations, sandboxID)
+	return err
+}
+
 const purgeAuditRecords = `-- name: PurgeAuditRecords :exec
 DELETE FROM audit_records
 WHERE id IN (
@@ -6398,30 +5276,6 @@ WHERE id IN (
 // A bounded delete keeps one purge tick from holding a long transaction.
 func (q *Queries) PurgeExpiredTokens(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, purgeExpiredTokens)
-	return err
-}
-
-const purgeResourceIdempotencyKeys = `-- name: PurgeResourceIdempotencyKeys :exec
-UPDATE resources SET idempotency_key = NULL
-WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
-`
-
-// PurgeResourceIdempotencyKeys expires Idempotency Keys after 24 hours
-// (defaults.md).
-func (q *Queries) PurgeResourceIdempotencyKeys(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, purgeResourceIdempotencyKeys)
-	return err
-}
-
-const purgeResourceVersionIdempotencyKeys = `-- name: PurgeResourceVersionIdempotencyKeys :exec
-UPDATE resource_versions
-SET idempotency_key = NULL, publish_idempotency_key = NULL
-WHERE (idempotency_key IS NOT NULL OR publish_idempotency_key IS NOT NULL)
-  AND created_at < now() - interval '24 hours'
-`
-
-func (q *Queries) PurgeResourceVersionIdempotencyKeys(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, purgeResourceVersionIdempotencyKeys)
 	return err
 }
 
@@ -6626,26 +5480,28 @@ func (q *Queries) ResumeNode(ctx context.Context, id uuid.UUID) (Node, error) {
 	return i, err
 }
 
-const reusableUpload = `-- name: ReusableUpload :one
-SELECT id, resource_id, address, manifest, expires_at, created_at FROM uploads
-WHERE resource_id = $1 AND address = $2 AND expires_at > now()
+const reusableVolumeUpload = `-- name: ReusableVolumeUpload :one
+SELECT id, owner_id, volume_id, base_generation_id, address, manifest, expires_at, created_at FROM volume_uploads
+WHERE volume_id = $1 AND address = $2 AND expires_at > now()
 ORDER BY created_at DESC, id
 LIMIT 1
 `
 
-type ReusableUploadParams struct {
-	ResourceID uuid.UUID
-	Address    string
+type ReusableVolumeUploadParams struct {
+	VolumeID uuid.UUID
+	Address  string
 }
 
-// ReusableUpload is the resume rule: an unexpired session for the same
-// Resource and manifest address is reused (api.md §3).
-func (q *Queries) ReusableUpload(ctx context.Context, arg ReusableUploadParams) (Upload, error) {
-	row := q.db.QueryRow(ctx, reusableUpload, arg.ResourceID, arg.Address)
-	var i Upload
+// ReusableVolumeUpload is the resume rule: an unexpired session for the same
+// Volume and request address is reused (api.md §3).
+func (q *Queries) ReusableVolumeUpload(ctx context.Context, arg ReusableVolumeUploadParams) (VolumeUpload, error) {
+	row := q.db.QueryRow(ctx, reusableVolumeUpload, arg.VolumeID, arg.Address)
+	var i VolumeUpload
 	err := row.Scan(
 		&i.ID,
-		&i.ResourceID,
+		&i.OwnerID,
+		&i.VolumeID,
+		&i.BaseGenerationID,
 		&i.Address,
 		&i.Manifest,
 		&i.ExpiresAt,
@@ -6722,76 +5578,6 @@ func (q *Queries) SetReadySandboxConditions(ctx context.Context, arg SetReadySan
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const setResourceCurrent = `-- name: SetResourceCurrent :one
-UPDATE resources
-SET current_version_id = $2
-WHERE id = $1
-RETURNING id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at
-`
-
-type SetResourceCurrentParams struct {
-	ID               uuid.UUID
-	CurrentVersionID *uuid.UUID
-}
-
-func (q *Queries) SetResourceCurrent(ctx context.Context, arg SetResourceCurrentParams) (Resource, error) {
-	row := q.db.QueryRow(ctx, setResourceCurrent, arg.ID, arg.CurrentVersionID)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const setResourceVersionManifest = `-- name: SetResourceVersionManifest :one
-UPDATE resource_versions
-SET address = $2, manifest_key = $3, size = $4
-WHERE id = $1 AND state = 'pending'
-RETURNING id, resource_id, address, manifest_key, size, provenance, state, cause, idempotency_key, expires_at, created_at, publish_idempotency_key, publish_sandbox_id, publish_volume_id
-`
-
-type SetResourceVersionManifestParams struct {
-	ID          uuid.UUID
-	Address     *string
-	ManifestKey *string
-	Size        int64
-}
-
-// SetResourceVersionManifest records what SubmitManifest normalized. Only a
-// pending version can accept a manifest: a terminal one must not be revived.
-func (q *Queries) SetResourceVersionManifest(ctx context.Context, arg SetResourceVersionManifestParams) (ResourceVersion, error) {
-	row := q.db.QueryRow(ctx, setResourceVersionManifest,
-		arg.ID,
-		arg.Address,
-		arg.ManifestKey,
-		arg.Size,
-	)
-	var i ResourceVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ResourceID,
-		&i.Address,
-		&i.ManifestKey,
-		&i.Size,
-		&i.Provenance,
-		&i.State,
-		&i.Cause,
-		&i.IdempotencyKey,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.PublishIdempotencyKey,
-		&i.PublishSandboxID,
-		&i.PublishVolumeID,
-	)
-	return i, err
 }
 
 const setSandboxAddress = `-- name: SetSandboxAddress :exec
@@ -7043,28 +5829,6 @@ func (q *Queries) SetVolumeHeadGeneration(ctx context.Context, arg SetVolumeHead
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const softDeleteResource = `-- name: SoftDeleteResource :one
-UPDATE resources
-SET deleted_at = now()
-WHERE id = $1 AND deleted_at IS NULL
-RETURNING id, owner_id, name, current_version_id, idempotency_key, deleted_at, created_at
-`
-
-func (q *Queries) SoftDeleteResource(ctx context.Context, id uuid.UUID) (Resource, error) {
-	row := q.db.QueryRow(ctx, softDeleteResource, id)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.CurrentVersionID,
-		&i.IdempotencyKey,
-		&i.DeletedAt,
-		&i.CreatedAt,
-	)
-	return i, err
 }
 
 const softDeleteUser = `-- name: SoftDeleteUser :one

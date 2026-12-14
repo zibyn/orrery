@@ -46,7 +46,7 @@ func newVolumeAPI(t *testing.T) *volumeAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	s := New(Config{EncryptionKeys: testKeyring(t), DefaultSandboxQuota: 100}, pool, slog.New(slog.DiscardHandler))
@@ -130,7 +130,16 @@ func problemCode(body []byte) string {
 
 func (a *volumeAPI) createVolume(name string) volumeDTO {
 	a.t.Helper()
-	return want[volumeDTO](a.t, a.do(http.MethodPost, "/volumes", map[string]any{"name": name}), http.StatusCreated)
+	return a.createVolumeMode(name, "")
+}
+
+func (a *volumeAPI) createVolumeMode(name, mode string) volumeDTO {
+	a.t.Helper()
+	body := map[string]any{"name": name}
+	if mode != "" {
+		body["mode"] = mode
+	}
+	return want[volumeDTO](a.t, a.do(http.MethodPost, "/volumes", body), http.StatusCreated)
 }
 
 type mountReq struct {
@@ -193,12 +202,21 @@ func TestSandboxVolumePathRules(t *testing.T) {
 	w := a.createVolume("v2")
 	for _, path := range []string{
 		"data", "", "/", "/data/", "/a/../data", "/a//b", "/./a",
-		"/resources", "/resources/x", "/proc", "/proc/x", "/sys/x", "/dev", "/dev/shm", "/.orrery/x",
+		"/proc", "/proc/x", "/sys/x", "/dev", "/dev/shm", "/.orrery/x",
 	} {
 		t.Run(path, func(t *testing.T) {
 			a.createSandbox(mountReq{v.ID, path}).want(t, http.StatusBadRequest)
 		})
 	}
+	// /resources is no longer reserved: a migrated Resource mount is an
+	// ordinary Volume path (ticket 05).
+	t.Run("/resources is an ordinary path", func(t *testing.T) {
+		res := a.createVolume("res-" + uuid.NewString()[:8])
+		sb := want[sandboxDTO](t, a.createSandbox(mountReq{res.ID, "/resources/model"}), http.StatusCreated)
+		if len(sb.Volumes) != 1 || sb.Volumes[0].Path != "/resources/model" {
+			t.Fatalf("volumes = %+v", sb.Volumes)
+		}
+	})
 	t.Run("nested mounts", func(t *testing.T) {
 		a.createSandbox(mountReq{v.ID, "/data"}, mountReq{w.ID, "/data/sub"}).want(t, http.StatusBadRequest)
 	})
@@ -218,7 +236,7 @@ func TestSandboxVolumePathRules(t *testing.T) {
 	t.Run("/workspace and siblings, by id and name", func(t *testing.T) {
 		sb := want[sandboxDTO](t, a.createSandbox(mountReq{v.ID, "/workspace"}, mountReq{"v2", "/workspaces"}), http.StatusCreated)
 		sort.Slice(sb.Volumes, func(i, j int) bool { return sb.Volumes[i].Path < sb.Volumes[j].Path })
-		if len(sb.Volumes) != 2 || sb.Volumes[0] != (sandboxVolumeDTO{v.ID, "/workspace"}) || sb.Volumes[1] != (sandboxVolumeDTO{w.ID, "/workspaces"}) {
+		if len(sb.Volumes) != 2 || sb.Volumes[0] != (sandboxVolumeDTO{v.ID, "/workspace", "rw"}) || sb.Volumes[1] != (sandboxVolumeDTO{w.ID, "/workspaces", "rw"}) {
 			t.Fatalf("volumes = %+v", sb.Volumes)
 		}
 	})
@@ -265,6 +283,18 @@ func TestVolumeHeldByOneSandbox(t *testing.T) {
 	a.do(http.MethodDelete, "/volumes/"+w.ID, nil).want(t, http.StatusAccepted)
 	a.do(http.MethodPost, "/sandboxes/"+sb.ID+"/start", nil).want(t, http.StatusConflict)
 	a.createSandbox(mountReq{w.ID, "/data"}).want(t, http.StatusNotFound)
+}
+
+// A read-only Volume mounted by a running Sandbox is not deleted: its mount
+// would fail the Sandbox's next start. Once the Sandbox stops, the delete
+// succeeds.
+func TestReadOnlyVolumeDeleteWhileMounted(t *testing.T) {
+	a := newVolumeAPI(t)
+	v := a.createVolumeMode("shared", "ro")
+	sb := want[sandboxDTO](t, a.createSandbox(mountReq{v.ID, "/data"}), http.StatusCreated)
+	a.do(http.MethodDelete, "/volumes/"+v.ID, nil).want(t, http.StatusConflict)
+	a.stop(sb.ID)
+	a.do(http.MethodDelete, "/volumes/"+v.ID, nil).want(t, http.StatusAccepted)
 }
 
 // commitVolume records m as the Volume's new head, as a Volume commit would.
@@ -378,63 +408,19 @@ func TestVolumeFilesFromHeadGeneration(t *testing.T) {
 	}
 }
 
-func TestVolumePublishWritesOnlyAManifest(t *testing.T) {
-	a := newVolumeAPI(t)
-	v := a.createVolume("pub")
-	head := a.commitVolume(v.ID, a.fixtureTree())
-	objectsBefore := len(a.store.objects)
-
-	version := want[resourceVersionDTO](t, a.do(http.MethodPost, "/volumes/"+v.ID+"/publish",
-		map[string]any{"path": "data", "resource": "out"}), http.StatusAccepted)
-	if version.State != "pending" {
-		t.Fatalf("publish = %+v, want pending", version)
-	}
-	var prov volumeProvenance
-	if err := json.Unmarshal(version.Provenance, &prov); err != nil || prov.Volume.GenerationID == nil || *prov.Volume.GenerationID != head.String() || prov.Volume.Path != "data" {
-		t.Fatalf("provenance = %s", version.Provenance)
-	}
-	missing := want[resourceVersionDTO](t, a.do(http.MethodPost, "/volumes/"+v.ID+"/publish",
-		map[string]any{"path": "nope", "resource": "out"}), http.StatusAccepted)
-
-	// The publish holds its Generation while pending, even past a newer head.
-	a.commitVolume(v.ID, generation.Manifest{Kind: generation.KindTree})
-	if garbage(t, a.s.q, head) {
-		t.Fatal("a pending publish's Generation is garbage")
-	}
-
-	a.s.publishVolumes(a.ctx)
-	got, err := a.s.q.GetResourceVersion(a.ctx, uuid.MustParse(version.ID))
+// garbage reports whether id is listed as a garbage Generation.
+func garbage(t *testing.T, q *store.Queries, id uuid.UUID) bool {
+	t.Helper()
+	rows, err := q.ListGarbageGenerations(context.Background(), gcBatch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != "ready" || got.Address == nil {
-		t.Fatalf("published version = %s %v, want ready with an address", got.State, got.Address)
+	for _, g := range rows {
+		if g.ID == id {
+			return true
+		}
 	}
-	if len(a.store.objects) != objectsBefore {
-		t.Fatalf("objects %d -> %d: publishing from a Generation uploaded objects", objectsBefore, len(a.store.objects))
-	}
-	raw := a.store.manifests[a.user.String()+"/"+*got.Address]
-	var m manifest.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("stored manifest %q: %v", raw, err)
-	}
-	var entries []string
-	for _, e := range m.Entries {
-		entries = append(entries, e.Path+":"+e.Type+":"+e.Target+map[bool]string{true: ":x"}[e.Executable])
-	}
-	if got := strings.Join(entries, " "); got != "a.txt:file: hard:file: link:symlink:a.txt run.sh:file::x" {
-		t.Fatalf("manifest = %s", got)
-	}
-	resource, err := a.s.q.GetResource(a.ctx, got.ResourceID)
-	if err != nil || resource.CurrentVersionID == nil || *resource.CurrentVersionID != got.ID {
-		t.Fatalf("current = %v, %v, want %s", resource.CurrentVersionID, err, got.ID)
-	}
-	if failed, err := a.s.q.GetResourceVersion(a.ctx, uuid.MustParse(missing.ID)); err != nil || failed.State != "failed" {
-		t.Fatalf("publish of a missing path = %s, %v, want failed", failed.State, err)
-	}
-	if !garbage(t, a.s.q, head) {
-		t.Fatal("a superseded Generation no publish reads is kept")
-	}
+	return false
 }
 
 func TestVolumeHeadRetention(t *testing.T) {
@@ -454,35 +440,6 @@ func TestVolumeHeadRetention(t *testing.T) {
 	if _, err := a.s.q.GetGeneration(a.ctx, head); err == nil {
 		t.Fatal("the purge kept a deleted Volume's head")
 	}
-}
-
-func TestSandboxPublishRules(t *testing.T) {
-	a := newVolumeAPI(t)
-	v := a.createVolume("under")
-	sb := want[sandboxDTO](t, a.createSandbox(mountReq{v.ID, "/workspace/data"}), http.StatusCreated)
-	publish := "/sandboxes/" + sb.ID + "/publish"
-	for _, p := range []string{"data", "/workspace/data/x", "/resources/model", "/../etc"} {
-		a.do(http.MethodPost, publish, map[string]any{"path": p, "resource": "r"}).want(t, http.StatusBadRequest)
-	}
-	// Valid paths, relative or in the root filesystem; the Sandbox is not ready yet.
-	for _, p := range []string{"src", "/etc/app", "/workspace/datax"} {
-		a.do(http.MethodPost, publish, map[string]any{"path": p, "resource": "r"}).want(t, http.StatusConflict)
-	}
-}
-
-// garbage reports whether the purge would collect Generation id.
-func garbage(t *testing.T, q *store.Queries, id uuid.UUID) bool {
-	t.Helper()
-	rows, err := q.ListGarbageGenerations(context.Background(), 100000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, g := range rows {
-		if g.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 // The workspace field is gone without an alias period; the refusal names its
@@ -605,4 +562,119 @@ func TestMigratedVolumePendingOnItsNode(t *testing.T) {
 	if list := want[volumeList](t, a.do(http.MethodGet, "/volumes", nil), http.StatusOK); len(list.Items) != 1 || !list.Items[0].PendingMigration {
 		t.Fatalf("list = %+v, want pending_migration", list.Items)
 	}
+}
+
+// volumeModeDTO is the public Volume as a mode test reads it: the field is
+// absent until the API serves it.
+type volumeModeDTO struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Mode string `json:"mode"`
+}
+
+// A Volume is read-write unless it is created read-only; any other mode is
+// refused and the mode is shown on reads and in the list.
+func TestVolumeMode(t *testing.T) {
+	a := newVolumeAPI(t)
+	rw := want[volumeModeDTO](t, a.do(http.MethodPost, "/volumes", map[string]any{"name": "default"}), http.StatusCreated)
+	if rw.Mode != "rw" {
+		t.Fatalf("default mode = %q, want rw", rw.Mode)
+	}
+	ro := want[volumeModeDTO](t, a.do(http.MethodPost, "/volumes", map[string]any{"name": "shared", "mode": "ro"}), http.StatusCreated)
+	if ro.Mode != "ro" {
+		t.Fatalf("created mode = %q, want ro", ro.Mode)
+	}
+	for _, mode := range []any{"write", "RO", " rw", 1} {
+		a.do(http.MethodPost, "/volumes", map[string]any{"name": "bad-" + uuid.NewString()[:8], "mode": mode}).want(t, http.StatusBadRequest)
+	}
+	got := want[volumeModeDTO](t, a.do(http.MethodGet, "/volumes/"+ro.ID, nil), http.StatusOK)
+	if got.Mode != "ro" {
+		t.Fatalf("get mode = %q, want ro", got.Mode)
+	}
+	var list struct {
+		Items []volumeModeDTO `json:"items"`
+	}
+	r := a.do(http.MethodGet, "/volumes", nil)
+	r.want(t, http.StatusOK)
+	if err := json.Unmarshal(r.body, &list); err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]string{}
+	for _, v := range list.Items {
+		modes[v.Name] = v.Mode
+	}
+	if len(modes) != 2 || modes["default"] != "rw" || modes["shared"] != "ro" {
+		t.Fatalf("list modes = %v", modes)
+	}
+}
+
+// A read-only Volume is mounted by several Sandboxes at once, each pinning
+// the head current at create and again at start; a read-write Volume keeps
+// its single holder.
+func TestReadOnlyVolumeMultiMountPinsHead(t *testing.T) {
+	a := newVolumeAPI(t)
+	type mountMode struct {
+		Volume string `json:"volume"`
+		Path   string `json:"path"`
+		Mode   string `json:"mode"`
+	}
+	type sandboxModeDTO struct {
+		ID      string      `json:"id"`
+		Volumes []mountMode `json:"volumes"`
+	}
+	create := func(v volumeDTO, path string) sandboxModeDTO {
+		t.Helper()
+		return want[sandboxModeDTO](t, a.createSandbox(mountReq{v.ID, path}), http.StatusCreated)
+	}
+	volume := a.createVolumeMode("shared", "ro")
+	head1 := a.commitVolume(volume.ID, a.fixtureTree())
+	first := create(volume, "/data")
+	second := create(volume, "/mnt")
+	for name, sb := range map[string]sandboxModeDTO{"first": first, "second": second} {
+		if len(sb.Volumes) != 1 || sb.Volumes[0].Mode != "ro" || sb.Volumes[0].Volume != volume.ID {
+			t.Fatalf("%s mounts = %+v, want one ro mount of %s", name, sb.Volumes, volume.ID)
+		}
+		if got := a.pinnedGeneration(sb.ID, volume.ID); got == nil || *got != head1 {
+			t.Fatalf("%s pinned generation = %v, want %s", name, got, head1)
+		}
+	}
+
+	// Later uploads do not move a running mount.
+	head2 := a.commitVolume(volume.ID, generation.Manifest{Kind: generation.KindTree})
+	third := create(volume, "/other")
+	if got := a.pinnedGeneration(third.ID, volume.ID); got == nil || *got != head2 {
+		t.Fatalf("third pinned generation = %v, want %s", got, head2)
+	}
+	if got := a.pinnedGeneration(first.ID, volume.ID); got == nil || *got != head1 {
+		t.Fatalf("running mount moved to %v, want %s", got, head1)
+	}
+
+	// A start pins the head current then.
+	a.stop(first.ID)
+	a.do(http.MethodPost, "/sandboxes/"+first.ID+"/start", nil).want(t, http.StatusAccepted)
+	if got := a.pinnedGeneration(first.ID, volume.ID); got == nil || *got != head2 {
+		t.Fatalf("restart pinned generation = %v, want %s", got, head2)
+	}
+
+	// A read-write Volume keeps one holder.
+	rw := a.createVolume("exclusive")
+	want[sandboxModeDTO](t, a.createSandbox(mountReq{rw.ID, "/a"}), http.StatusCreated)
+	a.createSandbox(mountReq{rw.ID, "/b"}).want(t, http.StatusConflict)
+}
+
+// pinnedGeneration is the generation a Sandbox's mount of a Volume is pinned
+// to (sandbox_volumes.generation_id).
+func (a *volumeAPI) pinnedGeneration(sandboxID, volumeID string) *uuid.UUID {
+	a.t.Helper()
+	var raw *string
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT generation_id::text FROM sandbox_volumes WHERE sandbox_id = $1 AND volume_id = $2`,
+		uuid.MustParse(sandboxID), uuid.MustParse(volumeID)).Scan(&raw); err != nil {
+		a.t.Fatal(err)
+	}
+	if raw == nil {
+		return nil
+	}
+	id := uuid.MustParse(*raw)
+	return &id
 }

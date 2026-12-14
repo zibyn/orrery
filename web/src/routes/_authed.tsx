@@ -6,7 +6,6 @@ import {
   KeyRound,
   Layers,
   LogOut,
-  Package,
   ScrollText,
   Server,
   Users,
@@ -58,7 +57,7 @@ export const Route = createFileRoute('/_authed')({
 })
 
 type NavItem = {
-  to: '/sandboxes' | '/snapshots' | '/volumes' | '/resources' | '/secrets' | '/admin/users' | '/admin/nodes' | '/admin/audit'
+  to: '/sandboxes' | '/snapshots' | '/volumes' | '/secrets' | '/admin/users' | '/admin/nodes' | '/admin/audit'
   label: () => string
   icon: React.ComponentType
 }
@@ -72,7 +71,6 @@ const NAV: { label: () => string; items: readonly NavItem[] }[] = [
       { to: '/sandboxes', label: () => m.nav_sandboxes(), icon: Boxes },
       { to: '/snapshots', label: () => m.nav_snapshots(), icon: Layers },
       { to: '/volumes', label: () => m.nav_volumes(), icon: Database },
-      { to: '/resources', label: () => m.nav_resources(), icon: Package },
     ],
   },
   {

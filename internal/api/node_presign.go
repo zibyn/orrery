@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"sort"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,11 +35,12 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 	if method != "GET" && method != "PUT" {
 		return nil, status.Error(codes.InvalidArgument, `method must be "GET" or "PUT"`)
 	}
-	if lists := nonEmpty(req.GetSha256()) + nonEmpty(req.GetManifests()) + nonEmpty(req.GetGenerations()); lists != 1 {
-		return nil, status.Error(codes.InvalidArgument, "exactly one of sha256, manifests or generations is required")
+	if len(req.GetManifests()) > 0 {
+		// Volumes read their content through Generations, not manifests.
+		return nil, status.Error(codes.InvalidArgument, "manifests are not supported")
 	}
-	if method == "PUT" && len(req.GetManifests()) > 0 {
-		return nil, status.Error(codes.InvalidArgument, "manifests can only be signed for GET")
+	if lists := nonEmpty(req.GetSha256()) + nonEmpty(req.GetGenerations()); lists != 1 {
+		return nil, status.Error(codes.InvalidArgument, "exactly one of sha256 or generations is required")
 	}
 	if n.s.objects == nil {
 		return nil, status.Error(codes.Unavailable, "object storage is not configured")
@@ -66,18 +66,6 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 		}
 		owners = append(owners, owner)
 	}
-	manifestOwners := make([]uuid.UUID, 0, len(req.GetManifests()))
-	for _, address := range req.GetManifests() {
-		owner, ok, err := n.s.authorizeSandboxManifest(ctx, node, address)
-		if err != nil {
-			n.s.log.Error("authorize presign manifest", "node_id", node.ID, "error", err)
-			return nil, status.Error(codes.Internal, "authorize manifest")
-		}
-		if !ok {
-			return nil, status.Error(codes.InvalidArgument, "manifest is not authorized for this Node")
-		}
-		manifestOwners = append(manifestOwners, owner)
-	}
 
 	generationOwners := make([]uuid.UUID, 0, len(req.GetGenerations()))
 	for _, id := range req.GetGenerations() {
@@ -92,7 +80,7 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 		generationOwners = append(generationOwners, owner)
 	}
 
-	resp := &nodev1.PresignResponse{Urls: make([]string, 0, len(req.GetSha256())+len(req.GetManifests())+len(req.GetGenerations()))}
+	resp := &nodev1.PresignResponse{Urls: make([]string, 0, len(req.GetSha256())+len(req.GetGenerations()))}
 	for i, digest := range req.GetSha256() {
 		var url string
 		if method == "PUT" {
@@ -103,14 +91,6 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 		if err != nil {
 			n.s.log.Error("presign object", "node_id", node.ID, "error", err)
 			return nil, status.Error(codes.Internal, "presign object")
-		}
-		resp.Urls = append(resp.Urls, url)
-	}
-	for i, address := range req.GetManifests() {
-		url, err := n.s.objects.PresignManifestGetURL(ctx, manifestOwners[i].String(), address)
-		if err != nil {
-			n.s.log.Error("presign manifest", "node_id", node.ID, "error", err)
-			return nil, status.Error(codes.Internal, "presign manifest")
 		}
 		resp.Urls = append(resp.Urls, url)
 	}
@@ -160,136 +140,45 @@ func (s *Server) authorizeGeneration(ctx context.Context, node store.Node, rawID
 	return owner, true, nil
 }
 
-// The authorization queries below are the seam between the Node and the
-// reference tables: only objects of a Sandbox allocated to this Node (and that
-// Sandbox's ResourceVersions) may be signed for GET, and only objects missing
-// from a publish running on this Node may be signed for PUT. Each returns the
-// CAS owner whose key the URL addresses (the CAS model: keys are owner-scoped, and
-// a Node is not a User).
-
-// authorizeSandboxObject reports whether sha256 is stored in a ResourceVersion
-// mounted by a Sandbox (including a build row) allocated to this Node.
-//
-// If every owner-scoped copy is missing from the object store, the versions
-// that reference it are marked unavailable and the stale cas_objects rows are
-// deleted, so a later upload re-issues PUTs (schema.md, api.md §3). The
-// signature is refused either way: the Agent reports resource_fetch_failed
-// after its retries.
+// authorizeSandboxObject reports whether sha256 is stored in a Generation
+// that a Sandbox allocated to this Node has as its head or mounts read-only.
+// It returns the owner whose CAS key the URL addresses (the CAS model: keys
+// are owner-scoped, and a Node is not a User).
 func (s *Server) authorizeSandboxObject(ctx context.Context, node store.Node, sha256 string) (uuid.UUID, bool, error) {
-	refs, err := s.q.ListNodeSandboxObjectRefs(ctx, store.ListNodeSandboxObjectRefsParams{
+	owner, err := s.q.FindNodeHeadGenerationObjectOwner(ctx, store.FindNodeHeadGenerationObjectOwnerParams{
 		NodeID: &node.ID, Sha256: sha256,
 	})
-	if err != nil {
-		return uuid.Nil, false, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
 	}
-	if len(refs) == 0 {
-		owner, err := s.q.FindNodeHeadGenerationObjectOwner(ctx, store.FindNodeHeadGenerationObjectOwnerParams{
-			NodeID: &node.ID, Sha256: sha256,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, false, nil
-		}
-		return owner, err == nil, err
-	}
-	// The same bytes may legitimately belong to several owners on one Node.
-	// Any existing owner-scoped copy serves the content; only when none
-	// exists is the version actually unavailable.
-	owners := make([]uuid.UUID, 0, len(refs))
-	seen := make(map[uuid.UUID]struct{}, len(refs))
-	for _, ref := range refs {
-		if _, exists := seen[ref.OwnerID]; exists {
-			continue
-		}
-		seen[ref.OwnerID] = struct{}{}
-		owners = append(owners, ref.OwnerID)
-	}
-	sort.Slice(owners, func(i, j int) bool { return owners[i].String() < owners[j].String() })
-	for _, owner := range owners {
-		stored, err := s.objects.HeadSHA256(ctx, owner.String(), sha256)
-		if err == nil && stored == sha256 {
-			return owner, true, nil
-		}
-		if err != nil && !errors.Is(err, objectstore.ErrNotFound) {
-			return uuid.Nil, false, err
-		}
-	}
-	if err := s.markObjectsMissing(ctx, sha256, refs, owners); err != nil {
-		return uuid.Nil, false, err
-	}
-	return uuid.Nil, false, nil
+	return owner, err == nil, err
 }
 
-// markObjectsMissing records the object-store 404: every referencing version
-// on this Node becomes unavailable and the CAS rows that named the objects go
-// away (schema.md).
-func (s *Server) markObjectsMissing(ctx context.Context, sha256 string, refs []store.ListNodeSandboxObjectRefsRow, owners []uuid.UUID) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
-	q := s.q.WithTx(tx)
-	for _, ref := range refs {
-		if _, err := q.MarkResourceVersionUnavailable(ctx, ref.VersionID); err != nil {
-			return err
-		}
-	}
-	for _, owner := range owners {
-		if err := q.DeleteCASObject(ctx, store.DeleteCASObjectParams{
-			OwnerID: owner, Sha256: sha256,
-		}); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
-}
-
-// authorizePublishObject reports whether sha256 is one of the objects of a
-// pending Sandbox publish or open Generation upload assigned to this Node
-// (node-protocol.md "Generation 提交") and is still missing from
-// the store (node-protocol.md "Presign"). It returns the Resource owner whose
-// CAS key the URL addresses (the CAS model: keys are owner-scoped).
+// authorizePublishObject reports whether sha256 is one of the objects of an
+// open Generation upload assigned to this Node (node-protocol.md "Generation
+// 提交") and is still missing from the store (node-protocol.md "Presign"). It
+// returns the owner whose CAS key the URL addresses (the CAS model: keys are
+// owner-scoped).
 func (s *Server) authorizePublishObject(ctx context.Context, node store.Node, sha256 string) (uuid.UUID, bool, error) {
 	if s.objects == nil {
 		return uuid.Nil, false, nil
 	}
-	nodeID := node.ID
-	owner, err := s.q.FindPublishObjectOwner(ctx, store.FindPublishObjectOwnerParams{
-		NodeID: &nodeID, Sha256: sha256,
+	owner, err := s.q.FindGenerationUploadObjectOwner(ctx, store.FindGenerationUploadObjectOwnerParams{
+		NodeID: node.ID, Sha256: sha256,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		owner, err = s.q.FindGenerationUploadObjectOwner(ctx, store.FindGenerationUploadObjectOwnerParams{
-			NodeID: nodeID, Sha256: sha256,
-		})
-	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
 	if err != nil {
 		return uuid.Nil, false, err
 	}
-	// The Agent receives the missing set from SubmitManifest, but verify it:
+	// The Agent receives the missing set from SubmitGeneration, but verify it:
 	// an object that is already stored and correct needs no PUT.
 	stored, err := s.objects.HeadSHA256(ctx, owner.String(), sha256)
 	if err == nil && stored == sha256 {
 		return uuid.Nil, false, nil
 	}
 	if err != nil && !errors.Is(err, objectstore.ErrNotFound) {
-		return uuid.Nil, false, err
-	}
-	return owner, true, nil
-}
-
-// authorizeSandboxManifest reports whether address is the manifest of a
-// ResourceVersion mounted by a Sandbox allocated to this Node.
-func (s *Server) authorizeSandboxManifest(ctx context.Context, node store.Node, address string) (uuid.UUID, bool, error) {
-	owner, err := s.q.ListNodeSandboxManifestOwner(ctx, store.ListNodeSandboxManifestOwnerParams{
-		NodeID: &node.ID, Address: &address,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, false, nil
-	}
-	if err != nil {
 		return uuid.Nil, false, err
 	}
 	return owner, true, nil

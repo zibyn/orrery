@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 
 // TestSnapshotBuildRun is the "snapshot-build-run" acceptance scenario (#89):
 // a Snapshot builds on the Node's host build API from a platform base, a
-// Resource-backed named context and a Secret; the build log is readable
+// Volume-backed named context and a Secret; the build log is readable
 // through /execs/{id}/output, the build's RUN lands in a orrery-build-*.slice,
 // the result runs a Sandbox, and the build does not count toward User Quota.
 // A failing Dockerfile ends the version failed.
@@ -38,17 +37,24 @@ func TestSnapshotBuildRun(t *testing.T) {
 	startAgentWith(t, state, dataRoot, "--reserve-cpu", "0")
 	waitForNodeReady(t, admin, nodeName)
 
-	// A Resource-backed named context.
-	cli := newCLIRunner(t, admin)
-	resourceName := fmt.Sprintf("build-ctx-%d", suffix)
-	src := t.TempDir()
+	// A Volume-backed named context: a Sandbox writes the tree, and its stop
+	// commits the head and releases the Volume for the build.
+	volumeName := fmt.Sprintf("build-ctx-%d", suffix)
+	volumeID := createVolume(t, admin, volumeName)
 	contextValue := fmt.Sprintf("context-%d\n", suffix)
-	writeTestFile(t, filepath.Join(src, "probe.txt"), contextValue, 0o644)
-	var resourceVersion resourceVersionView
-	mustJSON(t, cli.run(t, "", "resource", "push", src, resourceName), &resourceVersion)
-	if resourceVersion.State != "ready" {
-		t.Fatalf("context ResourceVersion = %+v, want ready", resourceVersion)
+	writerBody := func(name string) map[string]any {
+		return map[string]any{
+			"name": name, "cpu": 0.5, "memory": 128 << 20, "idle_stop": 0,
+			"volumes": []map[string]string{{"volume": volumeName, "path": "/data"}},
+		}
 	}
+	writer := createReadySandboxWith(t, admin, writerBody(volumeName+"-w1"))
+	t.Cleanup(func() { deleteSandbox(t, admin, writer) })
+	execOutput(t, admin, writer, fmt.Sprintf("printf %%s %s > /data/probe.txt\n", shellQuote(contextValue)))
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+writer+"/stop", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("stop context writer: %d %s", status, data)
+	}
+	waitForSandboxState(t, admin, writer, "stopped", 3*time.Minute)
 
 	// A build Secret. It must appear in the build log nowhere.
 	secretName := fmt.Sprintf("build-secret-%d", suffix)
@@ -60,15 +66,17 @@ func TestSnapshotBuildRun(t *testing.T) {
 
 	quotaBefore := myQuota(t, admin)
 	snapshot := createTestSnapshot(t, admin, fmt.Sprintf("e2e-build-%d", suffix))
-	dockerfile := "FROM base\n" +
-		"COPY --from=ctx probe.txt /ctxfile\n" +
-		"RUN --mount=type=secret,id=token cat /ctxfile > /probe && " +
+	dockerfile := "FROM ctx AS ctxstage\n" +
+		"FROM base\n" +
+		"COPY --from=ctxstage probe.txt /ctxfile\n" +
+		"RUN --mount=type=bind,from=ctx,target=/c cat /c/probe.txt > /runctx\n" +
+		"RUN --mount=type=secret,id=token cat /ctxfile /runctx > /probe && " +
 		"cat /run/secrets/token >> /probe && echo >> /probe && " +
 		"cat /proc/self/cgroup >> /probe && sleep 10\n"
 	version := startBuild(t, admin, snapshot.ID, map[string]any{
 		"dockerfile": dockerfile,
 		"base":       platformName,
-		"contexts":   map[string]string{"ctx": resourceName},
+		"contexts":   map[string]string{"ctx": volumeName},
 		"secrets":    map[string]string{"token": secretName},
 	})
 	if version.Source != "build" || version.BuildExecID == nil {
@@ -119,8 +127,9 @@ func TestSnapshotBuildRun(t *testing.T) {
 	var provenance struct {
 		FromDigests []string `json:"from_digests"`
 		Contexts    []struct {
-			Name    string `json:"name"`
-			Address string `json:"address"`
+			Name         string `json:"name"`
+			VolumeID     string `json:"volume_id"`
+			GenerationID string `json:"generation_id"`
 		} `json:"contexts"`
 	}
 	if err := json.Unmarshal(ready.Provenance, &provenance); err != nil {
@@ -130,7 +139,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 		t.Fatalf("build provenance has no FROM digests: %s", ready.Provenance)
 	}
 	if len(provenance.Contexts) != 1 || provenance.Contexts[0].Name != "ctx" ||
-		provenance.Contexts[0].Address != *resourceVersion.Address {
+		provenance.Contexts[0].VolumeID != volumeID || provenance.Contexts[0].GenerationID == "" {
 		t.Fatalf("build provenance contexts = %+v", provenance.Contexts)
 	}
 
@@ -187,6 +196,35 @@ func TestSnapshotBuildRun(t *testing.T) {
 	current := findSnapshot(t, admin, snapshot.Name)
 	if current.CurrentVersionID == nil || *current.CurrentVersionID != version.ID {
 		t.Fatalf("current version = %v, want the successful build %s", current.CurrentVersionID, version.ID)
+	}
+
+	// A Volume write after the first build moves the head; the next build pins
+	// the new Generation, while the first build kept the one it pinned.
+	writer2 := createReadySandboxWith(t, admin, writerBody(volumeName+"-w2"))
+	t.Cleanup(func() { deleteSandbox(t, admin, writer2) })
+	execOutput(t, admin, writer2, "printf 'changed' > /data/probe.txt\n")
+	if status, data := call(t, http.MethodPost, "/api/v1/sandboxes/"+writer2+"/stop", admin, nil); status != http.StatusAccepted {
+		t.Fatalf("stop second context writer: %d %s", status, data)
+	}
+	waitForSandboxState(t, admin, writer2, "stopped", 3*time.Minute)
+	second := startBuild(t, admin, snapshot.ID, map[string]any{
+		"dockerfile": "FROM base\nCOPY --from=ctx probe.txt /ctxfile\nRUN cat /ctxfile > /probe2\n",
+		"base":       platformName,
+		"contexts":   map[string]string{"ctx": volumeName},
+	})
+	secondReady := waitForSnapshotVersion(t, admin, snapshot.ID, second.ID, "ready", 5*time.Minute)
+	var secondProvenance struct {
+		Contexts []struct {
+			GenerationID string `json:"generation_id"`
+		} `json:"contexts"`
+	}
+	if err := json.Unmarshal(secondReady.Provenance, &secondProvenance); err != nil {
+		t.Fatalf("decode second build provenance: %v", err)
+	}
+	firstGeneration := provenance.Contexts[0].GenerationID
+	if len(secondProvenance.Contexts) != 1 || secondProvenance.Contexts[0].GenerationID == "" ||
+		secondProvenance.Contexts[0].GenerationID == firstGeneration {
+		t.Fatalf("second build Generation = %+v, want a new head, not %s", secondProvenance.Contexts, firstGeneration)
 	}
 }
 

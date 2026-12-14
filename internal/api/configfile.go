@@ -55,11 +55,10 @@ type fileConfig struct {
 		Timeout string  `yaml:"timeout"`
 	} `yaml:"builds"`
 	Logs struct {
-		ExecCap            int64  `yaml:"exec_cap"`
-		ExecRetention      string `yaml:"exec_retention"`
-		AuditRetention     string `yaml:"audit_retention"`
-		ResourceVersionTTL string `yaml:"resource_version_ttl"`
-		CASGrace           string `yaml:"cas_grace"`
+		ExecCap        int64  `yaml:"exec_cap"`
+		ExecRetention  string `yaml:"exec_retention"`
+		AuditRetention string `yaml:"audit_retention"`
+		CASGrace       string `yaml:"cas_grace"`
 	} `yaml:"logs"`
 	EncryptionKeys []encryptionKeyFile `yaml:"encryption_keys"`
 	OIDC           struct {
@@ -117,7 +116,6 @@ func defaultFileConfig() *fileConfig {
 	f.Logs.ExecCap = 16 << 20
 	f.Logs.ExecRetention = "720h"
 	f.Logs.AuditRetention = "0"
-	f.Logs.ResourceVersionTTL = "720h"
 	f.Logs.CASGrace = "24h"
 	f.S3.Endpoint = "http://rustfs:9000"
 	f.S3.Bucket = "orrery"
@@ -285,9 +283,6 @@ func (o envOverride) apply(f *fileConfig) error {
 	if v, ok := o.get("logs.audit_retention", "ORRERY_AUDIT_RETENTION"); ok {
 		f.Logs.AuditRetention = v
 	}
-	if v, ok := o.get("logs.resource_version_ttl", "ORRERY_RESOURCE_VERSION_TTL"); ok {
-		f.Logs.ResourceVersionTTL = v
-	}
 	if v, ok := o.get("logs.cas_grace", "ORRERY_CAS_GRACE"); ok {
 		f.Logs.CASGrace = v
 	}
@@ -395,9 +390,6 @@ func (f *fileConfig) toConfig(logger *slog.Logger) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.AuditRetention, err = retention("logs.audit_retention", f.Logs.AuditRetention); err != nil {
-		return Config{}, err
-	}
-	if cfg.ResourceVersionTTL, err = retention("logs.resource_version_ttl", f.Logs.ResourceVersionTTL); err != nil {
 		return Config{}, err
 	}
 	if cfg.CASGrace, err = retention("logs.cas_grace", f.Logs.CASGrace); err != nil {

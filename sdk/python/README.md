@@ -66,7 +66,7 @@ except OrreryError as err:
 - 文件（§5 全部）：list、stat、读（Range）、写、mkdir、move、delete、tar 下载与上传
 - Secret：put、list、delete
 
-不覆盖 Resource 上传、publish、端口转发和 PTY。
+不覆盖端口转发和 PTY。
 
 ## 开发
 

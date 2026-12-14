@@ -109,16 +109,21 @@ func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRo
 	if err := json.Unmarshal(version.Request, &request); err != nil || request.Build == nil || request.Build.Dockerfile == "" {
 		return nil, fmt.Errorf("build request is missing or malformed: %w", err)
 	}
-	mounts, err := r.s.q.ListSandboxResourceMounts(ctx, sb.ID)
+	mounts, err := r.s.q.ListSandboxVolumeMounts(ctx, sb.ID)
 	if err != nil {
 		return nil, err
 	}
 	contexts := make([]*nodev1.BuildContext, 0, len(mounts))
 	for _, mount := range mounts {
-		if mount.Address == nil {
-			return nil, fmt.Errorf("context %q has no manifest address", mount.Mount)
+		name, ok := buildContextName(mount.Path)
+		if !ok {
+			continue
 		}
-		contexts = append(contexts, &nodev1.BuildContext{Name: mount.Mount, Address: *mount.Address})
+		context := &nodev1.BuildContext{Name: name, VolumeId: mount.VolumeID.String()}
+		if mount.GenerationID != nil {
+			context.GenerationId = mount.GenerationID.String()
+		}
+		contexts = append(contexts, context)
 	}
 	// Secrets are decrypted only when the command is sent, the same rule as
 	// StartExec.secret_env (schema.md, node-protocol.md).

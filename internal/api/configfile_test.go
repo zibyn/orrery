@@ -118,7 +118,7 @@ access:
 enrollment_packet_ttl: 2h
 quotas: {default_gpu: 2, default_sandbox: 5}
 logs: {exec_cap: 1024, exec_retention: 26h, audit_retention: 0,
-       resource_version_ttl: 48h, cas_grace: 3h}
+       cas_grace: 3h}
 lifecycle: {pty_idle_seconds: 30, idle_stop_seconds: 60, admission_timeout: 5m}
 builds: {cpu: 2, memory: 1073741824, timeout: 10m}
 s3: {secret_key: s3-secret}
@@ -143,7 +143,7 @@ s3: {secret_key: s3-secret}
 		t.Fatalf("quotas = %d, %d", cfg.DefaultGPUQuota, cfg.DefaultSandboxQuota)
 	}
 	if cfg.ExecLogCap != 1024 || cfg.ExecLogRetention != 26*time.Hour ||
-		cfg.AuditRetention != 0 || cfg.ResourceVersionTTL != 48*time.Hour || cfg.CASGrace != 3*time.Hour {
+		cfg.AuditRetention != 0 || cfg.CASGrace != 3*time.Hour {
 		t.Fatalf("logs = %+v", cfg)
 	}
 	if cfg.PtyIdleSeconds != 30 || cfg.IdleStopSeconds != 60 {
@@ -175,7 +175,7 @@ s3: {secret_key: s3-secret}
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.ExecLogCap != 16<<20 || cfg.ExecLogRetention != 720*time.Hour ||
-		cfg.ResourceVersionTTL != 720*time.Hour || cfg.CASGrace != 24*time.Hour {
+		cfg.CASGrace != 24*time.Hour {
 		t.Fatalf("log defaults = %+v", cfg)
 	}
 	if cfg.BuildCPU != 4 || cfg.BuildMemory != 8<<30 {

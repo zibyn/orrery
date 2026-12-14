@@ -161,10 +161,11 @@ containerd、buildkitd 和 runsc 不用运维准备：脚本把包里的运行�
 
 - `orrery-containerd`：Agent 私有的 containerd，socket `/run/orrery/containerd/containerd.sock`，root `/var/lib/orrery-agent/containerd`，配置 `/etc/orrery-agent/containerd.toml`。它不读宿主的 `/etc/containerd/conf.d`、不开 NRI 和 CRI，所以可以和宿主上的 Docker 及其 containerd 并存，互不影响。
 - `orrery-buildkitd`：Snapshot 构建用，socket `/run/orrery/buildkit/buildkitd.sock`，配置 `/etc/orrery-agent/buildkitd.toml`。`--runtime local` 的 Node 也装它（构建与 Runtime 无关），但不装 `orrery-containerd`。
-- `orrery-resourcefs`：Resource 的懒加载挂载（`orrery-agent resourcefs`，`runtime.md` §11），每个版本一个只读 FUSE 挂载，在 `/var/lib/orrery/resources/<address>`，块缓存在 `/var/lib/orrery/cache/blocks/`。`--runtime local` 的 Node 也装它。它独立于 Agent，Agent 重启不影响挂载。
+- `orrery-volumefs`：卷的懒加载挂载（`orrery-agent volumefs`，`runtime.md` §11、§17），每个挂载的 Generation 一个 FUSE 实例：`rw` 卷可写，`ro` 卷和构建上下文只读，挂在 `/var/lib/orrery/volumes/<volume_id>/mnt`，块缓存在 `/var/lib/orrery/cache/blocks/`。`--runtime local` 的 Node 也装它。它独立于 Agent，Agent 重启不影响挂载。
   - **崩溃**：`Restart=always` 会把它拉起来，但已有的挂载随旧进程失效（读取返回 `Transport endpoint is not connected`），直到用到它们的 Sandbox 重启。
-  - **升级**：脚本从不 `restart` 它。二进制或 unit 变了时执行 `systemctl reload-or-restart`，运行中的服务只会 reload（没在运行时才是启动）：`ExecReload` 以 `--takeover` 启动新二进制，新进程经控制 socket 从旧进程接过每个挂载的 `/dev/fuse` 会话，向 systemd 报 `MAINPID` 成为主进程（`Type=notify`、`NotifyAccess=all`），旧进程处理完手上的请求后退出，挂载不断，正在读的 Sandbox 不出错。交接失败（包括新进程 80 秒内没接管完）时 reload 报错、脚本停下，旧进程继续服务。Agent 带 `--data-root` 时，脚本把同一目录传给 `orrery-resourcefs`。Agent 和它是同一个二进制，所以每次 Agent 升级都会交接一次。二进制和 unit 都没变时什么也不做。不要手动 `systemctl restart orrery-resourcefs`，那会断掉所有 Resource 挂载。
-- `orrery-agent`：`Wants=` 加 `After=orrery-resourcefs` 和 `orrery-containerd`，containerd 重启时 Agent 自己重连，不跟着重启。
+  - **升级**：脚本从不 `restart` 它。二进制或 unit 变了时执行 `systemctl reload-or-restart`，运行中的服务只会 reload（没在运行时才是启动）：`ExecReload` 以 `--takeover` 启动新二进制，新进程经控制 socket 从旧进程接过每个挂载的 `/dev/fuse` 会话，向 systemd 报 `MAINPID` 成为主进程（`Type=notify`、`NotifyAccess=all`），旧进程处理完手上的请求后退出，挂载不断，正在读的 Sandbox 不出错。交接失败（包括新进程 80 秒内没接管完）时 reload 报错、脚本停下，旧进程继续服务。Agent 带 `--data-root` 时，脚本把同一目录传给 `orrery-volumefs`。Agent 和它是同一个二进制，所以每次 Agent 升级都会交接一次。二进制和 unit 都没变时什么也不做。不要手动 `systemctl restart orrery-volumefs`，那会断掉所有卷挂载。
+  - **从 `orrery-resourcefs` 升级**：新版本把单元改名为 `orrery-volumefs`，`resourcefs` 子命令不再存在。脚本会停掉并删除旧的 `orrery-resourcefs.service`，再启动新单元；升级前先停止还挂着卷的 Sandbox。
+- `orrery-agent`：`Wants=` 加 `After=orrery-volumefs` 和 `orrery-containerd`，containerd 重启时 Agent 自己重连，不跟着重启。
 
 两份配置每次运行都重新生成，手改会被覆盖。重跑时只有 `containerd` 或 `buildkitd` 的二进制、配置或 unit 变了，才重启对应服务；containerd 重启不影响运行中的 Exec。Agent 每次都重启。
 
@@ -204,7 +205,7 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
   sed -i 's/^ORRERY_VERSION=.*/ORRERY_VERSION=<旧版本>/' .env && docker compose up -d
   ```
 
-- Node：下载、校验、替换二进制后重启 `orrery-agent`，`orrery-containerd`、`orrery-buildkitd` 只在变了时重启，`orrery-resourcefs` 只在变了时交接（`reload`，不重启，见上）；不带 `--runtime` 或 `--` 参数时保留 Agent 现有的启动参数。允许装旧版本，Control Plane 会把它标为 `outdated`。
+- Node：下载、校验、替换二进制后重启 `orrery-agent`，`orrery-containerd`、`orrery-buildkitd` 只在变了时重启，`orrery-volumefs` 只在变了时交接（`reload`，不重启，见上）；不带 `--runtime` 或 `--` 参数时保留 Agent 现有的启动参数。允许装旧版本，Control Plane 会把它标为 `outdated`。
 
 从自带用户系统切到 Polaris的那次升级前，先按 `docs/polaris-migration.md` 把现有 User 迁到 Polaris。去掉密码的那个版本在还有登录用的 User 没关联到所配置的 Polaris issuer 时拒绝迁移数据库，并列出这些 User。
 
@@ -216,18 +217,18 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
 
 - 临时 Workspace 成为它的 Sandbox 自己的 `/workspace`；
 - 持久 Workspace 成为同 ID 的卷，名字 `workspace-<ID 前 8 位十六进制>`；以读写方式挂着它的 Sandbox 改为把这个卷挂在 `/workspace`；
-- 只读挂载直接删掉，要共享就把卷 publish 成 Resource 再挂；
+- 只读挂载直接删掉，要共享就把卷建成 `ro` 卷再挂；
 - 还在进行中的 Workspace publish 以 `publish_failed` 结束，升级后重新发起。
 
 **内容是惰性迁移的。** 迁移只改数据库，目录仍在原 Node 的 `<data-root>/workspaces/<id>`（表 `legacy_dirs`）：
 
 - 升级时正在运行的 Sandbox 保留原来的 bind mount 一直跑到停止。
 - 之后这个 Sandbox，以及挂着对应卷的 Sandbox，只放到目录所在的 Node 上；那台 Node 暂停、资源不够时就排队等。下一次在那里启动时 Agent 把目录合并进去，之后的提交（停止时，卷还会每 60 秒一次）把它上传到对象存储，这才不再固定在这台 Node 上。
-- 在那之前卷的 `pending_migration` 为真，控制台卷详情页会注明，文件接口和卷 publish 看到的是空目录，不是数据丢了。
+- 在那之前卷的 `pending_migration` 为真，控制台卷详情页会注明，卷文件接口看到的是空目录，不是数据丢了。
 - 目录所在的 Node 被宣告 lost 或删除时，没上传的目录按丢失处理，和以前 Node 丢失时一样。所以升级后先别删 Node；想尽快把数据搬进对象存储，就把这些 Sandbox 各启动、停止一次。还剩多少没迁移：`docker compose exec -T postgres psql -U orrery orrery -c 'SELECT node_id, count(*) FROM legacy_dirs GROUP BY node_id'`。
 - 计数为 0 之后，`<data-root>/workspaces` 可以在各 Node 上手动删掉：Sandbox 或卷在合并前就被删除时，它的目录会一直留在那里。
 
-**把代码仓库拷出卷。** 卷经 FUSE（`orrery-resourcefs`）挂载，Git 这类大量小文件的操作在上面很慢。挂在 `/workspace` 的卷里如果有仓库，在 Sandbox 里把它拷进 Sandbox 自己的文件系统（卷挂载点以外的路径，例如 `cp -a /workspace/<仓库> ~/<仓库>`），之后在那里工作；Sandbox 自己的文件系统停止时一样会提交，换 Node 启动也还在。卷留给要在 Sandbox 之间交接的数据。
+**把代码仓库拷出卷。** 卷经 FUSE（`orrery-volumefs`）挂载，Git 这类大量小文件的操作在上面很慢。挂在 `/workspace` 的卷里如果有仓库，在 Sandbox 里把它拷进 Sandbox 自己的文件系统（卷挂载点以外的路径，例如 `cp -a /workspace/<仓库> ~/<仓库>`），之后在那里工作；Sandbox 自己的文件系统停止时一样会提交，换 Node 启动也还在。卷留给要在 Sandbox 之间交接的数据。
 
 另外：停止现在要等文件系统和卷提交完才结束，写了很多数据的 Sandbox 停得慢；对象存储要容纳所有 Sandbox 的差异，按这个估算容量。
 
@@ -249,12 +250,12 @@ services:
 
 ## 卸载 Node
 
-先在 Control Plane 删除这台 Node 上的 Sandbox（或 drain 后等它们停下）。还在用 Resource 的 Sandbox 会在 `orrery-resourcefs` 停止后读取失败。然后：
+先在 Control Plane 删除这台 Node 上的 Sandbox（或 drain 后等它们停下）。还挂着卷的 Sandbox 会在 `orrery-volumefs` 停止后读取失败。然后：
 
 ```sh
-systemctl disable --now orrery-agent orrery-resourcefs orrery-buildkitd orrery-containerd
-for m in /var/lib/orrery/resources/*; do [ -d "$m" ] && umount -l "$m"; done  # 用了 --data-root 时换成那个目录
-rm -f /etc/systemd/system/orrery-{agent,resourcefs,buildkitd,containerd}.service && systemctl daemon-reload
+systemctl disable --now orrery-agent orrery-volumefs orrery-buildkitd orrery-containerd
+for m in /var/lib/orrery/volumes/*/mnt; do [ -d "$m" ] && umount -l "$m"; done  # 用了 --data-root 时换成那个目录
+rm -f /etc/systemd/system/orrery-{agent,volumefs,buildkitd,containerd}.service && systemctl daemon-reload
 rm -rf /opt/orrery /etc/orrery-agent /var/lib/orrery-agent /var/lib/orrery
 ```
 

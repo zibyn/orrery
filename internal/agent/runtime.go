@@ -84,15 +84,14 @@ type Runtime struct {
 	// client makes one-shot Node RPCs outside the Control stream (Presign).
 	client nodev1.NodeClient
 
-	// resourcefs mounts Resource versions (runtime.md §11); resourceRefs
-	// counts their holders and outlives each Control stream.
-	resourcefs   resourceMounter
-	resourceRefs *resourceRefs
 	// volumes is the daemon's writable side (runtime.md §17); runningLoops
 	// commit running Sandboxes' filesystems and Volumes periodically.
 	volumes      volumeMounter
 	runningLoops runningLoops
 	uploads      *uploadGate
+	// volumeGenerationRefs counts Sandboxes mounting read-only Volume
+	// Generations and outlives each Control stream.
+	volumeGenerationRefs *generationRefs
 	// commitLocks holds each Sandbox's commitLock.
 	commitLocks sync.Map
 	// commitRequests is each Sandbox's last CommitSandbox request committed.
@@ -114,17 +113,17 @@ type Runtime struct {
 
 func newRuntime(provider, dataRoot, nodeID string) *Runtime {
 	return &Runtime{
-		dataRoot:       dataRoot,
-		diskUsage:      diskUsage,
-		nodeID:         nodeID,
-		provider:       provider,
-		execs:          make(map[string]struct{}),
-		ptyAttachments: make(map[string]int),
-		buildCancels:   make(map[string]context.CancelCauseFunc),
-		buildDone:      make(map[string]struct{}),
-		managed:        make(map[string]int64),
-		resourceRefs:   &resourceRefs{},
-		uploads:        newUploadGate(castransfer.MaxUploads),
+		dataRoot:             dataRoot,
+		diskUsage:            diskUsage,
+		nodeID:               nodeID,
+		provider:             provider,
+		execs:                make(map[string]struct{}),
+		ptyAttachments:       make(map[string]int),
+		buildCancels:         make(map[string]context.CancelCauseFunc),
+		buildDone:            make(map[string]struct{}),
+		managed:              make(map[string]int64),
+		volumeGenerationRefs: &generationRefs{},
+		uploads:              newUploadGate(castransfer.MaxUploads),
 	}
 }
 
@@ -500,16 +499,9 @@ type createSandboxSpec struct {
 	memory      int64
 	disk        int64
 	gpuUUIDs    []string
-	resources   []resourceMount
 	volumes     []volumeMount
 	egress      egressMode
 	linkTarget  bool
 	// restore is the head Generation, empty before the first commit.
 	restore string
-}
-
-// resourceMount is one version to mount at /resources/<mount>.
-type resourceMount struct {
-	address string
-	mount   string
 }

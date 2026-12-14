@@ -22,7 +22,7 @@ func TestCreateSandboxCommandFlagsALinkTarget(t *testing.T) {
 		want bool
 	}{{"with links", []uuid.UUID{uuid.New()}, true}, {"without links", nil, false}} {
 		sb := store.Sandbox{ID: uuid.New(), Generation: 2, LinksFrom: tt.from}
-		if got := createSandboxCommand("c", sb, nil, nil).GetLinkTarget(); got != tt.want {
+		if got := createSandboxCommand("c", sb, nil).GetLinkTarget(); got != tt.want {
 			t.Errorf("%s: link_target = %v, want %v", tt.name, got, tt.want)
 		}
 	}
@@ -167,7 +167,7 @@ func TestListSandboxLinkEndsSourcesStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	user, node := uuid.New(), uuid.New()
@@ -224,7 +224,7 @@ func TestLinkPeerNodesIncludesPlacedTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := Migrate(ctx, pool, dsn, ""); err != nil {
+	if err := Migrate(ctx, pool, dsn, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	user, placed, other := uuid.New(), uuid.New(), uuid.New()

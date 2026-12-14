@@ -131,24 +131,23 @@ func TestBuildkitdUnit(t *testing.T) {
 	)
 }
 
-// The upgrade path reloads, never restarts, orrery-resourcefs: ExecReload
+// The upgrade path reloads, never restarts, orrery-volumefs: ExecReload
 // takes the mounts over and the successor becomes the main process
-//
-func TestResourceFSUnit(t *testing.T) {
-	wantLines(t, "orrery-resourcefs.service", sh(t, "resourcefs_unit"),
+func TestVolumeFSUnit(t *testing.T) {
+	wantLines(t, "orrery-volumefs.service", sh(t, "volumefs_unit"),
 		"Type=notify",
 		"NotifyAccess=all",
-		"ExecStart=/opt/orrery/bin/orrery-agent resourcefs",
-		"ExecReload=/opt/orrery/bin/orrery-agent resourcefs --takeover",
+		"ExecStart=/opt/orrery/bin/orrery-agent volumefs",
+		"ExecReload=/opt/orrery/bin/orrery-agent volumefs --takeover",
 		"Restart=always",
 	)
 }
 
 // A Node run with --data-root gives the daemon the same one.
-func TestResourceFSUnitDataRoot(t *testing.T) {
-	wantLines(t, "orrery-resourcefs.service", sh(t, "resourcefs_unit /srv/orrery"),
-		"ExecStart=/opt/orrery/bin/orrery-agent resourcefs --data-root /srv/orrery",
-		"ExecReload=/opt/orrery/bin/orrery-agent resourcefs --data-root /srv/orrery --takeover",
+func TestVolumeFSUnitDataRoot(t *testing.T) {
+	wantLines(t, "orrery-volumefs.service", sh(t, "volumefs_unit /srv/orrery"),
+		"ExecStart=/opt/orrery/bin/orrery-agent volumefs --data-root /srv/orrery",
+		"ExecReload=/opt/orrery/bin/orrery-agent volumefs --data-root /srv/orrery --takeover",
 	)
 }
 
@@ -158,8 +157,8 @@ func TestAgentUnit(t *testing.T) {
 	got := sh(t, `agent_unit containerd "/opt/orrery/bin/orrery-agent run --runtime containerd --ca /etc/orrery-agent/ca.crt"`)
 	wantLines(t, "orrery-agent.service", got,
 		"ExecStart=/opt/orrery/bin/orrery-agent run --runtime containerd --ca /etc/orrery-agent/ca.crt",
-		"Wants=network-online.target orrery-resourcefs.service orrery-containerd.service",
-		"After=network-online.target orrery-resourcefs.service orrery-containerd.service",
+		"Wants=network-online.target orrery-volumefs.service orrery-containerd.service",
+		"After=network-online.target orrery-volumefs.service orrery-containerd.service",
 		"KillMode=process",
 	)
 	if strings.Contains("\n"+got, "\nRequires=") {
@@ -465,9 +464,9 @@ func TestNodeRotatesCA(t *testing.T) {
 	}
 }
 
-// orrery-resourcefs is handed over only when its binary or unit changed; an
+// orrery-volumefs is handed over only when its binary or unit changed; an
 // unchanged rerun only makes sure it runs, and nothing ever restarts it.
-func TestNodeHandsResourceFSOver(t *testing.T) {
+func TestNodeHandsVolumeFSOver(t *testing.T) {
 	n := newFakeNode(t)
 	install := func(version string) string {
 		t.Helper()
@@ -480,19 +479,41 @@ func TestNodeHandsResourceFSOver(t *testing.T) {
 	n.release("v1.0.0", map[string]string{"bin/orrery-agent": "a1", "bin/buildkitd": "b"})
 	first := install("v1.0.0")
 	wantLines(t, "first install", first,
-		"systemctl enable --quiet orrery-resourcefs", "systemctl reload-or-restart orrery-resourcefs")
+		"systemctl enable --quiet orrery-volumefs", "systemctl reload-or-restart orrery-volumefs")
 
 	same := install("v1.0.0")
-	if strings.Contains(same, "reload-or-restart orrery-resourcefs") || !strings.Contains(same, "systemctl start orrery-resourcefs") {
+	if strings.Contains(same, "reload-or-restart orrery-volumefs") || !strings.Contains(same, "systemctl start orrery-volumefs") {
 		t.Errorf("unchanged rerun:\n%s", same)
 	}
 
 	n.release("v1.1.0", map[string]string{"bin/orrery-agent": "a2", "bin/buildkitd": "b"})
 	upgrade := install("v1.1.0")
-	wantLines(t, "upgrade", upgrade, "systemctl reload-or-restart orrery-resourcefs")
+	wantLines(t, "upgrade", upgrade, "systemctl reload-or-restart orrery-volumefs")
 	for _, log := range []string{first, same, upgrade} {
-		if strings.Contains(log, "systemctl restart orrery-resourcefs") {
-			t.Errorf("orrery-resourcefs was restarted:\n%s", log)
+		if strings.Contains(log, "systemctl restart orrery-volumefs") {
+			t.Errorf("orrery-volumefs was restarted:\n%s", log)
 		}
+	}
+}
+
+// A Node upgrading from orrery-resourcefs has the old unit stopped and
+// removed, so it cannot run the renamed-away subcommand.
+func TestNodeRemovesResourceFSService(t *testing.T) {
+	n := newFakeNode(t)
+	n.release("v1.0.0", map[string]string{"bin/orrery-agent": "a", "bin/buildkitd": "b"})
+	oldUnit := filepath.Join(n.d, "units", "orrery-resourcefs.service")
+	if err := os.MkdirAll(filepath.Dir(oldUnit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldUnit, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.run("--version", "v1.0.0", "--runtime", "local"); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	wantLines(t, "upgrade from resourcefs", n.log(),
+		"systemctl disable --quiet --now orrery-resourcefs")
+	if _, err := os.Stat(oldUnit); !os.IsNotExist(err) {
+		t.Errorf("orrery-resourcefs.service still exists: %v", err)
 	}
 }

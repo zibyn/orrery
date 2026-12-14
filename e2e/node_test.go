@@ -200,8 +200,8 @@ func runAgentCommand(t *testing.T, args ...string) *exec.Cmd {
 	}
 	for i, arg := range args {
 		if arg == "--data-root" && i+1 < len(args) {
-			control, presign := ensureResourceFS(t, args[i+1])
-			args = append(args, "--resourcefs-socket", control, "--presign-socket", presign)
+			control, presign := ensureVolumeFS(t, args[i+1])
+			args = append(args, "--volumefs-socket", control, "--presign-socket", presign)
 			break
 		}
 	}
@@ -209,69 +209,69 @@ func runAgentCommand(t *testing.T, args ...string) *exec.Cmd {
 }
 
 var (
-	resourceFSMu      sync.Mutex
-	resourceFSDaemons = map[string]*exec.Cmd{}
+	volumeFSMu      sync.Mutex
+	volumeFSDaemons = map[string]*exec.Cmd{}
 )
 
-// ensureResourceFS runs one orrery-resourcefs per data root, as install.sh
+// ensureVolumeFS runs one orrery-volumefs per data root, as install.sh
 // runs one per Node (runtime.md §11). It outlives Agent restarts within the
 // test; its mounts are detached when the test ends.
-func ensureResourceFS(t *testing.T, dataRoot string) (control, presign string) {
+func ensureVolumeFS(t *testing.T, dataRoot string) (control, presign string) {
 	t.Helper()
 	control, presign = filepath.Join(dataRoot, "rfs.sock"), filepath.Join(dataRoot, "presign.sock")
-	resourceFSMu.Lock()
-	defer resourceFSMu.Unlock()
-	if resourceFSDaemons[dataRoot] != nil {
+	volumeFSMu.Lock()
+	defer volumeFSMu.Unlock()
+	if volumeFSDaemons[dataRoot] != nil {
 		return control, presign
 	}
 	log := &lockedBuffer{}
-	startResourceFS(t, dataRoot, log)
+	startVolumeFS(t, dataRoot, log)
 	t.Cleanup(func() {
-		resourceFSMu.Lock()
-		cmd := resourceFSDaemons[dataRoot]
-		delete(resourceFSDaemons, dataRoot)
-		resourceFSMu.Unlock()
+		volumeFSMu.Lock()
+		cmd := volumeFSDaemons[dataRoot]
+		delete(volumeFSDaemons, dataRoot)
+		volumeFSMu.Unlock()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "resources", "*"))
+		mounts, _ := filepath.Glob(filepath.Join(dataRoot, "generations", "*"))
 		// A Volume stays mounted when its Agent dies before stopping the Sandbox (a lost Node).
 		volumes, _ := filepath.Glob(filepath.Join(dataRoot, "volumes", "*", "mnt"))
 		for _, mount := range append(mounts, volumes...) {
 			_ = syscall.Unmount(mount, syscall.MNT_DETACH)
 		}
 		if t.Failed() {
-			t.Logf("resourcefs log:\n%s", log.String())
+			t.Logf("volumefs log:\n%s", log.String())
 		}
 	})
 	return control, presign
 }
 
-// startResourceFS starts dataRoot's daemon; resourceFSMu is held.
-func startResourceFS(t *testing.T, dataRoot string, log *lockedBuffer) {
+// startVolumeFS starts dataRoot's daemon; volumeFSMu is held.
+func startVolumeFS(t *testing.T, dataRoot string, log *lockedBuffer) {
 	t.Helper()
-	cmd := exec.Command(agentPath(t), "resourcefs", "--data-root", dataRoot,
+	cmd := exec.Command(agentPath(t), "volumefs", "--data-root", dataRoot,
 		"--socket", filepath.Join(dataRoot, "rfs.sock"), "--presign-socket", filepath.Join(dataRoot, "presign.sock"))
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start resourcefs: %v", err)
+		t.Fatalf("start volumefs: %v", err)
 	}
-	resourceFSDaemons[dataRoot] = cmd
+	volumeFSDaemons[dataRoot] = cmd
 }
 
-// killResourceFS kills dataRoot's daemon with SIGKILL and starts another, as
-// systemd restarts orrery-resourcefs after a crash: the Volume mounts the
+// killVolumeFS kills dataRoot's daemon with SIGKILL and starts another, as
+// systemd restarts orrery-volumefs after a crash: the Volume mounts the
 // dead one served stay dead until their Sandboxes restart (runtime.md §17).
-func killResourceFS(t *testing.T, dataRoot string) {
+func killVolumeFS(t *testing.T, dataRoot string) {
 	t.Helper()
-	resourceFSMu.Lock()
-	defer resourceFSMu.Unlock()
-	cmd := resourceFSDaemons[dataRoot]
+	volumeFSMu.Lock()
+	defer volumeFSMu.Unlock()
+	cmd := volumeFSDaemons[dataRoot]
 	if cmd == nil {
-		t.Fatalf("no resourcefs runs for %s", dataRoot)
+		t.Fatalf("no volumefs runs for %s", dataRoot)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	startResourceFS(t, dataRoot, cmd.Stdout.(*lockedBuffer))
+	startVolumeFS(t, dataRoot, cmd.Stdout.(*lockedBuffer))
 }
 
 func agentPath(t *testing.T) string {

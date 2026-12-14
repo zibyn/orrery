@@ -347,7 +347,7 @@ func (s *Server) handleDeclareNodeLost(w http.ResponseWriter, r *http.Request, p
 
 // declareNodeLost is the lost cascade (api.md §3): Execs end node_lost, the
 // Sandboxes running, stopping or bound there stop with changes_lost before
-// their Allocations go, and builds and publishes in flight fail.
+// their Allocations go, and builds in flight fail.
 func declareNodeLost(ctx context.Context, q *store.Queries, id uuid.UUID) error {
 	steps := []struct {
 		what string
@@ -360,7 +360,6 @@ func declareNodeLost(ctx context.Context, q *store.Queries, id uuid.UUID) error 
 		{"release allocations", func() (int64, error) { return q.DeleteAllocationsOnNodeLost(ctx, id) }},
 		{"drop directories from before Volumes", func() (int64, error) { return q.DeleteNodeLegacyDirs(ctx, id) }},
 		{"fail builds", func() (int64, error) { return q.FailBuildsOnNodeLost(ctx, &id) }},
-		{"fail publishes", func() (int64, error) { return q.FailPublishesOnNodeLost(ctx, &id) }},
 	}
 	for _, step := range steps {
 		if _, err := step.run(); err != nil {

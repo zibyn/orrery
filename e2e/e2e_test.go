@@ -318,6 +318,39 @@ func call(t *testing.T, method, path, token string, body any) (int, []byte) {
 	return status, data
 }
 
+// runExecScript runs a shell command in a Sandbox and waits for it to exit
+// successfully. Scenarios use it to populate a Sandbox filesystem or Volume
+// the way a user would.
+func runExecScript(t *testing.T, admin, sandboxID, script string) {
+	t.Helper()
+	e := createExec(t, admin, sandboxID, map[string]any{"argv": []string{"sh", "-c", script}})
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		view := getExec(t, admin, e.ID)
+		if view.State == "finished" {
+			if view.Result == nil || view.Result.ExitCode == nil || *view.Result.ExitCode != 0 {
+				t.Fatalf("Exec %s did not exit 0: %+v", e.ID, view.Result)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Exec %s never finished (state %q)", e.ID, view.State)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// writeTestFile writes content under dir, creating the parent directories.
+func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func postJSON(method, path, token string, body any) (int, []byte, error) {
 	var payload io.Reader
 	if body != nil {

@@ -157,15 +157,11 @@ func responsesFor(rt route) map[string]any {
 			// failed/build_failed through admission, not with 422.
 			responses["503"] = problemResponse("unavailable")
 		}
-	case "createResourceUpload":
+	case "createVolumeUpload":
 		responses["413"] = problemResponse("payload_too_large")
 		responses["503"] = problemResponse("unavailable")
-	case "createResourceVersion", "getResourceManifest", "createResourceDownloads":
+	case "commitVolumeUpload", "getVolumeManifest", "createVolumeDownloads":
 		responses["503"] = problemResponse("unavailable")
-	case "publishSandbox":
-		responses["503"] = problemResponse("unavailable")
-	case "setResourceCurrent":
-		responses["412"] = problemResponse("precondition_failed")
 	}
 	return responses
 }
@@ -530,18 +526,20 @@ func schemas() map[string]any {
 		},
 		"Volume": map[string]any{
 			"type":        "object",
-			"description": "A named, writable directory in object storage, bound to no Node and held by at most one Sandbox at a time.",
-			"required":    []string{"id", "name", "state", "held_by", "committed_at", "size", "pending_migration", "created_at"},
+			"description": "A named directory in object storage, bound to no Node and held by at most one Sandbox at a time (read-write) or mounted read-only by many (read-only).",
+			"required":    []string{"id", "name", "state", "mode", "head_generation_id", "held_by", "committed_at", "size", "pending_migration", "created_at"},
 			"properties": map[string]any{
-				"id":                map[string]any{"type": "string", "format": "uuid"},
-				"name":              map[string]any{"type": "string"},
-				"state":             map[string]any{"type": "string", "enum": []string{VolumeReady, VolumeDeleted}},
-				"held_by":           map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Sandbox holding the Volume, from pending until it stops, fails or finishes deleting."},
-				"committed_at":      map[string]any{"type": []string{"string", "null"}, "format": "date-time", "description": "When the head Generation was committed; null before the first commit."},
-				"size":              map[string]any{"type": "integer", "description": "Bytes in the head Generation."},
-				"pending_migration": map[string]any{"type": "boolean", "description": "Migrated from a Workspace whose directory is still on its Node: the content appears after a Sandbox mounting the Volume starts there and commits."},
-				"created_at":        map[string]any{"type": "string", "format": "date-time"},
-				"deleted_at":        nullableTime,
+				"id":                 map[string]any{"type": "string", "format": "uuid"},
+				"name":               map[string]any{"type": "string"},
+				"state":              map[string]any{"type": "string", "enum": []string{VolumeReady, VolumeDeleted}},
+				"mode":               map[string]any{"type": "string", "enum": []string{VolumeModeReadWrite, VolumeModeReadOnly}, "description": "Fixed at creation."},
+				"head_generation_id": map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Generation a new mount pins; null before the first commit."},
+				"held_by":            map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The Sandbox holding the Volume, from pending until it stops, fails or finishes deleting."},
+				"committed_at":       map[string]any{"type": []string{"string", "null"}, "format": "date-time", "description": "When the head Generation was committed; null before the first commit."},
+				"size":               map[string]any{"type": "integer", "description": "Bytes in the head Generation."},
+				"pending_migration":  map[string]any{"type": "boolean", "description": "Migrated from a Workspace whose directory is still on its Node: the content appears after a Sandbox mounting the Volume starts there and commits."},
+				"created_at":         map[string]any{"type": "string", "format": "date-time"},
+				"deleted_at":         nullableTime,
 			},
 		},
 		"VolumeList": map[string]any{
@@ -552,6 +550,38 @@ func schemas() map[string]any {
 				"next_cursor": nullableString,
 			},
 		},
+		"VolumeUploadRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"entries"},
+			"properties": map[string]any{
+				"base_generation_id": map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "The head the change applies to; a mismatch is 409. Omit for a never-committed Volume."},
+				"entries":            map[string]any{"type": "array", "items": schemaRef("ManifestEntry"), "description": "Entries to add or replace. The server fixes mode to 0644 (executable 0755), uid/gid to 0 and mtime to the commit time."},
+				"delete":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Paths relative to the Volume root; deleting a directory removes every entry under it."},
+			},
+		},
+		"VolumeCommit": map[string]any{
+			"type":     "object",
+			"required": []string{"generation_id", "size"},
+			"properties": map[string]any{
+				"generation_id": map[string]any{"type": "string", "format": "uuid"},
+				"size":          map[string]any{"type": "integer", "description": "Bytes in the new head Generation."},
+			},
+		},
+		"VolumeManifest": map[string]any{
+			"type":     "object",
+			"required": []string{"generation_id", "entries"},
+			"properties": map[string]any{
+				"generation_id": nullableString,
+				"entries":       map[string]any{"type": "array", "items": map[string]any{"type": "object", "description": "A Generation entry: path, type, size, sha256, blocks, target, mode, uid, gid and mtime."}},
+			},
+		},
+		"VolumeDownloadsRequest": map[string]any{
+			"type":     "object",
+			"required": []string{"sha256"},
+			"properties": map[string]any{
+				"sha256": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Object digests: a small file's sha256, or one 4 MiB block of a large file."},
+			},
+		},
 		"SandboxVolume": map[string]any{
 			"type":     "object",
 			"required": []string{"volume", "path"},
@@ -559,19 +589,14 @@ func schemas() map[string]any {
 				"volume": map[string]any{"type": "string", "description": "Volume id, or the caller's Volume name in a request; always the id in a response."},
 				"path": map[string]any{
 					"type":        "string",
-					"description": "Absolute and normalized; not /, not under /resources, /.orrery, /proc, /sys or /dev, and not containing or under another mount. May be /workspace.",
+					"description": "Absolute and normalized; not /, not under /.orrery, /proc, /sys or /dev, and not containing or under another mount. May be /workspace.",
 				},
-			},
-		},
-		"PublishRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"path", "resource"},
-			"properties": map[string]any{
-				"path": map[string]any{
+				"mode": map[string]any{
 					"type":        "string",
-					"description": "For a Volume, relative to its root. For a Sandbox, relative to /workspace (or /workspace/...), and not on a Volume.",
+					"enum":        []string{"rw", "ro"},
+					"readOnly":    true,
+					"description": "How the Sandbox mounts the Volume: read-write or read-only. Response only; a create request takes it from the Volume.",
 				},
-				"resource": map[string]any{"type": "string", "description": "Resource name; created when absent."},
 			},
 		},
 		"Snapshot": map[string]any{
@@ -651,7 +676,7 @@ func schemas() map[string]any {
 				"contexts": map[string]any{
 					"type":                 "object",
 					"additionalProperties": map[string]any{"type": "string"},
-					"description":          "Named context to resource[@version]; resolved to concrete versions at create time.",
+					"description":          "Named context to Volume (id or name); pinned to the Volume's head Generation at create time and mounted read-only.",
 				},
 				"secrets": map[string]any{
 					"type":                 "object",
@@ -677,7 +702,7 @@ func schemas() map[string]any {
 					"type":        "string",
 					"enum":        []string{"container", "local"},
 					"default":     "container",
-					"description": "container places on a containerd Node; local places on a Local Runtime Node and accepts no Snapshot or Resources.",
+					"description": "container places on a containerd Node; local places on a Local Runtime Node and accepts no Snapshot.",
 				},
 				"volumes": map[string]any{
 					"type":        "array",
@@ -686,19 +711,6 @@ func schemas() map[string]any {
 					"description": "Volumes mounted read-write, fixed for the Sandbox's life. The Sandbox holds each from pending until it stops, fails or finishes deleting; one another Sandbox holds is a conflict.",
 				},
 				"snapshot": map[string]any{"type": "string", "description": "SnapshotVersion id or Snapshot name (own first, then platform); omit for the deployment default."},
-				"resources": map[string]any{
-					"type":        "array",
-					"description": "Resource versions pinned at create time and mounted read-only at /resources/<mount>.",
-					"items": map[string]any{
-						"type":     "object",
-						"required": []string{"resource"},
-						"properties": map[string]any{
-							"resource": map[string]any{"type": "string", "description": "Resource id or owner-scoped name."},
-							"version":  map[string]any{"type": "string", "format": "uuid", "description": "ResourceVersion id; omit for the current version."},
-							"mount":    map[string]any{"type": "string", "description": "One path segment; defaults to the Resource name."},
-						},
-					},
-				},
 				"secrets": map[string]any{
 					"type":                 "object",
 					"description":          "Environment variable name to Secret name; injected into every Exec.",
@@ -948,39 +960,6 @@ func schemas() map[string]any {
 				"url": map[string]any{"type": "string", "description": "Signed URL on the port's subdomain; valid for 60 seconds."},
 			},
 		},
-		"CreateResourceRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"name"},
-			"properties": map[string]any{
-				"name": map[string]any{"type": "string", "description": "Unique per User among undeleted Resources."},
-			},
-		},
-		"Resource": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "name", "created_at"},
-			"properties": map[string]any{
-				"id":                 map[string]any{"type": "string", "format": "uuid"},
-				"name":               map[string]any{"type": "string"},
-				"current_version_id": nullableString,
-				"created_at":         map[string]any{"type": "string", "format": "date-time"},
-				"deleted_at":         nullableTime,
-			},
-		},
-		"ResourceList": map[string]any{
-			"type":     "object",
-			"required": []string{"items", "next_cursor"},
-			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("Resource")},
-				"next_cursor": nullableString,
-			},
-		},
-		"Manifest": map[string]any{
-			"type":     "object",
-			"required": []string{"entries"},
-			"properties": map[string]any{
-				"entries": map[string]any{"type": "array", "items": schemaRef("ManifestEntry"), "maxItems": 1000000},
-			},
-		},
 		"ManifestEntry": map[string]any{
 			"type":     "object",
 			"required": []string{"path", "type"},
@@ -1011,59 +990,11 @@ func schemas() map[string]any {
 				"url":    map[string]any{"type": "string", "description": "Presigned PUT; send x-amz-checksum-sha256 (base64) with the bytes."},
 			},
 		},
-		"CreateResourceVersionRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"upload_id"},
-			"properties": map[string]any{
-				"upload_id": map[string]any{"type": "string", "format": "uuid"},
-			},
-		},
-		"ResourceVersion": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "resource_id", "size", "state", "provenance", "created_at"},
-			"properties": map[string]any{
-				"id":          map[string]any{"type": "string", "format": "uuid"},
-				"resource_id": map[string]any{"type": "string", "format": "uuid"},
-				"address":     nullableString,
-				"size":        map[string]any{"type": "integer"},
-				"state":       map[string]any{"type": "string", "enum": resourceVersionStateNames},
-				"cause":       nullableString,
-				"provenance":  map[string]any{"type": "object", "description": "upload, sandbox{id, path} or volume{id, path, generation_id}."},
-				"created_at":  map[string]any{"type": "string", "format": "date-time"},
-				"expires_at":  nullableTime,
-			},
-		},
-		"ResourceVersionList": map[string]any{
-			"type":     "object",
-			"required": []string{"items", "next_cursor"},
-			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("ResourceVersion")},
-				"next_cursor": nullableString,
-			},
-		},
-		"ResourceDownloadsRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"sha256"},
-			"properties": map[string]any{
-				"sha256": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"filename": map[string]any{
-					"type":        "string",
-					"description": "With exactly one sha256: the URL serves the object as an attachment with this name. One path segment, at most 255 characters.",
-				},
-			},
-		},
-		"ResourceDownloads": map[string]any{
+		"VolumeDownloads": map[string]any{
 			"type":     "object",
 			"required": []string{"urls"},
 			"properties": map[string]any{
 				"urls": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Presigned GETs in request order."},
-			},
-		},
-		"SetResourceCurrentRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"version"},
-			"properties": map[string]any{
-				"version": map[string]any{"type": "string", "format": "uuid"},
 			},
 		},
 	}

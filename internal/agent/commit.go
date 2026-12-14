@@ -25,7 +25,7 @@ import (
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 	"github.com/zibyn/orrery/internal/nodeproto"
-	"github.com/zibyn/orrery/internal/resourcefs"
+	"github.com/zibyn/orrery/internal/volumefs"
 )
 
 // commitRetryMin and commitRetryMax bound the backoff between commit
@@ -272,10 +272,10 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	// point in time (runtime.md §16, §17).
 	var volumes []volumeMount
 	if mode == commitRequested {
-		volumes = readVolumeRecord(r.dataRoot, id)
+		volumes = writableVolumes(readVolumeRecord(r.dataRoot, id))
 	}
 	var seal func()
-	sealed := func() ([]resourcefs.Sealed, error) { return nil, nil }
+	sealed := func() ([]volumefs.Sealed, error) { return nil, nil }
 	if len(volumes) > 0 {
 		seal = func() { sealed = r.sealVolumes(ctx, volumes) }
 	}
@@ -307,8 +307,8 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 // sealVolumes seals each Volume and returns once every seal has taken its
 // point in time (runtime.md §17); wait returns the seals once their dirty
 // files are hashed, which a freeze need not wait for.
-func (r *Runtime) sealVolumes(ctx context.Context, volumes []volumeMount) (wait func() ([]resourcefs.Sealed, error)) {
-	sealed := make([]resourcefs.Sealed, len(volumes))
+func (r *Runtime) sealVolumes(ctx context.Context, volumes []volumeMount) (wait func() ([]volumefs.Sealed, error)) {
+	sealed := make([]volumefs.Sealed, len(volumes))
 	var taken sync.WaitGroup
 	var g errgroup.Group
 	for i, v := range volumes {
@@ -325,7 +325,7 @@ func (r *Runtime) sealVolumes(ctx context.Context, volumes []volumeMount) (wait 
 		})
 	}
 	taken.Wait()
-	return func() ([]resourcefs.Sealed, error) { return sealed, g.Wait() }
+	return func() ([]volumefs.Sealed, error) { return sealed, g.Wait() }
 }
 
 // submitFilesystem uploads what a scan took from the directory from and

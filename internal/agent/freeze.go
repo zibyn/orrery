@@ -25,7 +25,7 @@ var noReflinkCopyCap int64 = 1 << 30
 
 // freezeTimeout bounds the wait for cgroup.events to report the freeze,
 // which takes about a millisecond. A task in an uninterruptible wait, such as
-// a FUSE read of a Resource block that retries for seconds, never freezes;
+// a FUSE read of a Volume block that retries for seconds, never freezes;
 // the rest of the Sandbox stays stopped until the thaw, and a runsc Sandbox
 // held so for seconds loses its Runtime (runtime.md §16).
 const freezeTimeout = 200 * time.Millisecond

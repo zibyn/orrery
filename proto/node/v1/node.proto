@@ -20,10 +20,6 @@ service Node {
   // Presign issues object store URLs for this Node (node-protocol.md
   // "Presign"). It is authenticated by the Node Token.
   rpc Presign(PresignRequest) returns (PresignResponse);
-  // SubmitManifest streams a Sandbox publish's tree to the Control Plane.
-  // The first chunk carries version_id; the reply lists the objects the Node
-  // still has to upload (node-protocol.md "Sandbox publish").
-  rpc SubmitManifest(stream ManifestChunk) returns (ManifestAck);
   // SubmitGeneration streams the changed entries of a Sandbox's filesystem or
   // a Volume and opens an upload; the reply lists the objects still missing
   // (node-protocol.md "Generation 提交", Volumes).
@@ -63,13 +59,6 @@ message CommitGenerationResponse {
   string generation_id = 1;
 }
 
-// ManifestChunk is one slice of a publish's manifest. version_id is set on
-// the first chunk only.
-message ManifestChunk {
-  string version_id = 1;
-  repeated ManifestEntry entries = 2;
-}
-
 // ManifestEntry mirrors internal/manifest.Entry (api.md §3).
 message ManifestEntry {
   string path = 1;
@@ -82,11 +71,6 @@ message ManifestEntry {
   // Block digests of a file over 4 MiB, in order; its sha256 is then empty
   // and computed by the Control Plane.
   repeated string blocks = 7;
-}
-
-message ManifestAck {
-  // Objects of the submitted manifest that the store does not hold yet.
-  repeated string missing_sha256 = 1;
 }
 
 message PresignRequest {
@@ -315,7 +299,7 @@ message BuildObserved {
 
 message ControlMessage {
   // Removed by Volumes.
-  reserved 2, 3, 9;
+  reserved 2, 3, 9, 13;
   oneof message {
     HelloAck hello_ack = 1;
     CreateSandbox create_sandbox = 4;
@@ -326,7 +310,6 @@ message ControlMessage {
     BuildSnapshot build_snapshot = 10;
     MeshPeers mesh_peers = 11;
     SandboxLinks sandbox_links = 12;
-    PublishSandbox publish_sandbox = 13;
     DropSandboxDisk drop_sandbox_disk = 14;
     CommitSandbox commit_sandbox = 15;
   }
@@ -363,16 +346,6 @@ message MeshPeer {
   string endpoint = 4;
 }
 
-// PublishSandbox publishes a path of a running Sandbox's live filesystem as
-// a ResourceVersion through SubmitManifest (node-protocol.md "Sandbox
-// publish"). path is resolved like the file API (api.md §5).
-message PublishSandbox {
-  string command_id = 1;
-  string version_id = 2;
-  string sandbox_id = 3;
-  string path = 4;
-}
-
 // BuildSnapshot runs a Snapshot build on the Node's host build API
 // (node-protocol.md "构建", runtime.md §12).
 message BuildSnapshot {
@@ -386,7 +359,7 @@ message BuildSnapshot {
   // Platform-registry reference `<addr>/<repo>@sha256:…` for the named `base`
   // context, when the caller passed base.
   string base_digest = 6;
-  // ResourceVersion manifest addresses to fetch through the Node cache.
+  // The pinned Volume Generations to fetch through the Node cache.
   repeated BuildContext contexts = 7;
   // Secret values are decrypted by the Control Plane and never stored in an
   // Exec's env (node-protocol.md).
@@ -401,8 +374,13 @@ message BuildSnapshot {
 message BuildContext {
   // Docker named context; `base` is reserved for base_digest.
   string name = 1;
-  // ResourceVersion manifest address.
+  // Legacy manifest address. Unused by Volumes; retained for wire
+  // compatibility.
   string address = 2;
+  // The Volume the context mounts read-only.
+  string volume_id = 3;
+  // The Volume Generation pinned at build admission. Empty is the empty tree.
+  string generation_id = 4;
 }
 
 message BuildSecret {
@@ -448,13 +426,10 @@ message CreateSandbox {
   string image_digest = 4;
   Limits limits = 5;
   // Removed by Volumes.
-  reserved 6;
+  reserved 6, 8;
   // Whole cards, named by their platform UUID. The Agent attaches
   // them with CDI and fails a readback that does not show them (runtime.md §9).
   repeated string gpu_uuids = 7;
-  // Resource versions to fetch into the Node cache and mount read-only at
-  // /resources/<mount> (runtime.md §11). Objects travel through Presign.
-  repeated ResourceMount resources = 8;
   // The Sandbox's stored Egress Mode, the same on every (re)start. The Agent
   // resolves it with the current Egress Rules at Create (runtime.md §13).
   EgressMode egress = 9;
@@ -466,7 +441,7 @@ message CreateSandbox {
   // reuses a cached diff equal to it, or restores it into a fresh snapshot
   // before the Runtime starts (runtime.md §16).
   RestoreGeneration restore = 11;
-  // Volumes to mount writable through orrery-resourcefs (runtime.md §17).
+  // Volumes to mount writable through orrery-volumefs (runtime.md §17).
   repeated VolumeMount volumes = 12;
 }
 
@@ -478,11 +453,16 @@ message VolumeMount {
   string volume_id = 1;
   // Absolute mount path in the container (api.md §3).
   string path = 2;
-  // The head to mount; empty when nothing was committed yet.
+  // The Generation to mount; empty when nothing was committed yet. A
+  // read-write mount names the Volume's head, a read-only mount the
+  // Generation pinned at create or start (runtime.md §17).
   string head_generation_id = 3;
   // The Volume's name: a Local Sandbox finds it at
   // $ORRERY_VOLUMES/<name> (runtime.md §10).
   string name = 4;
+  // "rw" or "ro" (api.md §3). A read-only mount is bind-mounted read-only
+  // and serves its pinned Generation; several Sandboxes may mount one.
+  string mode = 5;
 }
 
 // EgressMode is open, none or allowlist; allow is set only for allowlist, with
@@ -490,13 +470,6 @@ message VolumeMount {
 message EgressMode {
   string mode = 1;
   repeated string allow = 2;
-}
-
-message ResourceMount {
-  // ResourceVersion manifest address.
-  string address = 1;
-  // One path segment; the mount point is /resources/<mount>.
-  string mount = 2;
 }
 
 message Limits {
