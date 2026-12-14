@@ -1,6 +1,6 @@
 # Sandbox Service 网关 DNS spike：runsc 可达性、SERVFAIL 回退与 NXDOMAIN
 
-日期 **2026-12-14**（ticket 04，spec #328 的 sub-issue）。本文回答四个问题：
+日期 **2026-12-14**（ticket 04，spec #330 的 sub-issue）。本文回答四个问题：
 
 1. Agent 在网桥网关 `:53` 上跑平台 resolver，在 runc 和 runsc 下能否稳定回答 owner zone 的 Service A 记录；
 2. `search <ownerzone>` 在前、网关 nameserver 在前、宿主 upstream 在后的 `resolv.conf`，能否让 `getent hosts postgres` 解析到平台答案；
