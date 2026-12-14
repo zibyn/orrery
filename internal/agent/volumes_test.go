@@ -38,9 +38,18 @@ type fakeVolumes struct {
 
 	mountedGenerations   []string
 	unmountedGenerations []string
+	sealedVolumes        []string        // Volumes SealVolume was called for, in order
+	mounted              map[string]bool // when non-nil, only these have a writable daemon mount
 }
 
-func (f *fakeVolumes) MountVolume(context.Context, string, string) error { return nil }
+func (f *fakeVolumes) MountVolume(_ context.Context, volume, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mounted != nil {
+		f.mounted[volume] = true
+	}
+	return nil
+}
 
 func (f *fakeVolumes) UnmountVolume(_ context.Context, volume string) error {
 	f.mu.Lock()
@@ -69,9 +78,13 @@ func (f *fakeVolumes) Generations(context.Context) ([]string, error) {
 	return append([]string(nil), f.mountedGenerations...), nil
 }
 
-func (f *fakeVolumes) SealVolume(_ context.Context, _ string, taken func()) (volumefs.Sealed, error) {
+func (f *fakeVolumes) SealVolume(_ context.Context, volume string, taken func()) (volumefs.Sealed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sealedVolumes = append(f.sealedVolumes, volume)
+	if f.mounted != nil && !f.mounted[volume] {
+		return volumefs.Sealed{}, fmt.Errorf("Volume %s is not mounted", volume)
+	}
 	f.seals++
 	if f.onSeal != nil {
 		f.onSeal()
@@ -439,5 +452,112 @@ func TestMountBuildContextGenerations(t *testing.T) {
 	volumes.mu.Unlock()
 	if slices.Contains(unmounted, generation) {
 		t.Fatalf("unmounted a Generation still in use: %q", unmounted)
+	}
+}
+
+// retryVolumeFetch makes len(backoff)+1 attempts: it returns the schedule's
+// last error once exhausted and stops at once when ctx is canceled.
+func TestRetryVolumeFetch(t *testing.T) {
+	unreachable := errors.New("unreachable")
+	backoff := []time.Duration{0, 0}
+	tests := []struct {
+		name     string
+		backoff  []time.Duration
+		fetch    func(attempts *int) error
+		cancel   bool
+		wantErr  error
+		attempts int
+	}{
+		{
+			name:     "succeeds on the first attempt",
+			backoff:  backoff,
+			fetch:    func(*int) error { return nil },
+			attempts: 1,
+		},
+		{
+			name:    "succeeds after retries",
+			backoff: backoff,
+			fetch: func(attempts *int) error {
+				if *attempts < 3 {
+					return errors.New("not yet")
+				}
+				return nil
+			},
+			attempts: 3,
+		},
+		{
+			name:     "exhausts the schedule",
+			backoff:  backoff,
+			fetch:    func(*int) error { return unreachable },
+			wantErr:  unreachable,
+			attempts: 3,
+		},
+		{
+			name:     "stops on cancellation",
+			backoff:  []time.Duration{time.Hour},
+			fetch:    func(*int) error { return unreachable },
+			cancel:   true,
+			wantErr:  context.Canceled,
+			attempts: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			attempts := 0
+			err := retryVolumeFetch(ctx, tt.backoff, func() error {
+				attempts++
+				if tt.cancel {
+					cancel()
+				}
+				return tt.fetch(&attempts)
+			})
+			if attempts != tt.attempts {
+				t.Fatalf("fetch attempts = %d, want %d", attempts, tt.attempts)
+			}
+			if tt.wantErr == nil {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A Volume mount mode is "rw", "ro" or empty (read-write); its name is one
+// non-empty path segment.
+func TestValidVolumeMount(t *testing.T) {
+	modes := map[string]bool{
+		"":    true,
+		"rw":  true,
+		"ro":  true,
+		"RO":  false,
+		"r":   false,
+		"rwx": false,
+		" ":   false,
+	}
+	for mode, want := range modes {
+		if got := validVolumeMode(mode); got != want {
+			t.Errorf("validVolumeMode(%q) = %v, want %v", mode, got, want)
+		}
+	}
+	names := map[string]bool{
+		"data":   true,
+		"a":      true,
+		"..":     false,
+		".":      false,
+		"":       false,
+		"a/b":    false,
+		"a\x00b": false,
+	}
+	for name, want := range names {
+		if got := validVolumeName(name); got != want {
+			t.Errorf("validVolumeName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

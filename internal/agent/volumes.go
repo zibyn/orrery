@@ -63,6 +63,18 @@ type volumeMount struct {
 
 func (v volumeMount) readOnly() bool { return v.Mode == "ro" }
 
+// writableVolumes keeps the read-write mounts: a read-only Volume has no
+// writable daemon mount to commit or to charge to a finite project.
+func writableVolumes(volumes []volumeMount) []volumeMount {
+	out := make([]volumeMount, 0, len(volumes))
+	for _, v := range volumes {
+		if !v.readOnly() {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // validVolumeMode accepts a mount mode; empty is read-write.
 func validVolumeMode(mode string) bool {
 	return mode == "" || mode == "rw" || mode == "ro"
@@ -349,7 +361,7 @@ func (r *Runtime) startRunningCommits(id uuid.UUID, generation int64) {
 		filesystem := time.NewTicker(sandboxCommitInterval)
 		defer filesystem.Stop()
 		var volumeTicks <-chan time.Time
-		if len(volumes) > 0 {
+		if len(writableVolumes(volumes)) > 0 {
 			ticker := time.NewTicker(volumeCommitInterval)
 			defer ticker.Stop()
 			volumeTicks = ticker.C
@@ -378,6 +390,9 @@ func (r *Runtime) commitVolumesRunning(ctx context.Context, id uuid.UUID, genera
 	lock.Lock()
 	defer lock.Unlock()
 	for _, v := range volumes {
+		if v.readOnly() {
+			continue // a read-only mount has nothing to commit
+		}
 		if err := r.commitVolumeOnce(ctx, generation, v.ID, uploadLow); err != nil && ctx.Err() == nil {
 			slog.Warn("periodic Volume commit", "sandbox_id", id, "volume_id", v.ID, "error", err)
 		}

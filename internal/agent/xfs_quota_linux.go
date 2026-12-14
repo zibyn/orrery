@@ -383,6 +383,9 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 	transfers := map[string]projectHandoff{}
 	err = r.quotaLedger(func(l *projectLedger) error {
 		for _, v := range volumes {
+			if v.readOnly() {
+				continue // a read-only Volume has no local write cache to charge
+			}
 			if _, err := uuid.Parse(v.ID); err != nil {
 				return err
 			}
@@ -403,6 +406,9 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 		// old owner until every file has moved, so a crash resumes the same
 		// transfer instead of charging the new holder for old blocks.
 		for _, v := range volumes {
+			if v.readOnly() {
+				continue // a read-only Volume is never a project holder
+			}
 			owner := l.Volumes[v.ID]
 			if owner == id.String() {
 				continue
@@ -930,6 +936,9 @@ func (r *Runtime) prepareSandboxQuota(ctx context.Context, id uuid.UUID, cmd *cr
 		return err
 	}
 	for _, v := range cmd.volumes {
+		if v.readOnly() {
+			continue // a read-only Volume has no writable data directory
+		}
 		data := filepath.Join(r.dataRoot, "volumes", v.ID, "data")
 		// A mounted Volume may hold open files that a directory walk cannot see.
 		// Only the already-verified persisted project can be replayed live.
@@ -965,6 +974,9 @@ func (r *Runtime) verifyVolumeProjects(id uuid.UUID, volumes []volumeMount) erro
 		return errors.New("missing finite Sandbox project")
 	}
 	for _, v := range volumes {
+		if v.readOnly() {
+			continue // a read-only Volume has no writable data directory
+		}
 		if err := verifyProjectTree(filepath.Join(r.dataRoot, "volumes", v.ID, "data"), p); err != nil {
 			return err
 		}
@@ -1086,6 +1098,9 @@ func (d *containerdDriver) verifyContainerProject(ctx context.Context, id uuid.U
 			}
 		}
 		for _, v := range volumes {
+			if v.readOnly() {
+				continue // a read-only Volume has no writable project or bind mount
+			}
 			if l.Volumes[v.ID] != id.String() {
 				return errors.New("Volume project owner mismatch")
 			}

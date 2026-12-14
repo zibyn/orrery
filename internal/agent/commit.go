@@ -272,7 +272,7 @@ func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, targe
 	// point in time (runtime.md §16, §17).
 	var volumes []volumeMount
 	if mode == commitRequested {
-		volumes = readVolumeRecord(r.dataRoot, id)
+		volumes = writableVolumes(readVolumeRecord(r.dataRoot, id))
 	}
 	var seal func()
 	sealed := func() ([]volumefs.Sealed, error) { return nil, nil }
