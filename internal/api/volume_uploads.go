@@ -342,10 +342,6 @@ func (s *Server) handleCommitVolumeUpload(w http.ResponseWriter, r *http.Request
 		s.writeManifestError(w, err)
 		return
 	}
-	if err := s.generations.PutGeneration(ctx, v.OwnerID.String(), uploadID.String(), data); err != nil {
-		s.internal(w, "store Volume Generation", err)
-		return
-	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -368,6 +364,12 @@ func (s *Server) handleCommitVolumeUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !s.volumeWritable(w, ctx, q, locked) {
+		return
+	}
+	// The head is still the base, so the manifest belongs to this commit. A
+	// refused commit above wrote nothing.
+	if err := s.generations.PutGeneration(ctx, v.OwnerID.String(), uploadID.String(), data); err != nil {
+		s.internal(w, "store Volume Generation", err)
 		return
 	}
 	row := store.InsertGenerationParams{
@@ -404,6 +406,10 @@ func (s *Server) handleCommitVolumeUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if moved != 1 {
+		// The transaction rolls back; the manifest just written has no row.
+		if err := s.generations.DeleteGeneration(ctx, v.OwnerID.String(), uploadID.String()); err != nil {
+			s.log.Warn("delete orphan Volume Generation", "generation_id", uploadID, "error", err)
+		}
 		writeProblem(w, "conflict", "the head moved since base_generation_id")
 		return
 	}

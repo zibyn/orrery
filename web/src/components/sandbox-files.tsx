@@ -86,7 +86,10 @@ export function SandboxFiles({
             disabled={upload.isPending}
             onChange={(event) => {
               const file = event.target.files?.[0]
-              if (file) upload.mutate({ files: [file], directory: false })
+              if (file) {
+                upload.reset()
+                upload.mutate({ files: [file], directory: false })
+              }
               // Allow uploading the same name again.
               event.target.value = ''
             }}
@@ -114,7 +117,10 @@ export function SandboxFiles({
                 disabled={upload.isPending}
                 onChange={(event) => {
                   const files = Array.from(event.target.files ?? [])
-                  if (files.length > 0) upload.mutate({ files, directory: true })
+                  if (files.length > 0) {
+                    upload.reset()
+                    upload.mutate({ files, directory: true })
+                  }
                   // Allow uploading the same directory again.
                   event.target.value = ''
                 }}
@@ -133,6 +139,11 @@ export function SandboxFiles({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
+        {upload.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            {m.files_upload_failed({ message: upload.error.message })}
+          </p>
+        )}
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"

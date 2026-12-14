@@ -384,6 +384,7 @@
   "files_uploading": "正在上传…",
   "files_upload": "上传",
   "files_upload_dir": "上传目录",
+  "files_upload_failed": "上传失败：{message}",
   "files_up": "上级",
   "files_empty": "空目录。",
   "files_directory": "目录",

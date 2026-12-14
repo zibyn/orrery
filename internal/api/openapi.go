@@ -591,6 +591,12 @@ func schemas() map[string]any {
 					"type":        "string",
 					"description": "Absolute and normalized; not /, not under /.orrery, /proc, /sys or /dev, and not containing or under another mount. May be /workspace.",
 				},
+				"mode": map[string]any{
+					"type":        "string",
+					"enum":        []string{"rw", "ro"},
+					"readOnly":    true,
+					"description": "How the Sandbox mounts the Volume: read-write or read-only. Response only; a create request takes it from the Volume.",
+				},
 			},
 		},
 		"Snapshot": map[string]any{

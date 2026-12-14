@@ -384,6 +384,7 @@
   "files_uploading": "Uploading…",
   "files_upload": "Upload",
   "files_upload_dir": "Upload directory",
+  "files_upload_failed": "Upload failed: {message}",
   "files_up": "Up",
   "files_empty": "Empty directory.",
   "files_directory": "directory",
