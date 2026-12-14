@@ -16,7 +16,7 @@ import (
 
 // TestSnapshotBuildRun is the "snapshot-build-run" acceptance scenario (#89):
 // a Snapshot builds on the Node's host build API from a platform base, a
-// Resource-backed named context and a Secret; the build log is readable
+// Volume-backed named context and a Secret; the build log is readable
 // through /execs/{id}/output, the build's RUN lands in a orrery-build-*.slice,
 // the result runs a Sandbox, and the build does not count toward User Quota.
 // A failing Dockerfile ends the version failed.

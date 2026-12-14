@@ -17,7 +17,7 @@ import (
 )
 
 // TestCacheEviction is the "cache-eviction" acceptance scenario (#90):
-// a Node below its disk watermark evicts LRU across Resource blocks, local
+// a Node below its disk watermark evicts LRU across Volume blocks, local
 // images and BuildKit cache. Blocks of a mounted version are evictable too and
 // are fetched again when read; an image a Sandbox references survives.
 func TestCacheEviction(t *testing.T) {
@@ -35,17 +35,17 @@ func TestCacheEviction(t *testing.T) {
 	content := fmt.Sprintf("read, evicted, read again %d\n", suffix)
 	src := t.TempDir()
 	writeTestFile(t, filepath.Join(src, "payload.txt"), content, 0o644)
-	var v1 resourceVersionView
-	mustJSON(t, cli.run(t, "", "resource", "push", src, name), &v1)
-	if v1.State != "ready" || v1.Address == nil {
-		t.Fatalf("v1 = %+v", v1)
-	}
+	createVolumeMode(t, admin, name, "ro")
+	cli.run(t, "", "volume", "push", src, name)
 
-	// A running Sandbox mounts v1; reading the file caches its block.
-	a := createResourceSandboxVersion(t, admin, fmt.Sprintf("evict-live-%d", suffix), name, v1.ID)
-	defer deleteSandbox(t, admin, a.ID)
-	waitForSandboxState(t, admin, a.ID, "ready", 120*time.Second)
-	if got, _, code := execInSandbox(t, admin, a.ID, "cat", "/resources/data/payload.txt"); code != 0 || got != content {
+	// A running Sandbox mounts the read-only Volume; reading the file caches
+	// its block.
+	a := createReadySandboxWith(t, admin, map[string]any{
+		"name": fmt.Sprintf("evict-live-%d", suffix), "cpu": 0.5, "memory": 128 << 20, "idle_stop": 0,
+		"volumes": []map[string]string{{"volume": name, "path": "/data"}},
+	})
+	defer deleteSandbox(t, admin, a)
+	if got, _, code := execInSandbox(t, admin, a, "cat", "/data/payload.txt"); code != 0 || got != content {
 		t.Fatalf("first read = %q code %d", got, code)
 	}
 	block := filepath.Join(dataRoot, "cache", "blocks", digestHex([]byte(content)))
@@ -67,7 +67,7 @@ func TestCacheEviction(t *testing.T) {
 		t.Fatal("the build added no BuildKit cache entries")
 	}
 	// The running Sandbox's image is pinned and must survive.
-	pinnedImage := sandboxImage(t, a.ID)
+	pinnedImage := sandboxImage(t, a)
 
 	// Restart with a watermark no disk can satisfy: eviction keeps running and
 	// the free-space check cannot stop it mid-pass. Image pins live in the data
@@ -124,8 +124,8 @@ func TestCacheEviction(t *testing.T) {
 		t.Fatalf("new Sandbox must queue behind disk pressure: %+v", queued)
 	}
 
-	// The mounted version still reads (from the page cache or a re-fetch).
-	if got, _, code := execInSandbox(t, admin, a.ID, "cat", "/resources/data/payload.txt"); code != 0 || got != content {
+	// The mounted Volume still reads (from the page cache or a re-fetch).
+	if got, _, code := execInSandbox(t, admin, a, "cat", "/data/payload.txt"); code != 0 || got != content {
 		t.Fatalf("read after eviction = %q code %d", got, code)
 	}
 	// Images: the Node's unreferenced platform image is gone, the Sandbox
@@ -142,27 +142,10 @@ func TestCacheEviction(t *testing.T) {
 	// The suite shares one User quota; a Sandbox this test leaves behind would
 	// starve later scenarios. The deferred delete runs at return, but assert
 	// it completes while the eviction Agent is still up.
-	deleteSandbox(t, admin, a.ID)
-	if status, data := call(t, http.MethodGet, "/api/v1/sandboxes/"+a.ID, admin, nil); status != http.StatusNotFound {
-		t.Fatalf("Sandbox %s survived cleanup: %d %s", a.ID, status, data)
+	deleteSandbox(t, admin, a)
+	if status, data := call(t, http.MethodGet, "/api/v1/sandboxes/"+a, admin, nil); status != http.StatusNotFound {
+		t.Fatalf("Sandbox %s survived cleanup: %d %s", a, status, data)
 	}
-}
-
-func createResourceSandboxVersion(t *testing.T, admin, name, resource, version string) sandboxView {
-	t.Helper()
-	status, data := call(t, http.MethodPost, "/api/v1/sandboxes", admin, map[string]any{
-		"name":      name,
-		"cpu":       0.5,
-		"memory":    128 << 20,
-		"idle_stop": 0,
-		"resources": []map[string]any{{"resource": resource, "version": version, "mount": "data"}},
-	})
-	if status != http.StatusCreated {
-		t.Fatalf("create Sandbox pinning %s: %d %s", version, status, data)
-	}
-	var sb sandboxView
-	mustJSON(t, data, &sb)
-	return sb
 }
 
 // pathExists looks on the Node host, where the Agent's data root is.

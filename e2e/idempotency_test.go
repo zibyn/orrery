@@ -111,7 +111,7 @@ func concurrentCreates(t *testing.T, path, token, key string, body any) string {
 // TestIdempotencyKeyAfterDelete covers the Idempotency Key rules shared by the
 // create endpoints: the replay lookup ignores deleted rows (#122), concurrent
 // calls with one key converge even when the name index answers first (#127),
-// and Snapshots participate like every other resource (#130).
+// and Snapshots participate like every other create endpoint (#130).
 func TestIdempotencyKeyAfterDelete(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)
@@ -122,44 +122,11 @@ func TestIdempotencyKeyAfterDelete(t *testing.T) {
 	startAgent(t, state, dataRoot)
 	waitForNodeReady(t, admin, nodeName)
 
-	// Resource: delete is a soft delete, so the replay is immediate.
-	resourceName := fmt.Sprintf("replay-resource-%d", suffix)
-	resourceKey := fmt.Sprintf("replay-resource-key-%d", suffix)
-	status, data := withIdempotencyKey(t, http.MethodPost, "/api/v1/resources", admin, resourceKey,
-		map[string]string{"name": resourceName})
-	if status != http.StatusCreated {
-		t.Fatalf("create Resource: %d %s", status, data)
-	}
-	var firstResource publishedResource
-	mustJSON(t, data, &firstResource)
-	if status, data := call(t, http.MethodDelete, "/api/v1/resources/"+firstResource.ID, admin, nil); status != http.StatusAccepted {
-		t.Fatalf("delete Resource: %d %s", status, data)
-	}
-	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/resources", admin, resourceKey,
-		map[string]string{"name": resourceName})
-	if status != http.StatusCreated {
-		t.Fatalf("replay Resource key after delete: %d %s, want 201", status, data)
-	}
-	var secondResource publishedResource
-	mustJSON(t, data, &secondResource)
-	if secondResource.ID == firstResource.ID {
-		t.Fatalf("replayed Resource reused the tombstone %s", firstResource.ID)
-	}
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/resources/"+secondResource.ID, admin, nil) })
-
-	// Concurrent creates with one Idempotency Key converge on one row. The
-	// shared name makes the losers race the name index too; they must replay
-	// the winner whichever index answers first (#127).
-	concurrentKey := fmt.Sprintf("concurrent-resource-key-%d", suffix)
-	concurrentID := concurrentCreates(t, "/api/v1/resources", admin, concurrentKey,
-		map[string]string{"name": fmt.Sprintf("concurrent-resource-%d", suffix)})
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/resources/"+concurrentID, admin, nil) })
-
 	// Snapshot (#130): a repeat before deletion replays the row; after it, the
 	// same key creates a new Snapshot.
 	snapshotName := fmt.Sprintf("replay-snapshot-%d", suffix)
 	snapshotKey := fmt.Sprintf("replay-snapshot-key-%d", suffix)
-	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin, snapshotKey,
+	status, data := withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin, snapshotKey,
 		map[string]string{"name": snapshotName})
 	if status != http.StatusCreated {
 		t.Fatalf("create Snapshot: %d %s", status, data)

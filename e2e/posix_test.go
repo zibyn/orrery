@@ -38,16 +38,20 @@ func TestVolumePOSIXConformance(t *testing.T) {
 	startAgentNode(t, admin, fmt.Sprintf("e2e-posix-node-%d", suffix))
 	raiseSandboxQuota(t, admin, 10)
 	name := fmt.Sprintf("e2e-posix-%d", suffix)
-	newCLIRunner(t, admin).run(t, "", "resource", "push", suites, name)
+	suitesVolume := name + "-suites"
+	createVolumeMode(t, admin, suitesVolume, "ro")
+	newCLIRunner(t, admin).run(t, "", "volume", "push", suites, suitesVolume)
 	createVolume(t, admin, name)
 	sb := createReadySandboxWith(t, admin, map[string]any{
 		"name": name, "cpu": 2, "memory": 512 << 20, "idle_stop": 0,
-		"volumes":   []map[string]string{{"volume": name, "path": "/data"}},
-		"resources": []map[string]string{{"resource": name, "mount": "posix"}},
+		"volumes": []map[string]string{
+			{"volume": name, "path": "/data"},
+			{"volume": suitesVolume, "path": "/posix"},
+		},
 	})
 	t.Cleanup(func() { deleteSandbox(t, admin, sb) })
 
-	e := createExec(t, admin, sb, map[string]any{"argv": []string{"sh", "/resources/posix/run.sh", "/data"}})
+	e := createExec(t, admin, sb, map[string]any{"argv": []string{"sh", "/posix/run.sh", "/data"}})
 	assertExitedWith(t, waitExecFinished(t, admin, e.ID, 20*time.Minute), "exited")
 	out := execStdout(t, admin, e.ID)
 	failed := map[string]bool{}

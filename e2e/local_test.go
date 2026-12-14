@@ -101,30 +101,29 @@ func TestLocalRuntime(t *testing.T) {
 		t.Fatalf("ORRERY_WORKSPACE = %q, want %q", got, workdir)
 	}
 
-	// Resources: the unprivileged Exec reads the version mount through the
-	// $ORRERY_RESOURCES/<mount> symlink (runtime.md §10), and the
-	// link directory goes with the Sandbox.
-	resourceName := fmt.Sprintf("local-res-%d", time.Now().UnixNano())
-	resourceSrc := t.TempDir()
-	writeTestFile(t, filepath.Join(resourceSrc, "hello.txt"), "local resource\n", 0o644)
-	var version resourceVersionView
-	mustJSON(t, newCLIRunner(t, admin).run(t, "", "resource", "push", resourceSrc, resourceName), &version)
-	withResource := createSandbox(t, admin, map[string]any{
+	// Volumes: the unprivileged Exec reads a read-only Volume mount, and the
+	// Sandbox's Volume links go with it.
+	volumeName := fmt.Sprintf("local-vol-%d", time.Now().UnixNano())
+	volumeSrc := t.TempDir()
+	writeTestFile(t, filepath.Join(volumeSrc, "hello.txt"), "local volume\n", 0o644)
+	createVolumeMode(t, admin, volumeName, "ro")
+	newCLIRunner(t, admin).run(t, "", "volume", "push", volumeSrc, volumeName)
+	withVolume := createSandbox(t, admin, map[string]any{
 		"cpu": 0.5, "memory": 64 << 20, "runtime": "local", "idle_stop": 0,
-		"resources": []map[string]any{{"resource": resourceName, "mount": "data"}},
+		"volumes": []map[string]string{{"volume": volumeName, "path": "/data"}},
 	})
-	waitForSandboxReady(t, admin, withResource.ID)
-	readExec := createExec(t, admin, withResource.ID, map[string]any{
-		"argv": []string{"sh", "-c", `cat "$ORRERY_RESOURCES/data/hello.txt"`},
+	waitForSandboxReady(t, admin, withVolume.ID)
+	readExec := createExec(t, admin, withVolume.ID, map[string]any{
+		"argv": []string{"sh", "-c", `cat /data/hello.txt`},
 	})
 	stdout, _, _, result = followExec(t, admin, readExec.ID, 30*time.Second)
-	if result.Cause != "exited" || *result.ExitCode != 0 || string(stdout) != "local resource\n" {
-		t.Fatalf("read via ORRERY_RESOURCES = %q, result %+v", stdout, result)
+	if result.Cause != "exited" || *result.ExitCode != 0 || string(stdout) != "local volume\n" {
+		t.Fatalf("read a mounted Volume = %q, result %+v", stdout, result)
 	}
-	links := host.dir + "/data/sandboxes/" + withResource.ID + "/resources"
-	deleteSandbox(t, admin, withResource.ID)
+	links := host.dir + "/data/sandboxes/" + withVolume.ID + "/volumes"
+	deleteSandbox(t, admin, withVolume.ID)
 	if out := host.sshRoot(t, "sh", "-c", "test -e "+links+" && echo present || echo gone"); strings.TrimSpace(out) != "gone" {
-		t.Fatalf("the deleted Sandbox's Resource links are %s", strings.TrimSpace(out))
+		t.Fatalf("the deleted Sandbox's Volume links are %s", strings.TrimSpace(out))
 	}
 
 	// Every User on a Local Node shares the one configured uid.

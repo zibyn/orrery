@@ -11,7 +11,7 @@ import (
 
 // TestVolumeLifecycleWithoutNode covers what a Volume does with no Node
 // involved: create, the single-holder rule, the empty file view of
-// a never-committed Volume, a publish from it, and the refused delete.
+// a never-committed Volume, and the refused delete.
 func TestVolumeLifecycleWithoutNode(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)
@@ -63,26 +63,5 @@ func TestVolumeLifecycleWithoutNode(t *testing.T) {
 	status, data = call(t, http.MethodDelete, "/api/v1/volumes/"+volume.ID, admin, nil)
 	if status != http.StatusConflict {
 		t.Fatalf("delete a held Volume: %d %s, want 409", status, data)
-	}
-
-	status, data = call(t, http.MethodPost, "/api/v1/volumes/"+volume.ID+"/publish", admin,
-		map[string]string{"path": ".", "resource": name})
-	if status != http.StatusAccepted {
-		t.Fatalf("publish Volume: %d %s", status, data)
-	}
-	var version struct {
-		ID         string `json:"id"`
-		ResourceID string `json:"resource_id"`
-		State      string `json:"state"`
-	}
-	mustJSON(t, data, &version)
-	deadline := time.Now().Add(30 * time.Second)
-	for version.State == "pending" && time.Now().Before(deadline) {
-		time.Sleep(500 * time.Millisecond)
-		_, data = call(t, http.MethodGet, "/api/v1/resources/"+version.ResourceID+"/versions/"+version.ID, admin, nil)
-		mustJSON(t, data, &version)
-	}
-	if version.State != "ready" {
-		t.Fatalf("Volume publish ended %s, want ready", version.State)
 	}
 }

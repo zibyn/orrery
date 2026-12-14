@@ -5,11 +5,6 @@
 #     sed -E 's/^--- \w+: (\S+) \(([0-9.]+)s\)/\1 \2/' | awk '{printf "%s %d\n", $1, $2+0.5}' | LC_ALL=C sort -k2,2nr -k1,1
 TestVolumePOSIXConformance 105
 TestEgressRules 52
-TestUnavailableVersionRecovers 45
-# TestMCPPublish is an estimate: the ticket-03 worker runs unprivileged and the
-# Agents cannot reach the root-only containerd sockets, so e2e did not run;
-# refresh from a passing PR run.
-TestMCPPublish 40
 TestNodeUnreachableLost 40
 TestPTYMultiIdle 30
 TestUnhealthyRuntime 30
@@ -20,15 +15,13 @@ TestSnapshotBuildRun 22
 TestCacheEviction 21
 TestSandboxLinks 20
 TestSnapshotBuildSurvivesSnapshotDelete 20
+TestVolumeReadOnlyMultiMount 20
 TestVolumeWritesSurviveTheHolder 19
 TestAgentRestartSurvives 17
 TestControlPlaneRestart 17
-TestObjectStoreOutage 16
 TestIdleStopRestart 15
-TestResourceUploadMount 15
 TestExecEnvironment 14
 TestMCPTools 14
-TestPublishFromSandbox 14
 TestExecLogStream 13
 TestSnapshotImport 13
 TestExecCancelTimeout 12
@@ -43,7 +36,6 @@ TestFilesAPI 11
 TestIdempotencyKeyAfterDelete 11
 TestLimitsReadbackMismatch 11
 TestPortForward 11
-TestPublishAgentRestart 11
 TestRuntimeLostStopsSandbox 11
 TestSecretInject 11
 TestStartReAdmissionQuota 11
@@ -64,7 +56,6 @@ TestMachineUserToken 0
 TestObjectStoreChecksum 0
 TestPresignAuthorization 0
 TestQuotaExceeded 0
-TestResourceUploadChecksum 0
 TestSDKParityGPUSandboxReady 0
 TestSandboxLinksAcrossNodes 0
 TestSecretQuota 0

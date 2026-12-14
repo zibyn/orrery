@@ -29,10 +29,21 @@ func waitForSandboxState(t *testing.T, admin, id, want string, timeout time.Dura
 	}
 }
 
-// createVolume creates a Volume and returns its id.
+// createVolume creates a read-write Volume and returns its id.
 func createVolume(t *testing.T, admin, name string) string {
 	t.Helper()
-	status, data := call(t, http.MethodPost, "/api/v1/volumes", admin, map[string]any{"name": name})
+	return createVolumeMode(t, admin, name, "")
+}
+
+// createVolumeMode creates a Volume with an explicit mode ("" for the default,
+// read-write) and returns its id.
+func createVolumeMode(t *testing.T, admin, name, mode string) string {
+	t.Helper()
+	body := map[string]any{"name": name}
+	if mode != "" {
+		body["mode"] = mode
+	}
+	status, data := call(t, http.MethodPost, "/api/v1/volumes", admin, body)
 	if status != http.StatusCreated {
 		t.Fatalf("create Volume: %d %s", status, data)
 	}
