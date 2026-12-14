@@ -176,7 +176,7 @@ Service 响应字段：`id`、`name`、`ports`、`allowed_consumers`、`endpoint
 
 - 每个 Sandbox 属于其 owner 的 DNS zone `<owner-uuid-without-hyphens>.orrery`。`/etc/resolv.conf` 的 `search` 把该 zone 放在最前，`nameserver` 顺序是网桥网关在前、宿主 upstream 在后；所以 `postgres` 经 search 解析为 `postgres.<ownerzone>`。
 - Agent 在网关 `:53`（UDP 和 TCP）回答该 zone 内 Service 的 ready endpoint A 记录，TTL 5 秒（`defaults.md`）。zone 外返回 SERVFAIL，让 libc 继续尝试宿主 upstream；Service 存在但没有 ready endpoint 时返回 NODATA（名字存在、没有 A 记录）；Service 不存在时返回 NXDOMAIN（名字不存在）。
-- DNS 只回答来源 Sandbox 所属 owner 的 zone；Agent 按来源地址检查 zone，避免跨 owner 枚举。Control Plane 只把该 Node 上已有 consumer Binding 的 Service 推给 Agent；未 Binding 的 consumer 解析不到名字，也没有 Access Edge。
+- DNS 只回答来源 Sandbox 所属 owner 的 zone，并且只回答来源地址在该 Service 的 `consumer_addresses`（该 Node 上绑定该 Service 的 consumer 地址）中的查询；Agent 按来源地址检查 zone 和 Binding，避免跨 owner 枚举。Control Plane 只把该 Node 上已有 consumer Binding 的 Service 推给 Agent；未 Binding 的 consumer 解析不到名字，也没有 Access Edge。
 - Egress 链在 Access Edge 放行之后、Egress Policy 之前隐式放行到网桥网关的 UDP/TCP 53。它是平台内部地址，不放开外部网络，也不属于运维的 Egress Rules。
 
 Access Edge 与放置：
@@ -184,6 +184,7 @@ Access Edge 与放置：
 - 每个 (Binding, ready endpoint) 编译成一条 Access Edge：target 是 endpoint，source 是 consumer，端口是 Service 的 `ports`。未 Binding 的 consumer 没有边；endpoint 即使没有 Binding 也保留 drop-all 入站链（`runtime.md` §13）。
 - `sandboxes.link_target` 在 Sandbox 第一次成为 endpoint 时置真并持久保留；之后动态加入的 endpoint 由 Agent 的 access-target 命令记录并重渲染（`node-protocol.md`）。
 - 删除 Binding、移除或失活 endpoint、删除 Service 时，Control Plane 重算并下发 Access Edge，同时按 (source, target) flush conntrack，使已建立的连接也立即断开。DNS 和 Access Edge 都是 fail-closed。
+- 能力门禁：Binding 的 consumer 与 Endpoint 只能放在满足 Service participant capability 的 Node 上：Agent 协议 minor ≥ 10，且能力自检同时报告 `service_dns=enforced` 与 `sandbox_links=enforced`（两者缺一不可）。没有满足条件的 Node，或已放置的参与方所在 Node 不满足时，返回 `422 unsupported`。
 - 放置：consumer 的 Binding 要求它的 Node 与每个 ready endpoint 的 Node 相同或有 Node Mesh 通路；endpoint 加入 Service 时要求它与每个已放置 consumer 满足同一条件。`pending` 的一端不约束；候选 Node 优先同一 Node。违反返回 `409 conflict`。已建立的 Access Edge 不因 Mesh 通路消失而拆除，只是连不上。
 
 **Service 与 #183**

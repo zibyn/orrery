@@ -64,7 +64,7 @@ orrery service endpoint ready <service-id> <sandbox-id>
 orrery sandbox bind <sandbox-id> <service-id>
 ```
 
-Sandbox Service 是连接依赖服务的推荐入口：应用先运行，之后再创建 Service、加入 ready Endpoint，消费者用 `sandbox bind` 授权并按服务名连接；解绑或删除 Service 会立即断开新连接。授权由 Service Binding 编译出的内部 Access Edge 执行，没有用户面的 raw Link。
+Sandbox Service 是连接依赖服务的推荐入口：应用先运行，之后再创建 Service、加入 ready Endpoint，消费者用 `sandbox bind` 授权并按服务名连接；解绑、移除 endpoint 或删除 Service 会按 (source, target) flush conntrack，已建立的连接也立即断开。授权由 Service Binding 编译出的内部 Access Edge 执行，没有用户面的 raw Link。
 
 `orrery` 还覆盖 Snapshot 导入/构建、Resource 上传/发布、Secret、token、用户和节点管理；`orrery` 无参数时打印全部命令。
 

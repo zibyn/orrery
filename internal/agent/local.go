@@ -799,10 +799,6 @@ func (d *localDriver) markAccessTarget(context.Context, uuid.UUID) error { retur
 
 func (d *localDriver) close() {}
 
-// setServices is a no-op: Local reports service_dns unsupported and the
-// Control Plane places no Service consumer or endpoint here (api.md §3).
-func (d *localDriver) setServices([]*nodev1.SandboxService) error { return nil }
-
 func (d *localDriver) runtimeAlive(ctx context.Context, sandboxID uuid.UUID) (bool, bool) {
 	active, known, _ := localUnitState(ctx, localPlaceholderService(sandboxID))
 	return active, known

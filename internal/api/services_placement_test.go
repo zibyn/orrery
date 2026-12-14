@@ -328,7 +328,7 @@ func TestServicePlaceablePeerNodes(t *testing.T) {
 
 	peers := func(sandboxID uuid.UUID) []uuid.UUID {
 		t.Helper()
-		got, err := linkPeerNodes(a.ctx, a.s.q, store.Sandbox{ID: sandboxID})
+		got, err := servicePeerNodes(a.ctx, a.s.q, store.Sandbox{ID: sandboxID})
 		if err != nil {
 			t.Fatal(err)
 		}

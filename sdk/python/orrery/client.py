@@ -1,7 +1,8 @@
 """A synchronous client for the Orrery public REST API.
 
-Covers Sandbox lifecycle, Exec, Sandbox files and Secrets (api.md §9). It
-does not cover port forwarding or PTY.
+Covers Sandbox lifecycle, Exec, Sandbox files, Secrets, and
+Service/Endpoint/Binding (api.md §9). It does not cover port forwarding or
+PTY.
 """
 
 from __future__ import annotations

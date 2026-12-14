@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -213,14 +214,36 @@ func (s *Server) resolveAllowedConsumers(w http.ResponseWriter, ctx context.Cont
 			s.internal(w, "look up allowed consumer", err)
 			return nil, false
 		}
-		if sb.Runtime == "local" {
-			writeProblem(w, "unsupported", "runtime: local does not support Services")
+		if rejectLocalServiceParticipant(w, sb, "Services") {
 			return nil, false
 		}
 		seen[id] = true
 		out = append(out, id)
 	}
 	return out, true
+}
+
+// rejectLocalServiceParticipant writes 422 unsupported for a Local Runtime
+// Sandbox; role names the response's "Services" or "Bindings". Service
+// resources need a container Sandbox's network (api.md §2, §3).
+func rejectLocalServiceParticipant(w http.ResponseWriter, sb store.Sandbox, role string) bool {
+	if sb.Runtime != "local" {
+		return false
+	}
+	writeProblem(w, "unsupported", "runtime: local does not support "+role)
+	return true
+}
+
+// sameOwnerProblem writes the same 404 as a missing row when a Service row
+// belongs to another owner. Service Endpoints and Bindings require both sides
+// in one owner's account: an admin may read a foreign row through
+// loadVisible, but participation still follows the row's owner.
+func sameOwnerProblem(w http.ResponseWriter, rowOwner, owner uuid.UUID, noun string) bool {
+	if rowOwner == owner {
+		return false
+	}
+	writeProblem(w, "not_found", "no such "+noun)
+	return true
 }
 
 func (s *Server) handleListServices(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -304,7 +327,7 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 	}
 	ctx := r.Context()
 	sb, err := s.q.GetSandbox(ctx, sandboxID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && sb.OwnerID != svc.OwnerID) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeProblem(w, "not_found", "no such Sandbox")
 		return
 	}
@@ -312,11 +335,13 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 		s.internal(w, "get endpoint Sandbox", err)
 		return
 	}
-	if sb.Runtime == "local" {
-		writeProblem(w, "unsupported", "runtime: local does not support Services")
+	if sameOwnerProblem(w, sb.OwnerID, svc.OwnerID, "Sandbox") {
 		return
 	}
-	if !s.serviceDNSPlaceable(w, ctx, sb) {
+	if rejectLocalServiceParticipant(w, sb, "Services") {
+		return
+	}
+	if !s.servicePlaceable(w, ctx, sb) {
 		return
 	}
 
@@ -347,15 +372,8 @@ func (s *Server) handleCreateServiceEndpoint(w http.ResponseWriter, r *http.Requ
 	// A placed Endpoint may only join a Service whose placed consumers are on
 	// the same Node or reachable over the Mesh (runtime.md §15). A pending or
 	// stopped Endpoint is not placed and constrains nothing.
-	if SandboxState(sb.State) == SandboxReady && sb.NodeID != nil {
-		peers, err := q.ListServiceReadyConsumerNodes(ctx, svc.ID)
-		if err != nil {
-			s.internal(w, "list ready consumer Nodes", err)
-			return
-		}
-		if s.placementConflict(w, *sb.NodeID, peers) {
-			return
-		}
+	if !s.checkServicePlacement(w, ctx, q, svc.ID, sb, peerConsumers) {
+		return
 	}
 	count, err := q.CountServiceEndpoints(ctx, svc.ID)
 	if err != nil {
@@ -422,18 +440,11 @@ func (s *Server) handleSetServiceEndpointReady(w http.ResponseWriter, r *http.Re
 		// must also meet creation's Node and Mesh constraints: an Endpoint may
 		// not become reachable from a consumer it cannot reach (api.md §3,
 		// runtime.md §15).
-		if !s.serviceDNSPlaceable(w, ctx, sb) {
+		if !s.servicePlaceable(w, ctx, sb) {
 			return
 		}
-		if sb.NodeID != nil {
-			peers, err := s.q.ListServiceReadyConsumerNodes(ctx, svc.ID)
-			if err != nil {
-				s.internal(w, "list ready consumer Nodes", err)
-				return
-			}
-			if s.placementConflict(w, *sb.NodeID, peers) {
-				return
-			}
+		if !s.checkServicePlacement(w, ctx, s.q, svc.ID, sb, peerConsumers) {
+			return
 		}
 	}
 	if endpoint.Ready == req.Ready {
@@ -488,8 +499,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if consumer.Runtime == "local" {
-		writeProblem(w, "unsupported", "runtime: local does not support Bindings")
+	if rejectLocalServiceParticipant(w, consumer, "Bindings") {
 		return
 	}
 	var req createSandboxBindingRequest
@@ -511,12 +521,15 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	// Locking the Service makes a concurrent delete either win (no row here)
 	// or wait for this insert and then remove the Binding with the Service.
 	svc, err := q.LockService(ctx, serviceID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && svc.OwnerID != consumer.OwnerID) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeProblem(w, "not_found", "no such Service")
 		return
 	}
 	if err != nil {
 		s.internal(w, "lock Bound Service", err)
+		return
+	}
+	if sameOwnerProblem(w, svc.OwnerID, consumer.OwnerID, "Service") {
 		return
 	}
 	// The consumer row lock serializes Binding creates for it, so the count
@@ -530,11 +543,7 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 		s.internal(w, "lock consumer Sandbox", err)
 		return
 	}
-	if consumer.Runtime == "local" {
-		writeProblem(w, "unsupported", "runtime: local does not support Bindings")
-		return
-	}
-	if !s.serviceDNSPlaceable(w, ctx, consumer) {
+	if !s.servicePlaceable(w, ctx, consumer) {
 		return
 	}
 	if len(svc.AllowedConsumers) > 0 && !slices.Contains(svc.AllowedConsumers, consumer.ID) {
@@ -552,15 +561,8 @@ func (s *Server) handleCreateSandboxBinding(w http.ResponseWriter, r *http.Reque
 	// A placed consumer may only bind a Service whose ready Endpoints are on
 	// the same Node or reachable over the Mesh (runtime.md §15). A pending or
 	// stopped consumer is not placed and constrains nothing.
-	if SandboxState(consumer.State) == SandboxReady && consumer.NodeID != nil {
-		peers, err := q.ListServiceReadyEndpointNodes(ctx, svc.ID)
-		if err != nil {
-			s.internal(w, "list ready Endpoint Nodes", err)
-			return
-		}
-		if s.placementConflict(w, *consumer.NodeID, peers) {
-			return
-		}
+	if !s.checkServicePlacement(w, ctx, q, svc.ID, consumer, peerEndpoints) {
+		return
 	}
 	count, err := q.CountSandboxBindings(ctx, consumer.ID)
 	if err != nil {
@@ -642,12 +644,15 @@ func (s *Server) handleDeleteSandboxBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	svc, err := s.q.GetService(ctx, serviceID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && svc.OwnerID != consumer.OwnerID) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeProblem(w, "not_found", "no such Service")
 		return
 	}
 	if err != nil {
 		s.internal(w, "get Bound Service", err)
+		return
+	}
+	if sameOwnerProblem(w, svc.OwnerID, consumer.OwnerID, "Service") {
 		return
 	}
 	removed, err := s.q.DeleteSandboxBinding(ctx, store.DeleteSandboxBindingParams{SandboxID: consumer.ID, ServiceID: svc.ID})
@@ -687,13 +692,12 @@ func (r *reconciler) clearUnreadyEndpoints(ctx context.Context) {
 	}
 }
 
-// serviceDNSPlaceable mirrors the Link create-time check: a Binding or
-// Endpoint needs a Node whose Agent enforces both service_dns and
-// sandbox_links, otherwise it can never be placed (api.md §3). A participant
-// that is already placed must run on such a Node itself, not merely share the
-// cluster with one: its Node's Agent resolves DNS and enforces the Access
-// Edge.
-func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context, participant store.Sandbox) bool {
+// servicePlaceable reports whether a Service participant can be placed at
+// all: some Node must enforce service_dns and sandbox_links (api.md §3). A
+// participant that is already placed must run on such a Node itself, not
+// merely share the cluster with one: its Node's Agent resolves DNS and
+// enforces the Access Edge.
+func (s *Server) servicePlaceable(w http.ResponseWriter, ctx context.Context, participant store.Sandbox) bool {
 	nodes, err := s.q.ListAllNodes(ctx)
 	if err != nil {
 		s.internal(w, "list Nodes", err)
@@ -703,15 +707,83 @@ func (s *Server) serviceDNSPlaceable(w http.ResponseWriter, ctx context.Context,
 		writeProblem(w, "unsupported", "no Node enforces both service_dns and sandbox_links, so a Service Binding or Endpoint cannot be placed")
 		return false
 	}
-	if SandboxState(participant.State) != SandboxReady || participant.NodeID == nil {
+	local, placed := placedNode(participant)
+	if !placed {
 		return true
 	}
-	node := slices.IndexFunc(nodes, func(node store.Node) bool { return node.ID == *participant.NodeID })
+	node := slices.IndexFunc(nodes, func(node store.Node) bool { return node.ID == local })
 	if node < 0 || !serviceParticipantCapable(nodes[node]) {
 		writeProblem(w, "unsupported", "the Sandbox's Node does not enforce both service_dns and sandbox_links, so the Service Binding or Endpoint cannot be placed there")
 		return false
 	}
 	return true
+}
+
+// placedNode returns the Node of a Sandbox that is ready and placed. A
+// pending or stopped Sandbox is not placed and constrains nothing.
+func placedNode(sb store.Sandbox) (uuid.UUID, bool) {
+	if SandboxState(sb.State) != SandboxReady || sb.NodeID == nil {
+		return uuid.Nil, false
+	}
+	return *sb.NodeID, true
+}
+
+// The peer side of a Service that constrains a placed participant.
+const (
+	peerEndpoints = true  // a consumer needs the Service's ready Endpoints
+	peerConsumers = false // an Endpoint needs the Service's placed consumers
+)
+
+// checkServicePlacement checks a placed Service participant against the other
+// side of svc.ID and writes 409 when any peer Node is not the same Node and
+// has no live Mesh path (runtime.md §15). A pending or stopped participant is
+// not placed and returns true.
+func (s *Server) checkServicePlacement(w http.ResponseWriter, ctx context.Context, q *store.Queries,
+	svcID uuid.UUID, participant store.Sandbox, peersAreEndpoints bool) bool {
+	local, placed := placedNode(participant)
+	if !placed {
+		return true
+	}
+	peers, err := q.ListServicePeerNodes(ctx, store.ListServicePeerNodesParams{
+		ServiceID: svcID, PeersEndpoints: peersAreEndpoints,
+	})
+	if err != nil {
+		s.internal(w, "list Service peer Nodes", err)
+		return false
+	}
+	return !s.placementConflict(w, local, peers)
+}
+
+// servicePeerNodes is the distinct Nodes of a Sandbox's placed Service peers:
+// the ready Endpoints of the Services it consumes, and the ready consumers of
+// the Services it serves (api.md §3, runtime.md §15). A pending or stopped
+// peer constrains nothing.
+func servicePeerNodes(ctx context.Context, q *store.Queries, sb store.Sandbox) ([]uuid.UUID, error) {
+	nodes, err := q.ListSandboxServicePeerNodes(ctx, sb.ID)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(nodes, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Compact(nodes), nil
+}
+
+// unreachablePeer returns the first peer Node that node can neither be itself
+// nor reach over a live Mesh path (runtime.md §15).
+func unreachablePeer(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) (uuid.UUID, bool) {
+	for _, peer := range peerNodes {
+		if peer != node && !live(peer, node) {
+			return peer, true
+		}
+	}
+	return uuid.Nil, false
+}
+
+// placementReachable reports whether a Sandbox may go to node, given the
+// distinct Nodes of its placed Service peers: each must be node itself or
+// have a live Mesh path to it (runtime.md §15).
+func placementReachable(peerNodes []uuid.UUID, node uuid.UUID, live func(a, b uuid.UUID) bool) bool {
+	_, unreachable := unreachablePeer(peerNodes, node, live)
+	return !unreachable
 }
 
 // placementConflict writes 409 when a placed Service participant cannot reach

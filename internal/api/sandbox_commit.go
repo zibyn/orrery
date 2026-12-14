@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -73,13 +74,10 @@ func (s *Server) handleCommitSandbox(w http.ResponseWriter, r *http.Request, p *
 	writeJSON(w, http.StatusAccepted, s.sandboxToDTO(ctx, requested))
 }
 
-// commitSandboxMinor is the protocol minor that carries CommitSandbox.
-const commitSandboxMinor = 8
-
 // commitCapable reports whether a Node's Agent understands CommitSandbox; an
 // older one would ignore it and commit_pending would never clear.
 func commitCapable(node store.Node) bool {
-	return node.ProtoMinor != nil && *node.ProtoMinor >= commitSandboxMinor
+	return nodeproto.MinorAtLeast(node.ProtoMinor, nodeproto.MinorCommitSandbox)
 }
 
 // commitSandboxCommandPrefix names CommitSandbox by (sandbox_id, request), so

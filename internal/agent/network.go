@@ -79,6 +79,11 @@ func sandboxGateway(subnet string) (netip.Prefix, netip.Addr, error) {
 	return prefix, prefix.Addr().Next(), nil
 }
 
+// bridgePrefix is the gateway address with the Sandbox subnet's mask.
+func (d *containerdDriver) bridgePrefix() netip.Prefix {
+	return netip.PrefixFrom(d.gateway, d.subnet.Bits())
+}
+
 // broadcastAddr is the last address of an IPv4 prefix.
 func broadcastAddr(prefix netip.Prefix) netip.Addr {
 	a := prefix.Masked().Addr().As4()
@@ -92,10 +97,10 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 // an Agent restart or upgrade, and other Agents'), or handed out by this
 // Agent and not yet released (runtime.md §13).
 func (d *containerdDriver) allocateAddress(id uuid.UUID) (netip.Addr, error) {
-	subnet, gateway, err := sandboxGateway(d.subnet)
-	if err != nil {
-		return netip.Addr{}, err
+	if !d.subnet.IsValid() || !d.gateway.IsValid() {
+		return netip.Addr{}, errors.New("sandbox subnet is not configured")
 	}
+	subnet, gateway := d.subnet, d.gateway
 	d.networkMu.Lock()
 	defer d.networkMu.Unlock()
 	recorded, err := recordedNetworks(d.r.dataRoot)
@@ -315,17 +320,20 @@ var liveAddresses = func() map[netip.Addr]bool {
 }
 
 // setupNetwork builds the netns at netnsPath(id) on the bridge. It writes
-// into dir network.json (veth, address, Egress Policy and Link target flag,
-// which a render reads) and the files mounted over /etc (runtime.md §2, §13).
+// into dir network.json (veth, address, Egress Policy and Access Edge target
+// flag, which a render reads) and the files mounted over /etc (runtime.md §2, §13).
 // The caller renders.
 func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egressRule, linkTarget bool, dnsZone string) (sandboxNetwork, error) {
-	subnet, gateway, err := sandboxGateway(d.subnet)
+	if !d.subnet.IsValid() || !d.gateway.IsValid() {
+		return sandboxNetwork{}, errors.New("sandbox subnet is not configured")
+	}
+	subnet, gateway := d.subnet, d.gateway
+	bridge, err := ensureBridge(d.bridgePrefix())
 	if err != nil {
 		return sandboxNetwork{}, err
 	}
-	bridge, err := ensureBridge(netip.PrefixFrom(gateway, subnet.Bits()))
-	if err != nil {
-		return sandboxNetwork{}, err
+	if err := d.startDNS(); err != nil {
+		slog.Warn("start the Service DNS resolver", "error", err)
 	}
 	addr, err := d.allocateAddress(id)
 	if err != nil {
@@ -344,7 +352,10 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 	if err := plugSandbox(id, bridge, network.HostVeth, netip.PrefixFrom(addr, subnet.Bits()), gateway); err != nil {
 		return sandboxNetwork{}, err
 	}
-	if err := saveNetwork(dir, network); err != nil {
+	d.networkMu.Lock()
+	err = saveNetwork(dir, network)
+	d.networkMu.Unlock()
+	if err != nil {
 		return sandboxNetwork{}, err
 	}
 	if err := writeSandboxEtc(filepath.Join(dir, "etc"), id.String(), network.Address, gateway.String(), dnsZone); err != nil {
@@ -364,23 +375,35 @@ func saveNetwork(dir string, network sandboxNetwork) error {
 	return os.Rename(tmp, filepath.Join(dir, "network.json"))
 }
 
+// removeNetwork reads and removes the Sandbox's network.json under networkMu,
+// so a concurrent markAccessTarget cannot rewrite the record after teardown.
+func (d *containerdDriver) removeNetwork(dir string) (sandboxNetwork, error) {
+	d.networkMu.Lock()
+	defer d.networkMu.Unlock()
+	var network sandboxNetwork
+	if raw, err := os.ReadFile(filepath.Join(dir, "network.json")); err == nil {
+		if err := json.Unmarshal(raw, &network); err != nil {
+			network = sandboxNetwork{}
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "network.json")); err != nil && !os.IsNotExist(err) {
+		return network, err
+	}
+	return network, nil
+}
+
 // teardownNetwork drops the Sandbox's recorded network and re-renders the
 // tables without its chain, then deletes the veth, releases the address and
 // deletes the netns; every step is idempotent.
 func (d *containerdDriver) teardownNetwork(ctx context.Context, id uuid.UUID, dir string) error {
-	hostVeth, address := hostVethName(id), ""
-	// A Sandbox from before #205 has the bridge plugin's veth name.
-	if raw, err := os.ReadFile(filepath.Join(dir, "network.json")); err == nil {
-		var network sandboxNetwork
-		if json.Unmarshal(raw, &network) == nil {
-			address = network.Address
-			if network.HostVeth != "" {
-				hostVeth = network.HostVeth
-			}
-		}
-	}
-	if err := os.Remove(filepath.Join(dir, "network.json")); err != nil && !os.IsNotExist(err) {
+	network, err := d.removeNetwork(dir)
+	if err != nil {
 		return err
+	}
+	hostVeth, address := hostVethName(id), network.Address
+	// A Sandbox from before #205 has the bridge plugin's veth name.
+	if network.HostVeth != "" {
+		hostVeth = network.HostVeth
 	}
 	d.setProbe(id, nil)
 	if err := d.applyNetwork(ctx); err != nil {
@@ -422,8 +445,8 @@ func (d *containerdDriver) setProbe(id uuid.UUID, network *sandboxNetwork) {
 	d.probes[id] = *network
 }
 
-// setProbeLink records the Link self-check's Link, or forgets it when link
-// is nil; like the probes, it lives only in memory.
+// setProbeLink records the sandbox_links self-check's Access Edge, or forgets
+// it when link is nil; like the probes, it lives only in memory.
 func (d *containerdDriver) setProbeLink(link *nodev1.SandboxLink) {
 	d.networkMu.Lock()
 	d.probeLink = link
@@ -450,7 +473,7 @@ func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.Sandbox
 	return errors.Join(applyErr, saveErr)
 }
 
-// linkKey is a SandboxLink's identity: the same fields, in the same order,
+// linkKey is an Access Edge's identity: the same fields, in the same order,
 // that proto.Equal compares. It lets removedLinks diff sets in O(E) instead
 // of O(E²) on every push.
 func linkKey(link *nodev1.SandboxLink) string {
@@ -498,8 +521,9 @@ func saveSandboxLinks(dataRoot string, links []*nodev1.SandboxLink) error {
 	return os.Rename(tmp, sandboxLinksPath(dataRoot))
 }
 
-// loadSandboxLinks is the last recorded SandboxLinks set, or none. A target
-// recorded with link_target still gets a drop-all inbound chain without it.
+// loadSandboxLinks is the last recorded SandboxLinks set, or none. An Access
+// Edge target recorded with link_target still gets a drop-all inbound chain
+// without it.
 func loadSandboxLinks(dataRoot string) []*nodev1.SandboxLink {
 	raw, err := os.ReadFile(sandboxLinksPath(dataRoot))
 	if errors.Is(err, os.ErrNotExist) {
@@ -522,15 +546,11 @@ func loadSandboxLinks(dataRoot string) []*nodev1.SandboxLink {
 func (d *containerdDriver) applyNetwork(ctx context.Context) error {
 	d.networkMu.Lock()
 	defer d.networkMu.Unlock()
-	subnet, _, err := sandboxGateway(d.subnet)
-	if err != nil {
-		return err
-	}
 	sandboxes, err := recordedNetworks(d.r.dataRoot)
 	if err != nil {
 		return err
 	}
-	state := networkState{sandboxes: sandboxes, subnet: subnet, links: d.links}
+	state := networkState{sandboxes: sandboxes, subnet: d.subnet, gateway: d.gateway, links: d.links}
 	for id, network := range d.probes {
 		state.sandboxes[id] = network
 	}
@@ -685,6 +705,11 @@ func flushConntrackPair(source, target string) {
 	}
 }
 
+// accessTargetReadHook, when set, runs after markAccessTarget reads
+// network.json and before it rewrites it. A test uses it to interleave a
+// teardown at the seam.
+var accessTargetReadHook func()
+
 // markAccessTarget records a running Sandbox as an Access Edge endpoint: its
 // inbound drop chain is rendered before any edge names it, and the flag is
 // never cleared (node-protocol.md, runtime.md §13).
@@ -712,6 +737,9 @@ func (d *containerdDriver) markAccessTarget(ctx context.Context, id uuid.UUID) e
 		return nil
 	}
 	network.LinkTarget = true
+	if accessTargetReadHook != nil {
+		accessTargetReadHook()
+	}
 	if err := saveNetwork(dir, network); err != nil {
 		d.networkMu.Unlock()
 		return err

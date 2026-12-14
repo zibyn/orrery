@@ -175,6 +175,10 @@ func responsesFor(rt route) map[string]any {
 			"content":     map[string]any{"application/json": map[string]any{"schema": schemaRef(rt.Response)}},
 		}
 		responses["422"] = problemResponse("unsupported")
+	case "setServiceEndpointReady":
+		// Marking an Endpoint ready runs the Service participant capability and
+		// placement checks, which can reject the Node with 422.
+		responses["422"] = problemResponse("unsupported")
 	case "commitVolumeUpload", "getVolumeManifest", "createVolumeDownloads":
 		responses["503"] = problemResponse("unavailable")
 	}

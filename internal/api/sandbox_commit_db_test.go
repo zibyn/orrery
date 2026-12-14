@@ -10,6 +10,7 @@ import (
 	"time"
 
 	nodev1 "github.com/zibyn/orrery/gen/node/v1"
+	"github.com/zibyn/orrery/internal/nodeproto"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -81,7 +82,7 @@ func commitFixture(t *testing.T) (*generationFixture, *principal, chan *nodev1.C
 	f.s.reconcile.hub.register(&agentConn{nodeID: f.node.ID, send: sent, done: make(chan struct{})})
 	f.exec(`UPDATE sandboxes SET state = 'ready', desired_state = 'running', generation = 1 WHERE id = $1`, f.sandbox)
 	f.exec(`INSERT INTO allocations (sandbox_id, node_id, cpu, memory, generation) VALUES ($1, $2, 1, 1, 1)`, f.sandbox, f.node.ID)
-	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, commitSandboxMinor)
+	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, nodeproto.MinorCommitSandbox)
 	return f, &principal{user: store.User{ID: f.user}, token: store.GetTokenWithUserRow{Scope: "user"}}, sent
 }
 
@@ -189,7 +190,7 @@ func TestSandboxCommitRequestsAreNumberedAndAdvanced(t *testing.T) {
 // the Agent is older is not sent to it (api.md §3).
 func TestSandboxCommitNeedsAnUpgradedAgent(t *testing.T) {
 	f, p, sent := commitFixture(t)
-	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, commitSandboxMinor-1)
+	f.exec(`UPDATE nodes SET proto_minor = $2 WHERE id = $1`, f.node.ID, nodeproto.MinorCommitSandbox-1)
 	if code, _ := f.requestCommit(p, ""); code != http.StatusConflict || !strings.Contains(f.lastBody, "upgraded") {
 		t.Fatalf("commit on an old Agent = %d %s, want 409 saying it must be upgraded", code, f.lastBody)
 	}

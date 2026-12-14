@@ -10,8 +10,29 @@ import "encoding/json"
 // refused.
 const (
 	Major uint32 = 1
-	Minor uint32 = 10
+	Minor uint32 = MinorServiceNetwork
 )
+
+// Feature minors group messages and capabilities introduced by one protocol
+// minor (node-protocol.md). A gate should name the minor whose feature it
+// needs rather than repeating a literal.
+const (
+	// MinorSandboxLinks carries SandboxLinks (compiled Access Edges).
+	MinorSandboxLinks uint32 = 5
+	// MinorCommitSandbox carries CommitSandbox.
+	MinorCommitSandbox uint32 = 8
+	// MinorDiskQuota carries immutable disk quota accounting.
+	MinorDiskQuota uint32 = 9
+	// MinorServiceNetwork carries Services, CreateSandbox.dns_zone,
+	// SandboxAccessTarget and the service_dns capability.
+	MinorServiceNetwork uint32 = 10
+)
+
+// MinorAtLeast reports whether an Agent's reported protocol minor is at least
+// minor. An Agent that never reported a minor is older than every feature.
+func MinorAtLeast(agentMinor *int32, minor uint32) bool {
+	return agentMinor != nil && *agentMinor >= int32(minor)
+}
 
 // Capability names are the Runtime Provider facts a Node self-checks
 // Values are "enforced", "best_effort" or "unsupported".
@@ -38,7 +59,7 @@ const (
 	// CapEgressPolicy is enforced only after the registration egress
 	// self-check passes (runtime.md §13).
 	CapEgressPolicy = "egress_policy"
-	// CapSandboxLinks is enforced only after the registration Link
+	// CapSandboxLinks is enforced only after the registration Access Edge
 	// self-check passes (runtime.md §13).
 	CapSandboxLinks = "sandbox_links"
 	// CapServiceDNS is enforced only after the registration gateway DNS

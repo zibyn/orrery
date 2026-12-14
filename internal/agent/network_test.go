@@ -2,11 +2,13 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -82,7 +84,7 @@ func ruleMatches(t *testing.T, r nftRule, p packet) bool {
 		r.saddr.IsValid() && (!ip || r.saddr.Contains(netip.MustParseAddr(p.src)) == r.notSaddr),
 		r.notArpSaddr.IsValid() && (ip || p.src == r.notArpSaddr.String()),
 		r.daddr.IsValid() && (!ip || !r.daddr.Contains(netip.MustParseAddr(p.dst))),
-		(r.port != 0 || r.tcpUDP) && p.proto != "tcp" && p.proto != "udp",
+		r.port != 0 && p.proto != "tcp" && p.proto != "udp",
 		r.port != 0 && r.port != p.port:
 		return false
 	}
@@ -217,7 +219,7 @@ func TestRenderNetworkSandboxLinks(t *testing.T) {
 			{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: source.String(), SourceAddress: "10.213.0.3", Ports: []uint32{8080, 9090}},
 			{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: ruled.String(), SourceAddress: "10.213.0.4", Ports: []uint32{8080}},
 			// A source on another Node, routed in from the Mesh.
-			{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: uuid.NewString(), SourceAddress: "10.213.1.7"},
+			{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: uuid.NewString(), SourceAddress: "10.213.1.7", Ports: []uint32{5432}},
 		},
 	})
 	to := func(veth, src string, port uint16) packet {
@@ -315,7 +317,7 @@ func TestRenderNetworkTargetWithNoRunningSource(t *testing.T) {
 			target:   {HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open},
 			unlinked: {HostVeth: "vethopen", Address: "10.213.0.5", Policy: open},
 		},
-		links: []*nodev1.SandboxLink{{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: uuid.NewString()}},
+		links: []*nodev1.SandboxLink{{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: uuid.NewString(), Ports: []uint32{8080}}},
 	})
 	if evaluate(t, tables, packet{hook: "forward", iif: "vethopen", oif: "vethtarget", src: "10.213.0.5", dst: "10.213.0.2", proto: "tcp", port: 8080}) {
 		t.Error("an unlinked open Sandbox reached the target")
@@ -341,7 +343,7 @@ func TestRenderNetworkMesh(t *testing.T) {
 			{TargetId: target.String(), TargetAddress: "10.213.0.2", SourceId: uuid.NewString(), SourceAddress: "10.213.1.4", Ports: []uint32{8080}},
 			{TargetId: uuid.NewString(), TargetAddress: "10.213.1.7", SourceId: source.String(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}},
 			// Neither end is here: this Node must not relay it.
-			{TargetId: uuid.NewString(), TargetAddress: "10.213.2.9", SourceId: uuid.NewString(), SourceAddress: "10.213.1.4"},
+			{TargetId: uuid.NewString(), TargetAddress: "10.213.2.9", SourceId: uuid.NewString(), SourceAddress: "10.213.1.4", Ports: []uint32{80}},
 		},
 	})
 	in := func(src, dst string, port uint16) packet {
@@ -424,12 +426,13 @@ func TestRenderNetworkLinkTargetWithNoSandboxLinks(t *testing.T) {
 	}
 }
 
-// api.md §3: a Link that omits ports covers every TCP and UDP port, and no
-// other protocol, in orrery and in orrery_mesh alike.
-func TestRenderNetworkLinkWithoutPortsIsTCPAndUDPOnly(t *testing.T) {
+// A SandboxLink with no ports matches nothing: Service ports are non-empty by
+// schema, so there is no "every port" fallback.
+func TestRenderNetworkLinkWithoutPortsGrantsNothing(t *testing.T) {
 	open, _ := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressOpen})
 	target, source := uuid.New(), uuid.New()
 	tables := renderNetwork(networkState{
+		gateway: netip.MustParseAddr("10.213.0.1"),
 		sandboxes: map[uuid.UUID]sandboxNetwork{
 			target: {HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open},
 			source: {HostVeth: "vethsource", Address: "10.213.0.3", Policy: open},
@@ -446,20 +449,19 @@ func TestRenderNetworkLinkWithoutPortsIsTCPAndUDPOnly(t *testing.T) {
 		return packet{hook: "forward", iif: meshInterface, oif: "orrery0", src: "10.213.1.4", dst: "10.213.0.2", proto: l4, port: port}
 	}
 	for _, tt := range []struct {
-		name   string
-		p      packet
-		accept bool
+		name string
+		p    packet
 	}{
-		{"local TCP", local("tcp", 22), true},
-		{"local UDP", local("udp", 53), true},
-		{"local ICMP", local("icmp", 0), false},
-		{"local SCTP", local("sctp", 0), false},
-		{"Mesh TCP", mesh("tcp", 22), true},
-		{"Mesh UDP", mesh("udp", 53), true},
-		{"Mesh ICMP", mesh("icmp", 0), false},
+		{"local TCP", local("tcp", 22)},
+		{"local UDP", local("udp", 53)},
+		{"local ICMP", local("icmp", 0)},
+		{"local SCTP", local("sctp", 0)},
+		{"Mesh TCP", mesh("tcp", 22)},
+		{"Mesh UDP", mesh("udp", 53)},
+		{"Mesh ICMP", mesh("icmp", 0)},
 	} {
-		if got := evaluate(t, tables, tt.p); got != tt.accept {
-			t.Errorf("%s: accepted = %v, want %v", tt.name, got, tt.accept)
+		if evaluate(t, tables, tt.p) {
+			t.Errorf("%s: accepted without ports", tt.name)
 		}
 	}
 }
@@ -473,7 +475,8 @@ func TestAllocateAddress(t *testing.T) {
 	liveAddresses = func() map[netip.Addr]bool { return map[netip.Addr]bool{} }
 	t.Cleanup(func() { liveAddresses = live })
 	dataRoot := t.TempDir()
-	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()), subnet: "10.213.0.0/29"}
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/29"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
 	recorded := uuid.New()
 	dir := sandboxPath(dataRoot, recorded)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -581,8 +584,12 @@ func TestSaveNetworkIsAtomicForARender(t *testing.T) {
 // endpoint on the Control Plane's command; its inbound chain then ends in a
 // drop even when no edge names it yet, and the flag survives a second mark.
 func TestAccessTargetMarksTheSandbox(t *testing.T) {
+	oldApply := applyNetworkTables
+	t.Cleanup(func() { applyNetworkTables = oldApply })
+	applyNetworkTables = func([]nftTable) error { return nil }
 	dataRoot := t.TempDir()
-	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()), subnet: "not-a-prefix"}
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
 	id := uuid.New()
 	dir := sandboxPath(dataRoot, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -595,9 +602,12 @@ func TestAccessTargetMarksTheSandbox(t *testing.T) {
 	if err := saveNetwork(dir, sandboxNetwork{HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open}); err != nil {
 		t.Fatal(err)
 	}
-	// The render itself needs netlink; the mark must land regardless.
-	_ = d.markAccessTarget(t.Context(), id)
-	_ = d.markAccessTarget(t.Context(), id)
+	if err := d.markAccessTarget(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.markAccessTarget(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
 	networks, err := recordedNetworks(dataRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -630,7 +640,8 @@ func TestMarkAccessTargetRendersOnlyOnTheFirstMark(t *testing.T) {
 	applyNetworkTables = func([]nftTable) error { renders++; return nil }
 
 	dataRoot := t.TempDir()
-	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()), subnet: "10.213.0.0/24"}
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
 	id := uuid.New()
 	dir := sandboxPath(dataRoot, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -661,6 +672,67 @@ func TestMarkAccessTargetRendersOnlyOnTheFirstMark(t *testing.T) {
 	}
 	if !networks[id].LinkTarget {
 		t.Fatal("markAccessTarget did not record link_target")
+	}
+}
+
+// A mark paused between reading and rewriting network.json must block teardown
+// from removing the record in between, or the mark would resurrect a stopped
+// Sandbox's network.json (ghost inbound chain and stale DNS source).
+func TestMarkAccessTargetCannotResurrectATornDownNetwork(t *testing.T) {
+	oldApply := applyNetworkTables
+	t.Cleanup(func() { applyNetworkTables = oldApply })
+	applyNetworkTables = func([]nftTable) error { return errors.New("render unavailable") }
+
+	dataRoot := t.TempDir()
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, dataRoot, uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
+	id := uuid.New()
+	dir := sandboxPath(dataRoot, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open, err := resolveEgressPolicy(nil, nil, egressMode{name: nodeproto.EgressOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveNetwork(dir, sandboxNetwork{HostVeth: "vethtarget", Address: "10.213.0.2", Policy: open}); err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	oldHook := accessTargetReadHook
+	accessTargetReadHook = func() {
+		close(entered)
+		<-release
+	}
+	t.Cleanup(func() { accessTargetReadHook = oldHook })
+
+	markDone := make(chan struct{})
+	go func() {
+		defer close(markDone)
+		_ = d.markAccessTarget(t.Context(), id)
+	}()
+	<-entered
+
+	teardownDone := make(chan struct{})
+	go func() {
+		defer close(teardownDone)
+		_ = d.teardownNetwork(t.Context(), id, dir)
+	}()
+	// The old teardown ran remove while the mark was paused; the fixed one
+	// waits on networkMu until the mark has saved.
+	select {
+	case <-teardownDone:
+		close(release)
+		t.Fatal("teardown overtook the mark instead of waiting on networkMu")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	<-markDone
+	<-teardownDone
+
+	if _, err := os.Stat(filepath.Join(dir, "network.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("network.json exists after teardown: %v", err)
 	}
 }
 
@@ -726,12 +798,14 @@ func TestRenderNetworkAccessEdgeBeforeEgressPolicy(t *testing.T) {
 // runtime.md §13: dropping an edge flushes its (source, target) conntrack
 // pair, so an established connection breaks as well; unchanged edges stay.
 func TestConntrackFlushesRemovedAccessEdges(t *testing.T) {
-	oldFlush := flushEdge
+	oldFlush, oldApply := flushEdge, applyNetworkTables
 	var flushed [][2]string
 	flushEdge = func(source, target string) { flushed = append(flushed, [2]string{source, target}) }
-	t.Cleanup(func() { flushEdge = oldFlush })
+	applyNetworkTables = func([]nftTable) error { return nil }
+	t.Cleanup(func() { flushEdge, applyNetworkTables = oldFlush, oldApply })
 
-	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()), subnet: "not-a-prefix"}
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
 	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
 		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
 	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",
@@ -789,7 +863,8 @@ func TestConntrackFlushFollowsTheRender(t *testing.T) {
 	flushEdge = func(string, string) { order = append(order, "flush") }
 	applyNetworkTables = func([]nftTable) error { order = append(order, "render"); return nil }
 
-	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()), subnet: "10.213.0.0/24"}
+	d := &containerdDriver{r: newRuntime(ProviderContainerd, t.TempDir(), uuid.NewString()),
+		subnet: netip.MustParsePrefix("10.213.0.0/24"), gateway: netip.MustParseAddr("10.213.0.1"), dns: newDNSServer()}
 	kept := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.2",
 		SourceId: uuid.NewString(), SourceAddress: "10.213.0.3", Ports: []uint32{5432}}
 	removed := &nodev1.SandboxLink{TargetId: uuid.NewString(), TargetAddress: "10.213.0.4",
@@ -820,7 +895,8 @@ func TestRenderNetworkAllowsTheGatewayDNS(t *testing.T) {
 	}
 	sb := uuid.New()
 	tables := renderNetwork(networkState{
-		subnet: subnet,
+		subnet:  subnet,
+		gateway: gateway,
 		sandboxes: map[uuid.UUID]sandboxNetwork{
 			sb: {HostVeth: "vethnone", Address: "10.213.0.3", Policy: none},
 		},

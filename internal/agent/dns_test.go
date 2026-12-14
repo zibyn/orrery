@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"encoding/binary"
 	"errors"
-	"io"
 	"net"
 	"net/netip"
 	"strings"
@@ -44,31 +42,9 @@ func testDNSClient(t *testing.T, server netip.AddrPort, name string, qtype dnsme
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if tcp {
-		framed := make([]byte, 2+len(msg))
-		binary.BigEndian.PutUint16(framed, uint16(len(msg)))
-		copy(framed[2:], msg)
-		if _, err := conn.Write(framed); err != nil {
-			t.Fatal(err)
-		}
-		var size [2]byte
-		if _, err := io.ReadFull(conn, size[:]); err != nil {
-			t.Fatalf("read length: %v", err)
-		}
-		msg = make([]byte, binary.BigEndian.Uint16(size[:]))
-		if _, err := io.ReadFull(conn, msg); err != nil {
-			t.Fatalf("read message: %v", err)
-		}
-	} else {
-		if _, err := conn.Write(msg); err != nil {
-			t.Fatal(err)
-		}
-		msg = make([]byte, 1232)
-		n, err := conn.Read(msg)
-		if err != nil {
-			t.Fatalf("read response: %v", err)
-		}
-		msg = msg[:n]
+	msg, err = dnsExchange(conn, msg, tcp)
+	if err != nil {
+		t.Fatalf("exchange: %v", err)
 	}
 	var p dnsmessage.Parser
 	header, err := p.Start(msg)
@@ -107,9 +83,9 @@ const testZone = "00112233445566778899aabbccddeeff.orrery"
 func TestDNSAnswersAService(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{{
-		ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
+		OwnerZone: testZone, Name: "postgres",
 		ConsumerAddresses: []string{"127.0.0.1"},
-		Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}},
+		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
 	}})
 
 	for _, tcp := range []bool{false, true} {
@@ -136,11 +112,11 @@ func TestDNSAnswersAService(t *testing.T) {
 func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "noready", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "noready",
 			ConsumerAddresses: []string{"127.0.0.1"}},
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "postgres", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "postgres",
 			ConsumerAddresses: []string{"127.0.0.1"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
 	})
 	tests := []struct {
 		name   string
@@ -181,12 +157,12 @@ func TestDNSDistinguishesNoDataNoNameAndOutside(t *testing.T) {
 func TestDNSRequiresAConsumerBinding(t *testing.T) {
 	server, addr := newTestDNS(t, testZone)
 	server.setServices([]*nodev1.SandboxService{
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "bound", Ports: []uint32{5432},
+		{OwnerZone: testZone, Name: "bound",
 			ConsumerAddresses: []string{"127.0.0.1"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.42"}}},
-		{ServiceId: uuid.NewString(), OwnerZone: testZone, Name: "unbound", Ports: []uint32{5432},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}}},
+		{OwnerZone: testZone, Name: "unbound",
 			ConsumerAddresses: []string{"10.213.0.77"},
-			Endpoints:         []*nodev1.ServiceEndpoint{{EndpointId: uuid.NewString(), Address: "10.213.0.43"}}},
+			Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.43"}}},
 	})
 
 	header, answers := testDNSClient(t, addr, "bound."+testZone, dnsmessage.TypeA, false)
@@ -203,5 +179,65 @@ func TestDNSRequiresAConsumerBinding(t *testing.T) {
 	header, _ = testDNSClient(t, addr, "bound."+otherZone, dnsmessage.TypeA, false)
 	if header.RCode != dnsmessage.RCodeServerFailure {
 		t.Fatalf("cross-owner rcode = %v, want SERVFAIL", header.RCode)
+	}
+}
+
+// A second start returns the address already bound instead of failing, and
+// Close owns the resolver's state.
+func TestDNSStartAtIsIdempotent(t *testing.T) {
+	server := newDNSServer()
+	addr, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0)
+	if err != nil {
+		t.Fatalf("start resolver: %v", err)
+	}
+	again, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0)
+	if err != nil || again != addr {
+		t.Fatalf("second start = %v, %v; want %v, nil", again, err, addr)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatalf("close resolver: %v", err)
+	}
+	if _, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0); err == nil {
+		t.Fatal("start after Close succeeded")
+	}
+}
+
+// The self-check probe is an ordinary reserved-zone entry in the snapshot: it
+// requires the reserved source, answers that source, and survives later
+// Services and Sandbox source updates.
+func TestDNSProbeUsesTheReservedSnapshotEntry(t *testing.T) {
+	server := newDNSServer()
+	server.reserveProbe(netip.MustParseAddr("127.0.0.1"))
+	server.setServices([]*nodev1.SandboxService{{
+		OwnerZone: testZone, Name: "postgres",
+		ConsumerAddresses: []string{"127.0.0.1"},
+		Endpoints:         []*nodev1.ServiceEndpoint{{Address: "10.213.0.42"}},
+	}})
+	server.setSources(map[uuid.UUID]sandboxNetwork{
+		uuid.New(): {Address: "10.213.0.2", DNSZone: testZone},
+	})
+	addr, err := server.startAt(netip.MustParseAddr("127.0.0.1"), 0)
+	if err != nil {
+		t.Fatalf("start resolver: %v", err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+
+	for _, tcp := range []bool{false, true} {
+		if !dnsProbe(addr, netip.MustParseAddr("127.0.0.1"), tcp) {
+			t.Fatalf("tcp=%v: probe failed", tcp)
+		}
+	}
+	if dnsProbe(addr, netip.MustParseAddr("127.0.0.2"), false) {
+		t.Fatal("the probe answered a source outside the reserved entry")
+	}
+}
+
+// Without the reserved snapshot entry the probe name is not special: it goes
+// through zone/source lookup like any other name.
+func TestDNSProbeNameIsNotSpecialWithoutReservation(t *testing.T) {
+	_, addr := newTestDNS(t, testZone)
+	header, answers := testDNSClient(t, addr, dnsProbeName, dnsmessage.TypeA, false)
+	if header.RCode != dnsmessage.RCodeServerFailure || len(answers) != 0 {
+		t.Fatalf("probe name without reservation = %v with %d answers, want SERVFAIL and 0", header.RCode, len(answers))
 	}
 }

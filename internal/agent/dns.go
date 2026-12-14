@@ -21,11 +21,8 @@ import (
 
 const (
 	// dnsTTL is the Service A record TTL (defaults.md).
-	dnsTTL = 5
-	// dnsProbeName is reserved for the service_dns self-check: it answers to
-	// the host itself, outside every owner zone (runtime.md §13).
-	dnsProbeName = "orrery-service-dns-probe.orrery."
-	dnsMaxUDP    = 1232
+	dnsTTL    = 5
+	dnsMaxUDP = 1232
 )
 
 // dnsService is one Service name in an owner zone: its ready endpoint
@@ -49,25 +46,70 @@ type dnsSnapshot struct {
 // dnsServer answers Service names on the bridge gateway's UDP and TCP 53. Its
 // query path reads one immutable snapshot: no lock, no I/O (ticket 04's spike).
 type dnsServer struct {
-	mu       sync.Mutex // writers only: setServices, setSources and startAt
+	mu sync.Mutex // writers only: setServices, setSources, reserveProbe, startAt and Close
+	// snapshot is the published immutable query state.
 	snapshot atomic.Pointer[dnsSnapshot]
-	udp      net.PacketConn
-	tcp      net.Listener
-	once     sync.Once
+	// services and sources are the latest writer inputs; publishLocked adds the
+	// reserved self-check entry and publishes a fresh snapshot.
+	services  map[string]map[string]dnsService
+	sources   map[netip.Addr]string
+	probeAddr netip.Addr
+	udp       net.PacketConn
+	tcp       net.Listener
+	addr      netip.AddrPort
+	closed    bool
 }
 
 func newDNSServer() *dnsServer {
-	s := &dnsServer{}
-	s.snapshot.Store(&dnsSnapshot{
+	s := &dnsServer{
 		services: map[string]map[string]dnsService{},
 		sources:  map[netip.Addr]string{},
-	})
+	}
+	s.publishLocked()
 	return s
+}
+
+// publishLocked rebuilds the snapshot from the writer inputs and the reserved
+// probe entry. The caller holds s.mu.
+func (s *dnsServer) publishLocked() {
+	services := make(map[string]map[string]dnsService, len(s.services)+1)
+	for zone, names := range s.services {
+		services[zone] = names
+	}
+	sources := make(map[netip.Addr]string, len(s.sources)+1)
+	for addr, zone := range s.sources {
+		sources[addr] = zone
+	}
+	if s.probeAddr.IsValid() {
+		zone := dnsName(dnsProbeZone)
+		label := strings.TrimSuffix(dnsName(dnsProbeName), "."+zone)
+		services[zone] = map[string]dnsService{
+			label: {
+				addrs:   []netip.Addr{s.probeAddr},
+				allowed: map[netip.Addr]bool{s.probeAddr: true},
+			},
+		}
+		sources[s.probeAddr] = zone
+	}
+	s.snapshot.Store(&dnsSnapshot{services: services, sources: sources})
 }
 
 // dnsName normalizes a DNS name for comparison: lower case, no trailing dot.
 func dnsName(name string) string {
 	return strings.ToLower(strings.TrimSuffix(name, "."))
+}
+
+// reserveProbe adds the self-check name as an ordinary service in the reserved
+// zone, answering to the host source at addr; the self-check then exercises
+// the real zone/source path.
+func (s *dnsServer) reserveProbe(addr netip.Addr) {
+	if !addr.Is4() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.probeAddr = addr.Unmap()
+	s.publishLocked()
 }
 
 // setServices replaces the whole Services set, keeping the source zones.
@@ -99,8 +141,8 @@ func (s *dnsServer) setServices(services []*nodev1.SandboxService) {
 		}
 		table[zone][name] = entry
 	}
-	old := s.snapshot.Load()
-	s.snapshot.Store(&dnsSnapshot{services: table, sources: old.sources})
+	s.services = table
+	s.publishLocked()
 }
 
 // setSources records which owner zone each Sandbox address belongs to.
@@ -116,17 +158,20 @@ func (s *dnsServer) setSources(networks map[uuid.UUID]sandboxNetwork) {
 		}
 		sources[addr.Unmap()] = zone
 	}
-	old := s.snapshot.Load()
-	s.snapshot.Store(&dnsSnapshot{services: old.services, sources: sources})
+	s.sources = sources
+	s.publishLocked()
 }
 
 // startAt binds UDP and TCP on addr:port and serves until Close. Port 0 picks
-// one free port for both protocols.
+// one free port for both protocols. A second start returns the bound address.
 func (s *dnsServer) startAt(addr netip.Addr, port uint16) (netip.AddrPort, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.udp != nil || s.tcp != nil {
-		return netip.AddrPort{}, errors.New("DNS resolver already started")
+	if s.closed {
+		return netip.AddrPort{}, errors.New("DNS resolver is closed")
+	}
+	if s.udp != nil {
+		return s.addr, nil
 	}
 	if !addr.Is4() {
 		return netip.AddrPort{}, fmt.Errorf("DNS resolver address %s is not IPv4", addr)
@@ -141,24 +186,26 @@ func (s *dnsServer) startAt(addr netip.Addr, port uint16) (netip.AddrPort, error
 		tcp.Close() //nolint:errcheck // failed start
 		return netip.AddrPort{}, fmt.Errorf("listen udp %s: %w", bound, err)
 	}
-	s.tcp, s.udp = tcp, udp
+	s.tcp, s.udp, s.addr = tcp, udp, bound
 	go s.serveUDP()
 	go s.serveTCP()
 	return bound, nil
 }
 
 func (s *dnsServer) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
 	var errs []error
-	s.once.Do(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.udp != nil {
-			errs = append(errs, s.udp.Close())
-		}
-		if s.tcp != nil {
-			errs = append(errs, s.tcp.Close())
-		}
-	})
+	if s.udp != nil {
+		errs = append(errs, s.udp.Close())
+	}
+	if s.tcp != nil {
+		errs = append(errs, s.tcp.Close())
+	}
 	return errors.Join(errs...)
 }
 
@@ -194,15 +241,8 @@ func (s *dnsServer) serveTCP() {
 func (s *dnsServer) serveTCPConn(conn net.Conn) {
 	defer conn.Close() //nolint:errcheck // one query per connection
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	var size [2]byte
-	if _, err := io.ReadFull(conn, size[:]); err != nil {
-		return
-	}
-	message := make([]byte, binary.BigEndian.Uint16(size[:]))
-	if len(message) == 0 {
-		return
-	}
-	if _, err := io.ReadFull(conn, message); err != nil {
+	message, err := readDNSFrame(conn)
+	if err != nil {
 		return
 	}
 	source := netip.Addr{}
@@ -213,12 +253,58 @@ func (s *dnsServer) serveTCPConn(conn net.Conn) {
 	if response == nil {
 		return
 	}
-	framed := make([]byte, 2+len(response))
-	binary.BigEndian.PutUint16(framed, uint16(len(response)))
-	copy(framed[2:], response)
-	if _, err := conn.Write(framed); err != nil {
+	if err := writeDNSFrame(conn, response); err != nil {
 		slog.Debug("DNS: write TCP response", "error", err)
 	}
+}
+
+// readDNSFrame reads one length-prefixed DNS message (RFC 1035 §4.2.2).
+func readDNSFrame(r io.Reader) ([]byte, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint16(size[:])
+	if n == 0 {
+		return nil, errors.New("empty DNS message")
+	}
+	message := make([]byte, n)
+	if _, err := io.ReadFull(r, message); err != nil {
+		return nil, err
+	}
+	return message, nil
+}
+
+// writeDNSFrame writes one length-prefixed DNS message (RFC 1035 §4.2.2).
+func writeDNSFrame(w io.Writer, message []byte) error {
+	if len(message) > 65535 {
+		return errors.New("DNS message is too large")
+	}
+	framed := make([]byte, 2+len(message))
+	binary.BigEndian.PutUint16(framed, uint16(len(message)))
+	copy(framed[2:], message)
+	_, err := w.Write(framed)
+	return err
+}
+
+// dnsExchange writes one query and reads its response over an established
+// connection; TCP messages are length-framed and UDP is one datagram.
+func dnsExchange(conn net.Conn, query []byte, tcp bool) ([]byte, error) {
+	if tcp {
+		if err := writeDNSFrame(conn, query); err != nil {
+			return nil, err
+		}
+		return readDNSFrame(conn)
+	}
+	if _, err := conn.Write(query); err != nil {
+		return nil, err
+	}
+	response := make([]byte, dnsMaxUDP)
+	n, err := conn.Read(response)
+	if err != nil {
+		return nil, err
+	}
+	return response[:n], nil
 }
 
 // splitZone reports whether name is inside zone, and the label before it.
@@ -249,34 +335,26 @@ func (s *dnsServer) answer(query []byte, source netip.Addr) []byte {
 
 	rcode := dnsmessage.RCodeSuccess
 	var addrs []netip.Addr
+	zone := snapshot.sources[source.Unmap()]
+	inside, label := splitZone(name, zone)
 	switch {
-	case name == dnsName(dnsProbeName):
-		// The self-check asks from the host, outside every Sandbox zone.
-		if question.Type == dnsmessage.TypeA {
-			addrs = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
-		}
+	case zone == "" || !inside:
+		// Let libc fall back to the host's upstream resolver.
+		rcode = dnsmessage.RCodeServerFailure
+	case label == "":
+		// The zone apex exists; it has no A record (NODATA).
+	case strings.Contains(label, "."):
+		// Service names are single labels (api.md §3).
+		rcode = dnsmessage.RCodeNameError
 	default:
-		zone := snapshot.sources[source.Unmap()]
-		inside, label := splitZone(name, zone)
+		entry, exists := snapshot.services[zone][label]
 		switch {
-		case zone == "" || !inside:
-			// Let libc fall back to the host's upstream resolver.
-			rcode = dnsmessage.RCodeServerFailure
-		case label == "":
-			// The zone apex exists; it has no A record (NODATA).
-		case strings.Contains(label, "."):
-			// Service names are single labels (api.md §3).
+		case !exists || !entry.allowed[source.Unmap()]:
+			// An unbound consumer or another owner's Source sees no name
+			// (api.md §3: an unbound consumer resolves nothing).
 			rcode = dnsmessage.RCodeNameError
-		default:
-			entry, exists := snapshot.services[zone][label]
-			switch {
-			case !exists || !entry.allowed[source.Unmap()]:
-				// An unbound consumer or another owner's Source sees no name
-				// (api.md §3: an unbound consumer resolves nothing).
-				rcode = dnsmessage.RCodeNameError
-			case question.Type == dnsmessage.TypeA:
-				addrs = entry.addrs
-			}
+		case question.Type == dnsmessage.TypeA:
+			addrs = entry.addrs
 		}
 	}
 
@@ -308,121 +386,4 @@ func (s *dnsServer) answer(query []byte, source netip.Addr) []byte {
 		return nil
 	}
 	return response
-}
-
-// startDNS binds the resolver to the bridge gateway's UDP and TCP 53 once.
-// The caller ensures the bridge exists (probeOnce runs setupNetwork first).
-func (d *containerdDriver) startDNS() error {
-	d.dnsMu.Lock()
-	defer d.dnsMu.Unlock()
-	if d.dnsUp {
-		return nil
-	}
-	_, gateway, err := sandboxGateway(d.subnet)
-	if err != nil {
-		return err
-	}
-	if _, err := d.dns.startAt(gateway, 53); err != nil {
-		return err
-	}
-	d.dnsUp = true
-	return nil
-}
-
-// dnsEnforced is the service_dns self-check (runtime.md §13): the Agent binds
-// the gateway's UDP and TCP 53 and answers a reserved probe name. The query
-// comes from the host, which owns the gateway.
-func (d *containerdDriver) dnsEnforced() bool {
-	if err := d.startDNS(); err != nil {
-		slog.Warn("service_dns self-check: bind the gateway", "error", err)
-		return false
-	}
-	_, gateway, err := sandboxGateway(d.subnet)
-	if err != nil {
-		return false
-	}
-	server := netip.AddrPortFrom(gateway, 53)
-	for _, tcp := range []bool{false, true} {
-		if !dnsProbe(server, tcp) {
-			return false
-		}
-	}
-	return true
-}
-
-// setServices replaces the resolver's whole Services set. It has no side
-// effects outside the resolver, so the apply always succeeds.
-func (d *containerdDriver) setServices(services []*nodev1.SandboxService) error {
-	if d.dns != nil {
-		d.dns.setServices(services)
-	}
-	return nil
-}
-
-// dnsProbe sends the reserved probe query and requires the A answer.
-func dnsProbe(server netip.AddrPort, tcp bool) bool {
-	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 0x53, RecursionDesired: true})
-	if err := builder.StartQuestions(); err != nil {
-		return false
-	}
-	if err := builder.Question(dnsmessage.Question{
-		Name: dnsmessage.MustNewName(dnsProbeName), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET,
-	}); err != nil {
-		return false
-	}
-	query, err := builder.Finish()
-	if err != nil {
-		return false
-	}
-	network := "udp"
-	if tcp {
-		network = "tcp"
-	}
-	conn, err := net.DialTimeout(network, server.String(), 3*time.Second)
-	if err != nil {
-		slog.Warn("service_dns self-check: dial the gateway", "network", network, "error", err)
-		return false
-	}
-	defer conn.Close() //nolint:errcheck // probe connection
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	if tcp {
-		framed := make([]byte, 2+len(query))
-		binary.BigEndian.PutUint16(framed, uint16(len(query)))
-		copy(framed[2:], query)
-		if _, err := conn.Write(framed); err != nil {
-			return false
-		}
-		var size [2]byte
-		if _, err := io.ReadFull(conn, size[:]); err != nil {
-			return false
-		}
-		query = make([]byte, binary.BigEndian.Uint16(size[:]))
-		if _, err := io.ReadFull(conn, query); err != nil {
-			return false
-		}
-	} else {
-		if _, err := conn.Write(query); err != nil {
-			return false
-		}
-		buf := make([]byte, dnsMaxUDP)
-		n, err := conn.Read(buf)
-		if err != nil {
-			return false
-		}
-		query = buf[:n]
-	}
-	var parser dnsmessage.Parser
-	header, err := parser.Start(query)
-	if err != nil || header.RCode != dnsmessage.RCodeSuccess {
-		return false
-	}
-	if err := parser.SkipAllQuestions(); err != nil {
-		return false
-	}
-	answers, err := parser.AllAnswers()
-	if err != nil || len(answers) != 1 {
-		return false
-	}
-	a, ok := answers[0].Body.(*dnsmessage.AResource)
-	return ok && netip.AddrFrom4(a.A) == netip.MustParseAddr("127.0.0.1")
 }
