@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
 	"github.com/zibyn/orrery/internal/resourcefs"
@@ -391,5 +392,40 @@ func TestRebuildVolumeGenerationRefs(t *testing.T) {
 	restarted.rebuildVolumeGenerationRefs(context.Background())
 	if len(orphanVols.unmountedGenerations) != 1 || orphanVols.unmountedGenerations[0] != orphan {
 		t.Fatalf("unmounted generations = %v, want the orphan %s", orphanVols.unmountedGenerations, orphan)
+	}
+}
+
+// A build mounts each context Volume's pinned Generation read-only, holding it
+// for the build and keeping it while another Sandbox still uses it.
+func TestMountBuildContextGenerations(t *testing.T) {
+	volumes := &fakeVolumes{}
+	r := &Runtime{dataRoot: t.TempDir(), volumes: volumes, volumeGenerationRefs: &resourceRefs{}}
+	id := uuid.New()
+	generation := uuid.New().String()
+	contexts := []*nodev1.BuildContext{
+		{Name: "ctx", VolumeId: uuid.NewString(), GenerationId: generation},
+		{Name: "empty", VolumeId: uuid.NewString()}, // a never-committed Volume
+	}
+	if err := r.mountBuildContextGenerations(context.Background(), id, contexts); err != nil {
+		t.Fatal(err)
+	}
+	volumes.mu.Lock()
+	mounted := append([]string(nil), volumes.mountedGenerations...)
+	volumes.mu.Unlock()
+	if !slices.Equal(mounted, []string{generation, ""}) {
+		t.Fatalf("mounted Generations = %q, want [%q empty]", mounted, generation)
+	}
+	if got := volumeGenerationPath(r.dataRoot, generation); got != filepath.Join(r.dataRoot, "generations", generation) {
+		t.Fatalf("context path = %q", got)
+	}
+
+	// Another Sandbox still uses the Generation, so the build's release keeps it.
+	r.volumeGenerationRefs.hold(uuid.NewString(), []string{generation})
+	r.releaseVolumeGenerations(context.Background(), id)
+	volumes.mu.Lock()
+	unmounted := append([]string(nil), volumes.unmountedGenerations...)
+	volumes.mu.Unlock()
+	if slices.Contains(unmounted, generation) {
+		t.Fatalf("unmounted a Generation still in use: %q", unmounted)
 	}
 }

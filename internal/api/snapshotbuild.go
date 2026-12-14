@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/zibyn/orrery/internal/dockerfile"
 	"github.com/zibyn/orrery/internal/registry"
@@ -32,15 +34,40 @@ type snapshotBuildRequest struct {
 	Secrets    map[string]string `json:"secrets,omitempty"`
 }
 
-// buildContext is one named build context resolved from a ResourceVersion.
+// buildContext is one named build context resolved from a Volume: the mount
+// reads the Generation the Volume had when the build was admitted.
 type buildContext struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	version uuid.UUID
+	Name         string     `json:"name"`
+	VolumeID     uuid.UUID  `json:"volume_id"`
+	GenerationID *uuid.UUID `json:"generation_id,omitempty"`
+}
+
+// buildContextName recovers the named context from a build Sandbox's
+// sandbox_volumes path (`contexts/<name>`).
+func buildContextName(path string) (string, bool) {
+	const prefix = "contexts/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(path, prefix), true
+}
+
+// buildContexts is a build's provenance record: every named context with the
+// Volume Generation it read, taken from the build Sandbox's pinned mounts.
+func buildContexts(mounts []store.ListSandboxVolumeMountsRow) []buildContext {
+	contexts := make([]buildContext, 0, len(mounts))
+	for _, mount := range mounts {
+		name, ok := buildContextName(mount.Path)
+		if !ok {
+			continue
+		}
+		contexts = append(contexts, buildContext{Name: name, VolumeID: mount.VolumeID, GenerationID: mount.GenerationID})
+	}
+	return contexts
 }
 
 // buildProvenance is snapshot_versions.provenance for a finished build:
-// BuildKit's resolved FROM digests plus the version address of every context.
+// BuildKit's resolved FROM digests plus the Volume Generation of every context.
 type buildProvenance struct {
 	FromDigests []string       `json:"from_digests"`
 	Contexts    []buildContext `json:"contexts,omitempty"`
@@ -59,16 +86,37 @@ func validBuildName(name string) bool {
 	return name != "base" && buildNamePattern.MatchString(name)
 }
 
-// parseContextRef splits `resource[@version]` at a trailing UUID. A Resource
-// name that itself contains '@' survives as long as the suffix is not a UUID.
-func parseContextRef(ref string) (string, *string) {
-	if i := strings.LastIndexByte(ref, '@'); i > 0 {
-		suffix := ref[i+1:]
-		if _, err := uuid.Parse(suffix); err == nil {
-			return ref[:i], &suffix
+// resolveBuildContextVolume resolves one `contexts` value to the Volume it
+// names (id or owner-scoped name). A build context mounts the Volume read-only,
+// so the Volume must be `ro` or currently unheld: an unheld write-only Volume
+// is safe because the build pins its head, and a read-only Volume allows any
+// number of readers.
+func (s *Server) resolveBuildContextVolume(w http.ResponseWriter, ctx context.Context, q *store.Queries, ownerID uuid.UUID, name, reference string) (store.Volume, bool) {
+	var v store.Volume
+	var err error
+	if id, parseErr := uuid.Parse(reference); parseErr == nil {
+		v, err = q.LockLiveVolumeShare(ctx, id)
+	} else {
+		v, err = q.GetLiveVolumeByNameShare(ctx, store.GetLiveVolumeByNameShareParams{OwnerID: ownerID, Name: reference})
+	}
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && v.OwnerID != ownerID) {
+		writeProblem(w, "not_found", "no such Volume: "+reference)
+		return store.Volume{}, false
+	}
+	if err != nil {
+		s.internal(w, "resolve build context Volume", err)
+		return store.Volume{}, false
+	}
+	if v.Mode != VolumeModeReadOnly {
+		if _, err := q.GetVolumeHolder(ctx, v.ID); err == nil {
+			writeProblem(w, "conflict", "context "+name+": Volume "+reference+" is held by a Sandbox; a build context must be a read-only Volume or an unheld one")
+			return store.Volume{}, false
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			s.internal(w, "check build context Volume holder", err)
+			return store.Volume{}, false
 		}
 	}
-	return ref, nil
+	return v, true
 }
 
 // validateBuildDockerfile rejects every external image reference that is not
@@ -235,8 +283,9 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 			return
 		}
 	}
-	// Contexts resolve to concrete versions now; the rows pin them for the
-	// build's life and are read back by the Reconciler (schema.md).
+	// Contexts resolve to Volumes and pin their head Generation now; the rows
+	// hold the pin for the build's life and are read back by the Reconciler
+	// (schema.md).
 	names := make([]string, 0, len(req.Contexts))
 	for name := range req.Contexts {
 		names = append(names, name)
@@ -244,20 +293,11 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 	sort.Strings(names)
 	contexts := make([]buildContext, 0, len(names))
 	for _, name := range names {
-		resourceRef, versionRef := parseContextRef(req.Contexts[name])
-		resource, ok := s.resolveSandboxResource(w, ctx, q, p.user.ID, resourceRef)
+		volume, ok := s.resolveBuildContextVolume(w, ctx, q, p.user.ID, name, req.Contexts[name])
 		if !ok {
 			return
 		}
-		version, ok := s.resolveSandboxResourceVersion(w, ctx, q, resource, versionRef)
-		if !ok {
-			return
-		}
-		if version.Address == nil {
-			writeProblem(w, "conflict", "the ResourceVersion has no manifest")
-			return
-		}
-		contexts = append(contexts, buildContext{Name: name, Address: *version.Address, version: version.ID})
+		contexts = append(contexts, buildContext{Name: name, VolumeID: volume.ID, GenerationID: volume.HeadGenerationID})
 	}
 	secretEnvCt, secretEnv, ok := s.writeSecretSnapshot(w, ctx, q, p.user.ID, secretEnvRefs(req.Secrets), "invalid_request")
 	if !ok {
@@ -284,8 +324,9 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		return
 	}
 	for _, buildCtx := range contexts {
-		if err := q.CreateSandboxResource(ctx, store.CreateSandboxResourceParams{
-			SandboxID: sandboxID, ResourceVersionID: buildCtx.version, Mount: buildCtx.Name,
+		if err := q.CreateSandboxVolume(ctx, store.CreateSandboxVolumeParams{
+			SandboxID: sandboxID, VolumeID: buildCtx.VolumeID,
+			Path: "contexts/" + buildCtx.Name, Mode: VolumeModeReadOnly, GenerationID: buildCtx.GenerationID,
 		}); err != nil {
 			s.internal(w, "pin build context", err)
 			return

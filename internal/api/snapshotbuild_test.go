@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/orrery/internal/nodeproto"
@@ -47,23 +48,6 @@ func TestValidateBuildDockerfile(t *testing.T) {
 				t.Fatal("validateBuildDockerfile = nil, want an error")
 			}
 		})
-	}
-}
-
-func TestParseContextRef(t *testing.T) {
-	version := "01a14d20-9122-7087-a204-253b29c3ccc7"
-	resource, ref := parseContextRef("assets@" + version)
-	if resource != "assets" || ref == nil || *ref != version {
-		t.Fatalf("parseContextRef = %q, %v", resource, ref)
-	}
-	// An '@' that does not end in a UUID belongs to the name.
-	resource, ref = parseContextRef("team@assets")
-	if resource != "team@assets" || ref != nil {
-		t.Fatalf("parseContextRef = %q, %v", resource, ref)
-	}
-	resource, ref = parseContextRef("assets")
-	if resource != "assets" || ref != nil {
-		t.Fatalf("parseContextRef = %q, %v", resource, ref)
 	}
 }
 
@@ -162,3 +146,23 @@ func TestAdmissionExhaustedRequiresSnapshotBuild(t *testing.T) {
 }
 
 func i32p(v int32) *int32 { return &v }
+
+// Build provenance names each context by Volume and the Generation it read;
+// only `contexts/<name>` mounts are contexts.
+func TestBuildContextsProvenance(t *testing.T) {
+	volume := uuid.MustParse("0198c7a2-0000-7000-8000-0000000000aa")
+	generation := uuid.MustParse("0198c7a2-0000-7000-8000-0000000000b2")
+	contexts := buildContexts([]store.ListSandboxVolumeMountsRow{
+		{VolumeID: volume, Path: "contexts/ctx", GenerationID: &generation},
+		{VolumeID: volume, Path: "/data", GenerationID: &generation},
+	})
+	raw, err := json.Marshal(buildProvenance{FromDigests: []string{}, Contexts: contexts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"from_digests":[],"contexts":[{"name":"ctx","volume_id":"0198c7a2-0000-7000-8000-0000000000aa",` +
+		`"generation_id":"0198c7a2-0000-7000-8000-0000000000b2"}]}`
+	if string(raw) != want {
+		t.Fatalf("build provenance = %s, want %s", raw, want)
+	}
+}

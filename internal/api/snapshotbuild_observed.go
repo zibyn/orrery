@@ -70,19 +70,12 @@ func (n *nodeService) recordBuildObserved(ctx context.Context, nodeID uuid.UUID,
 		n.finishBuildObserved(ctx, version, sb, nil, "build_failed")
 		return
 	}
-	mounts, err := n.s.q.ListSandboxResourceMounts(ctx, sb.ID)
+	mounts, err := n.s.q.ListSandboxVolumeMounts(ctx, sb.ID)
 	if err != nil {
 		n.s.log.Warn("record BuildObserved contexts", "version_id", versionID, "error", err)
 		return
 	}
-	contexts := make([]buildContext, 0, len(mounts))
-	for _, mount := range mounts {
-		address := ""
-		if mount.Address != nil {
-			address = *mount.Address
-		}
-		contexts = append(contexts, buildContext{Name: mount.Mount, Address: address})
-	}
+	contexts := buildContexts(mounts)
 	provenance, err := json.Marshal(buildProvenance{
 		FromDigests: append([]string{}, obs.FromDigests...), Contexts: contexts,
 	})

@@ -2805,8 +2805,13 @@ type BuildContext struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Docker named context; `base` is reserved for base_digest.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// ResourceVersion manifest address.
-	Address       string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	// ResourceVersion manifest address. Unused by Volumes; retained for wire
+	// compatibility.
+	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	// The Volume the context mounts read-only.
+	VolumeId string `protobuf:"bytes,3,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
+	// The Volume Generation pinned at build admission. Empty is the empty tree.
+	GenerationId  string `protobuf:"bytes,4,opt,name=generation_id,json=generationId,proto3" json:"generation_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2851,6 +2856,20 @@ func (x *BuildContext) GetName() string {
 func (x *BuildContext) GetAddress() string {
 	if x != nil {
 		return x.Address
+	}
+	return ""
+}
+
+func (x *BuildContext) GetVolumeId() string {
+	if x != nil {
+		return x.VolumeId
+	}
+	return ""
+}
+
+func (x *BuildContext) GetGenerationId() string {
+	if x != nil {
+		return x.GenerationId
 	}
 	return ""
 }
@@ -4603,10 +4622,12 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"\x06limits\x18\t \x01(\v2\x16.orrery.node.v1.LimitsR\x06limits\x12'\n" +
 	"\x0ftimeout_seconds\x18\n" +
 	" \x01(\x03R\x0etimeoutSeconds\x12'\n" +
-	"\x0fpush_repository\x18\v \x01(\tR\x0epushRepository\"<\n" +
+	"\x0fpush_repository\x18\v \x01(\tR\x0epushRepository\"~\n" +
 	"\fBuildContext\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"3\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1b\n" +
+	"\tvolume_id\x18\x03 \x01(\tR\bvolumeId\x12#\n" +
+	"\rgeneration_id\x18\x04 \x01(\tR\fgenerationId\"3\n" +
 	"\vBuildSecret\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"\xd0\x01\n" +

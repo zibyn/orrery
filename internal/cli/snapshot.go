@@ -155,7 +155,7 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 		}
 	}
 	if len(positional) != 1 || file == "" {
-		return fmt.Errorf("usage: orrery snapshot build <name> -f Dockerfile [--base SNAPSHOT] [--context name=resource[@version] ...] [--secret id=secret ...]")
+		return fmt.Errorf("usage: orrery snapshot build <name> -f Dockerfile [--base SNAPSHOT] [--context name=volume ...] [--secret id=secret ...]")
 	}
 	dockerfile := []byte(nil)
 	if file == "-" {
@@ -179,7 +179,7 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 	for _, raw := range contextFlags {
 		name, value, ok := strings.Cut(raw, "=")
 		if !ok || name == "" || value == "" {
-			return fmt.Errorf("--context must be name=resource[@version], got %q", raw)
+			return fmt.Errorf("--context must be name=volume, got %q", raw)
 		}
 		contexts[name] = value
 	}
