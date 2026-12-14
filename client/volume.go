@@ -38,6 +38,90 @@ type VolumeManifest struct {
 	Entries      []generation.Entry `json:"entries"`
 }
 
+// downloadBatch is how many objects one downloads request signs.
+var downloadBatch = 1000 // a var so tests can shrink it
+
+// putObjects uploads puts in order. It reports expired, meaning sign again,
+// when a URL is rejected after at least one object of this round went through,
+// so each round makes progress; a fresh round's first rejection is an error.
+func (c *Client) putObjects(ctx context.Context, puts []UploadPut, files map[string]manifest.Source) (expired bool, err error) {
+	for i, put := range puts {
+		source, ok := files[put.SHA256]
+		if !ok {
+			return false, fmt.Errorf("the server asked for an object this tree does not contain: %s", put.SHA256)
+		}
+		err := c.putObject(ctx, put.URL, source, put.SHA256)
+		if i > 0 && errors.Is(err, castransfer.ErrForbidden) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// buildManifest walks root deterministically. Symlinks are recorded, never
+// followed; devices, FIFOs and sockets are rejected.
+func buildManifest(root string) (manifest.Manifest, map[string]manifest.Source, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return manifest.Manifest{}, nil, err
+	}
+	if !info.IsDir() {
+		return manifest.Manifest{}, nil, fmt.Errorf("%s is not a directory", root)
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return manifest.Manifest{}, nil, err
+	}
+	defer dir.Close()
+	m, files, err := manifest.Walk(dir.FS(), ".")
+	if err != nil {
+		return manifest.Manifest{}, nil, err
+	}
+	// The walker reports filesystem paths; uploads open host paths.
+	for digest, source := range files {
+		source.Path = filepath.Join(root, filepath.FromSlash(source.Path))
+		files[digest] = source
+	}
+	return m, files, nil
+}
+
+// putObject sends one CAS object, a whole file or one block of it, through a
+// presigned URL. The store verifies x-amz-checksum-sha256.
+func (c *Client) putObject(ctx context.Context, url string, source manifest.Source, digest string) error {
+	f, err := os.Open(source.Path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return castransfer.Put(ctx, c.transfers, url, io.NewSectionReader(f, source.Offset, source.Size), source.Size, digest)
+}
+
+// downloadFile writes one file entry, fetching its blocks in order when it
+// has them; each object is verified against its digest.
+func downloadFile(root *os.Root, path string, entry manifest.Entry, get func(io.Writer, string) error, mode os.FileMode) error {
+	f, err := root.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	digests := entry.Blocks
+	if digests == nil {
+		digests = []string{entry.SHA256}
+	}
+	for _, digest := range digests {
+		if err := get(f, digest); err != nil {
+			f.Close() //nolint:errcheck // report the transfer error instead
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Chmod(path, mode)
+}
+
 // PushVolume uploads the tree at dir into name[:path] and commits it as the
 // Volume's new head. A concurrent write based on the same head gets 409.
 func (c *Client) PushVolume(ctx context.Context, dir, ref string) (*VolumeCommit, error) {
