@@ -1,4 +1,4 @@
-# Orrery's platform Snapshot images (#235): Ubuntu 24.04 plus the shell tools
+# Orrery's platform Template images (#235): Ubuntu 24.04 plus the shell tools
 # agents commonly reach for. CI builds it twice, as orrery-sandbox on the
 # default BASE and as orrery-sandbox-cuda on the CUDA runtime image.
 ARG BASE=ubuntu:24.04

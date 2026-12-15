@@ -278,7 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Platform Snapshot images (deploy/sandbox), tagged like orrery-server so
+  # Platform Template images (deploy/sandbox), tagged like orrery-server so
   # install.sh pins the one matching its version (#235).
   sandbox-image:
     if: github.event_name == 'push'
