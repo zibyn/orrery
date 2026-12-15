@@ -21,15 +21,15 @@ import { Route as AuthedAdminUsersRouteImport } from './routes/_authed.admin.use
 import { Route as AuthedSandboxesIndexRouteImport } from './routes/_authed.sandboxes.index'
 import { Route as AuthedSandboxesIdRouteImport } from './routes/_authed.sandboxes.$id'
 import { Route as AuthedSandboxesNewRouteImport } from './routes/_authed.sandboxes.new'
-import { Route as AuthedSnapshotsIndexRouteImport } from './routes/_authed.snapshots.index'
-import { Route as AuthedSnapshotsIdRouteImport } from './routes/_authed.snapshots.$id'
-import { Route as AuthedSnapshotsNewRouteImport } from './routes/_authed.snapshots.new'
+import { Route as AuthedTemplatesIndexRouteImport } from './routes/_authed.templates.index'
+import { Route as AuthedTemplatesIdRouteImport } from './routes/_authed.templates.$id'
+import { Route as AuthedTemplatesNewRouteImport } from './routes/_authed.templates.new'
 import { Route as AuthedVolumesIndexRouteImport } from './routes/_authed.volumes.index'
 import { Route as AuthedVolumesIdRouteImport } from './routes/_authed.volumes.$id'
 import { Route as AuthedAdminNodesIdRouteImport } from './routes/_authed.admin.nodes_.$id'
 import { Route as AuthedSandboxesIdExecsRouteImport } from './routes/_authed.sandboxes.$id_.execs'
 import { Route as AuthedSandboxesIdTerminalRouteImport } from './routes/_authed.sandboxes.$id_.terminal'
-import { Route as AuthedSnapshotsIdVersionsNewRouteImport } from './routes/_authed.snapshots.$id_.versions.new'
+import { Route as AuthedTemplatesIdVersionsNewRouteImport } from './routes/_authed.templates.$id_.versions.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -90,19 +90,19 @@ const AuthedSandboxesNewRoute = AuthedSandboxesNewRouteImport.update({
   path: '/sandboxes/new',
   getParentRoute: () => AuthedRoute,
 } as any)
-const AuthedSnapshotsIndexRoute = AuthedSnapshotsIndexRouteImport.update({
-  id: '/snapshots/',
-  path: '/snapshots/',
+const AuthedTemplatesIndexRoute = AuthedTemplatesIndexRouteImport.update({
+  id: '/templates/',
+  path: '/templates/',
   getParentRoute: () => AuthedRoute,
 } as any)
-const AuthedSnapshotsIdRoute = AuthedSnapshotsIdRouteImport.update({
-  id: '/snapshots/$id',
-  path: '/snapshots/$id',
+const AuthedTemplatesIdRoute = AuthedTemplatesIdRouteImport.update({
+  id: '/templates/$id',
+  path: '/templates/$id',
   getParentRoute: () => AuthedRoute,
 } as any)
-const AuthedSnapshotsNewRoute = AuthedSnapshotsNewRouteImport.update({
-  id: '/snapshots/new',
-  path: '/snapshots/new',
+const AuthedTemplatesNewRoute = AuthedTemplatesNewRouteImport.update({
+  id: '/templates/new',
+  path: '/templates/new',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedVolumesIndexRoute = AuthedVolumesIndexRouteImport.update({
@@ -131,10 +131,10 @@ const AuthedSandboxesIdTerminalRoute =
     path: '/sandboxes/$id/terminal',
     getParentRoute: () => AuthedRoute,
   } as any)
-const AuthedSnapshotsIdVersionsNewRoute =
-  AuthedSnapshotsIdVersionsNewRouteImport.update({
-    id: '/snapshots/$id_/versions/new',
-    path: '/snapshots/$id/versions/new',
+const AuthedTemplatesIdVersionsNewRoute =
+  AuthedTemplatesIdVersionsNewRouteImport.update({
+    id: '/templates/$id_/versions/new',
+    path: '/templates/$id/versions/new',
     getParentRoute: () => AuthedRoute,
   } as any)
 
@@ -149,16 +149,16 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof AuthedAdminUsersRoute
   '/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/sandboxes/new': typeof AuthedSandboxesNewRoute
-  '/snapshots/$id': typeof AuthedSnapshotsIdRoute
-  '/snapshots/new': typeof AuthedSnapshotsNewRoute
+  '/templates/$id': typeof AuthedTemplatesIdRoute
+  '/templates/new': typeof AuthedTemplatesNewRoute
   '/volumes/$id': typeof AuthedVolumesIdRoute
   '/sandboxes/': typeof AuthedSandboxesIndexRoute
-  '/snapshots/': typeof AuthedSnapshotsIndexRoute
+  '/templates/': typeof AuthedTemplatesIndexRoute
   '/volumes/': typeof AuthedVolumesIndexRoute
   '/admin/nodes/$id': typeof AuthedAdminNodesIdRoute
   '/sandboxes/$id/execs': typeof AuthedSandboxesIdExecsRoute
   '/sandboxes/$id/terminal': typeof AuthedSandboxesIdTerminalRoute
-  '/snapshots/$id/versions/new': typeof AuthedSnapshotsIdVersionsNewRoute
+  '/templates/$id/versions/new': typeof AuthedTemplatesIdVersionsNewRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -171,16 +171,16 @@ export interface FileRoutesByTo {
   '/admin/users': typeof AuthedAdminUsersRoute
   '/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/sandboxes/new': typeof AuthedSandboxesNewRoute
-  '/snapshots/$id': typeof AuthedSnapshotsIdRoute
-  '/snapshots/new': typeof AuthedSnapshotsNewRoute
+  '/templates/$id': typeof AuthedTemplatesIdRoute
+  '/templates/new': typeof AuthedTemplatesNewRoute
   '/volumes/$id': typeof AuthedVolumesIdRoute
   '/sandboxes': typeof AuthedSandboxesIndexRoute
-  '/snapshots': typeof AuthedSnapshotsIndexRoute
+  '/templates': typeof AuthedTemplatesIndexRoute
   '/volumes': typeof AuthedVolumesIndexRoute
   '/admin/nodes/$id': typeof AuthedAdminNodesIdRoute
   '/sandboxes/$id/execs': typeof AuthedSandboxesIdExecsRoute
   '/sandboxes/$id/terminal': typeof AuthedSandboxesIdTerminalRoute
-  '/snapshots/$id/versions/new': typeof AuthedSnapshotsIdVersionsNewRoute
+  '/templates/$id/versions/new': typeof AuthedTemplatesIdVersionsNewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -195,16 +195,16 @@ export interface FileRoutesById {
   '/_authed/admin/users': typeof AuthedAdminUsersRoute
   '/_authed/sandboxes/$id': typeof AuthedSandboxesIdRoute
   '/_authed/sandboxes/new': typeof AuthedSandboxesNewRoute
-  '/_authed/snapshots/$id': typeof AuthedSnapshotsIdRoute
-  '/_authed/snapshots/new': typeof AuthedSnapshotsNewRoute
+  '/_authed/templates/$id': typeof AuthedTemplatesIdRoute
+  '/_authed/templates/new': typeof AuthedTemplatesNewRoute
   '/_authed/volumes/$id': typeof AuthedVolumesIdRoute
   '/_authed/sandboxes/': typeof AuthedSandboxesIndexRoute
-  '/_authed/snapshots/': typeof AuthedSnapshotsIndexRoute
+  '/_authed/templates/': typeof AuthedTemplatesIndexRoute
   '/_authed/volumes/': typeof AuthedVolumesIndexRoute
   '/_authed/admin/nodes_/$id': typeof AuthedAdminNodesIdRoute
   '/_authed/sandboxes/$id_/execs': typeof AuthedSandboxesIdExecsRoute
   '/_authed/sandboxes/$id_/terminal': typeof AuthedSandboxesIdTerminalRoute
-  '/_authed/snapshots/$id_/versions/new': typeof AuthedSnapshotsIdVersionsNewRoute
+  '/_authed/templates/$id_/versions/new': typeof AuthedTemplatesIdVersionsNewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -219,16 +219,16 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/sandboxes/$id'
     | '/sandboxes/new'
-    | '/snapshots/$id'
-    | '/snapshots/new'
+    | '/templates/$id'
+    | '/templates/new'
     | '/volumes/$id'
     | '/sandboxes/'
-    | '/snapshots/'
+    | '/templates/'
     | '/volumes/'
     | '/admin/nodes/$id'
     | '/sandboxes/$id/execs'
     | '/sandboxes/$id/terminal'
-    | '/snapshots/$id/versions/new'
+    | '/templates/$id/versions/new'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -241,16 +241,16 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/sandboxes/$id'
     | '/sandboxes/new'
-    | '/snapshots/$id'
-    | '/snapshots/new'
+    | '/templates/$id'
+    | '/templates/new'
     | '/volumes/$id'
     | '/sandboxes'
-    | '/snapshots'
+    | '/templates'
     | '/volumes'
     | '/admin/nodes/$id'
     | '/sandboxes/$id/execs'
     | '/sandboxes/$id/terminal'
-    | '/snapshots/$id/versions/new'
+    | '/templates/$id/versions/new'
   id:
     | '__root__'
     | '/'
@@ -264,16 +264,16 @@ export interface FileRouteTypes {
     | '/_authed/admin/users'
     | '/_authed/sandboxes/$id'
     | '/_authed/sandboxes/new'
-    | '/_authed/snapshots/$id'
-    | '/_authed/snapshots/new'
+    | '/_authed/templates/$id'
+    | '/_authed/templates/new'
     | '/_authed/volumes/$id'
     | '/_authed/sandboxes/'
-    | '/_authed/snapshots/'
+    | '/_authed/templates/'
     | '/_authed/volumes/'
     | '/_authed/admin/nodes_/$id'
     | '/_authed/sandboxes/$id_/execs'
     | '/_authed/sandboxes/$id_/terminal'
-    | '/_authed/snapshots/$id_/versions/new'
+    | '/_authed/templates/$id_/versions/new'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -368,25 +368,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSandboxesNewRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/snapshots/': {
-      id: '/_authed/snapshots/'
-      path: '/snapshots'
-      fullPath: '/snapshots/'
-      preLoaderRoute: typeof AuthedSnapshotsIndexRouteImport
+    '/_authed/templates/': {
+      id: '/_authed/templates/'
+      path: '/templates'
+      fullPath: '/templates/'
+      preLoaderRoute: typeof AuthedTemplatesIndexRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/snapshots/$id': {
-      id: '/_authed/snapshots/$id'
-      path: '/snapshots/$id'
-      fullPath: '/snapshots/$id'
-      preLoaderRoute: typeof AuthedSnapshotsIdRouteImport
+    '/_authed/templates/$id': {
+      id: '/_authed/templates/$id'
+      path: '/templates/$id'
+      fullPath: '/templates/$id'
+      preLoaderRoute: typeof AuthedTemplatesIdRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/snapshots/new': {
-      id: '/_authed/snapshots/new'
-      path: '/snapshots/new'
-      fullPath: '/snapshots/new'
-      preLoaderRoute: typeof AuthedSnapshotsNewRouteImport
+    '/_authed/templates/new': {
+      id: '/_authed/templates/new'
+      path: '/templates/new'
+      fullPath: '/templates/new'
+      preLoaderRoute: typeof AuthedTemplatesNewRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/volumes/': {
@@ -424,11 +424,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSandboxesIdTerminalRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/snapshots/$id_/versions/new': {
-      id: '/_authed/snapshots/$id_/versions/new'
-      path: '/snapshots/$id/versions/new'
-      fullPath: '/snapshots/$id/versions/new'
-      preLoaderRoute: typeof AuthedSnapshotsIdVersionsNewRouteImport
+    '/_authed/templates/$id_/versions/new': {
+      id: '/_authed/templates/$id_/versions/new'
+      path: '/templates/$id/versions/new'
+      fullPath: '/templates/$id/versions/new'
+      preLoaderRoute: typeof AuthedTemplatesIdVersionsNewRouteImport
       parentRoute: typeof AuthedRoute
     }
   }
@@ -443,16 +443,16 @@ interface AuthedRouteChildren {
   AuthedAdminUsersRoute: typeof AuthedAdminUsersRoute
   AuthedSandboxesIdRoute: typeof AuthedSandboxesIdRoute
   AuthedSandboxesNewRoute: typeof AuthedSandboxesNewRoute
-  AuthedSnapshotsIdRoute: typeof AuthedSnapshotsIdRoute
-  AuthedSnapshotsNewRoute: typeof AuthedSnapshotsNewRoute
+  AuthedTemplatesIdRoute: typeof AuthedTemplatesIdRoute
+  AuthedTemplatesNewRoute: typeof AuthedTemplatesNewRoute
   AuthedVolumesIdRoute: typeof AuthedVolumesIdRoute
   AuthedSandboxesIndexRoute: typeof AuthedSandboxesIndexRoute
-  AuthedSnapshotsIndexRoute: typeof AuthedSnapshotsIndexRoute
+  AuthedTemplatesIndexRoute: typeof AuthedTemplatesIndexRoute
   AuthedVolumesIndexRoute: typeof AuthedVolumesIndexRoute
   AuthedAdminNodesIdRoute: typeof AuthedAdminNodesIdRoute
   AuthedSandboxesIdExecsRoute: typeof AuthedSandboxesIdExecsRoute
   AuthedSandboxesIdTerminalRoute: typeof AuthedSandboxesIdTerminalRoute
-  AuthedSnapshotsIdVersionsNewRoute: typeof AuthedSnapshotsIdVersionsNewRoute
+  AuthedTemplatesIdVersionsNewRoute: typeof AuthedTemplatesIdVersionsNewRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -464,16 +464,16 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedAdminUsersRoute: AuthedAdminUsersRoute,
   AuthedSandboxesIdRoute: AuthedSandboxesIdRoute,
   AuthedSandboxesNewRoute: AuthedSandboxesNewRoute,
-  AuthedSnapshotsIdRoute: AuthedSnapshotsIdRoute,
-  AuthedSnapshotsNewRoute: AuthedSnapshotsNewRoute,
+  AuthedTemplatesIdRoute: AuthedTemplatesIdRoute,
+  AuthedTemplatesNewRoute: AuthedTemplatesNewRoute,
   AuthedVolumesIdRoute: AuthedVolumesIdRoute,
   AuthedSandboxesIndexRoute: AuthedSandboxesIndexRoute,
-  AuthedSnapshotsIndexRoute: AuthedSnapshotsIndexRoute,
+  AuthedTemplatesIndexRoute: AuthedTemplatesIndexRoute,
   AuthedVolumesIndexRoute: AuthedVolumesIndexRoute,
   AuthedAdminNodesIdRoute: AuthedAdminNodesIdRoute,
   AuthedSandboxesIdExecsRoute: AuthedSandboxesIdExecsRoute,
   AuthedSandboxesIdTerminalRoute: AuthedSandboxesIdTerminalRoute,
-  AuthedSnapshotsIdVersionsNewRoute: AuthedSnapshotsIdVersionsNewRoute,
+  AuthedTemplatesIdVersionsNewRoute: AuthedTemplatesIdVersionsNewRoute,
 }
 
 const AuthedRouteWithChildren =

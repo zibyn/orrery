@@ -57,7 +57,7 @@ export const Route = createFileRoute('/_authed')({
 })
 
 type NavItem = {
-  to: '/sandboxes' | '/snapshots' | '/volumes' | '/secrets' | '/admin/users' | '/admin/nodes' | '/admin/audit'
+  to: '/sandboxes' | '/templates' | '/volumes' | '/secrets' | '/admin/users' | '/admin/nodes' | '/admin/audit'
   label: () => string
   icon: React.ComponentType
 }
@@ -69,7 +69,7 @@ const NAV: { label: () => string; items: readonly NavItem[] }[] = [
     label: () => m.nav_group_build(),
     items: [
       { to: '/sandboxes', label: () => m.nav_sandboxes(), icon: Boxes },
-      { to: '/snapshots', label: () => m.nav_snapshots(), icon: Layers },
+      { to: '/templates', label: () => m.nav_templates(), icon: Layers },
       { to: '/volumes', label: () => m.nav_volumes(), icon: Database },
     ],
   },

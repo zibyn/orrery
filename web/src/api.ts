@@ -79,7 +79,7 @@ export type Sandbox = {
   stage?: string | null
   reason?: string | null
   node_id: string | null
-  snapshot: string
+  template: string
   cpu: number
   memory: number
   // Effective immutable disk hard ceiling in bytes; 0 is unlimited. Older
@@ -96,7 +96,7 @@ export type Sandbox = {
 
 export type CreateSandboxRequest = {
   name: string
-  snapshot?: string
+  template?: string
   cpu: number
   memory: number
   // Omit for the deployment default; 0 is unlimited only when that default is
@@ -147,16 +147,19 @@ export type VolumeUpload = {
 
 export type VolumeCommit = { generation_id: string; size: number }
 
-export type Snapshot = {
+export type Template = {
   id: string
   owner_id: string | null
   name: string
+  description: string
   current_version_id: string | null
+  default: boolean
+  default_gpu: boolean
   created_at: string | null
   deleted_at?: string
 }
 
-export type CreateSnapshotVersionRequest =
+export type CreateTemplateVersionRequest =
   | { import: { ref: string; auth_secret?: string } }
   | {
       build: {
@@ -167,20 +170,20 @@ export type CreateSnapshotVersionRequest =
       }
     }
 
-export type SnapshotVersionState = 'building' | 'ready' | 'failed' | 'cancelled'
+export type TemplateVersionState = 'building' | 'ready' | 'failed' | 'cancelled'
 
-export type SnapshotVersion = {
+export type TemplateVersion = {
   id: string
-  snapshot_id: string
+  template_id: string
   digest: string | null
-  state: SnapshotVersionState
+  state: TemplateVersionState
   cause: string | null
   source: 'import' | 'build'
   build_sandbox_id?: string
   build_exec_id?: string
   provenance?: Record<string, unknown>
   // The body this version was created from; absent on older versions.
-  request?: CreateSnapshotVersionRequest
+  request?: CreateTemplateVersionRequest
   created_at: string | null
 }
 

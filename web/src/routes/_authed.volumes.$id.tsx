@@ -173,7 +173,7 @@ function VolumeDetailPage() {
                 {current.committed_at ? formatTimestamp(current.committed_at) : m.volume_never_committed()}
               </Detail>
               <Detail label={m.volume_size()}>{formatBytes(current.size)}</Detail>
-              <Detail label={m.snapshot_created()}>{formatTimestamp(current.created_at)}</Detail>
+              <Detail label={m.common_created_time()}>{formatTimestamp(current.created_at)}</Detail>
             </dl>
             {live && current.held_by && (
               <p className="mt-4 text-xs text-muted-foreground">{m.volume_delete_held()}</p>

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CreateSnapshotVersionRequest } from '@/api'
+import type { CreateTemplateVersionRequest } from '@/api'
 
 import {
-  buildSnapshotVersionBody,
+  buildTemplateVersionBody,
   formFieldsFromRequest,
-  snapshotVersionSchema,
-} from './snapshot-form'
+  templateVersionSchema,
+} from './template-form'
 
 const valid = {
   source: 'build',
@@ -19,19 +19,19 @@ const valid = {
 }
 
 function parse(overrides: Record<string, unknown> = {}) {
-  const result = snapshotVersionSchema.safeParse({ ...valid, ...overrides })
+  const result = templateVersionSchema.safeParse({ ...valid, ...overrides })
   if (!result.success) throw new Error(result.error.issues[0]?.message)
   return result.data
 }
 
-describe('buildSnapshotVersionBody', () => {
+describe('buildTemplateVersionBody', () => {
   it('sends only the Dockerfile for a bare build', () => {
-    expect(buildSnapshotVersionBody(parse())).toEqual({ build: { dockerfile: 'FROM scratch\n' } })
+    expect(buildTemplateVersionBody(parse())).toEqual({ build: { dockerfile: 'FROM scratch\n' } })
   })
 
   it('includes a base and the filled secret rows, dropping empty ones', () => {
     expect(
-      buildSnapshotVersionBody(
+      buildTemplateVersionBody(
         parse({
           base: 'default',
           secrets: [
@@ -52,36 +52,36 @@ describe('buildSnapshotVersionBody', () => {
 
   it('sends an import ref, with the auth Secret only when chosen', () => {
     const ref = 'docker.io/library/alpine@sha256:abc'
-    expect(buildSnapshotVersionBody(parse({ source: 'import', ref, dockerfile: '' }))).toEqual({
+    expect(buildTemplateVersionBody(parse({ source: 'import', ref, dockerfile: '' }))).toEqual({
       import: { ref },
     })
     expect(
-      buildSnapshotVersionBody(parse({ source: 'import', ref: ` ${ref} `, authSecret: 'hub' })),
+      buildTemplateVersionBody(parse({ source: 'import', ref: ` ${ref} `, authSecret: 'hub' })),
     ).toEqual({ import: { ref, auth_secret: 'hub' } })
   })
 })
 
-describe('snapshotVersionSchema', () => {
+describe('templateVersionSchema', () => {
   it('requires a Dockerfile for a build', () => {
-    expect(snapshotVersionSchema.safeParse({ ...valid, dockerfile: '  ' }).success).toBe(false)
+    expect(templateVersionSchema.safeParse({ ...valid, dockerfile: '  ' }).success).toBe(false)
   })
 
   it('requires an import ref, by tag or digest', () => {
     const imp = { ...valid, source: 'import' }
-    expect(snapshotVersionSchema.safeParse({ ...imp, ref: '' }).success).toBe(false)
-    expect(snapshotVersionSchema.safeParse({ ...imp, ref: '  ' }).success).toBe(false)
-    expect(snapshotVersionSchema.safeParse({ ...imp, ref: 'alpine:3' }).success).toBe(true)
-    expect(snapshotVersionSchema.safeParse({ ...imp, ref: 'alpine@sha256:abc' }).success).toBe(true)
+    expect(templateVersionSchema.safeParse({ ...imp, ref: '' }).success).toBe(false)
+    expect(templateVersionSchema.safeParse({ ...imp, ref: '  ' }).success).toBe(false)
+    expect(templateVersionSchema.safeParse({ ...imp, ref: 'alpine:3' }).success).toBe(true)
+    expect(templateVersionSchema.safeParse({ ...imp, ref: 'alpine@sha256:abc' }).success).toBe(true)
   })
 
   it('rejects a secret row with only one side filled', () => {
     expect(
-      snapshotVersionSchema.safeParse({ ...valid, secrets: [{ id: 'npm', name: '' }] }).success,
+      templateVersionSchema.safeParse({ ...valid, secrets: [{ id: 'npm', name: '' }] }).success,
     ).toBe(false)
   })
 
   it('rejects two rows with the same secret id, on the later row', () => {
-    const result = snapshotVersionSchema.safeParse({
+    const result = templateVersionSchema.safeParse({
       ...valid,
       secrets: [
         { id: 'npm', name: 'a' },
@@ -98,7 +98,7 @@ describe('snapshotVersionSchema', () => {
       { id: 'npm', name: 'a' },
       { id: 'pip', name: 'a' },
     ]
-    expect(snapshotVersionSchema.safeParse({ ...valid, secrets }).success).toBe(true)
+    expect(templateVersionSchema.safeParse({ ...valid, secrets }).success).toBe(true)
   })
 })
 
@@ -108,7 +108,7 @@ describe('formFieldsFromRequest', () => {
   })
 
   // Resubmitting the filled form must send the earlier body back unchanged.
-  it.each<CreateSnapshotVersionRequest>([
+  it.each<CreateTemplateVersionRequest>([
     { import: { ref: 'python:3.12', auth_secret: 'hub' } },
     { import: { ref: 'python:3.12' } },
     {
@@ -121,7 +121,7 @@ describe('formFieldsFromRequest', () => {
     },
     { build: { dockerfile: 'FROM scratch\n' } },
   ])('round-trips %j', (request) => {
-    const parsed = snapshotVersionSchema.parse(formFieldsFromRequest(request))
-    expect(buildSnapshotVersionBody(parsed)).toEqual(request)
+    const parsed = templateVersionSchema.parse(formFieldsFromRequest(request))
+    expect(buildTemplateVersionBody(parsed)).toEqual(request)
   })
 })

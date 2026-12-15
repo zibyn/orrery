@@ -11,7 +11,7 @@ import {
   listAll,
   type ListResponse,
   type Sandbox,
-  type Snapshot,
+  type Template,
   type Volume,
 } from '@/api'
 import { PageHeader } from '@/components/page-header'
@@ -31,12 +31,13 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useLocale } from '@/lib/i18n'
 import { buildCreateSandboxBody, createSandboxSchema, volumeMountProblem } from '@/lib/sandbox-form'
+import { resolveDefaultTemplate } from '@/lib/templates'
 import { m } from '@/paraglide/messages'
 
 export const Route = createFileRoute('/_authed/sandboxes/new')({
-  // Snapshot and Volume pages link here with their own value prefilled.
-  validateSearch: (search: Record<string, unknown>): { snapshot?: string; volume?: string } => ({
-    snapshot: typeof search.snapshot === 'string' ? search.snapshot : undefined,
+  // Template and Volume pages link here with their own value prefilled.
+  validateSearch: (search: Record<string, unknown>): { template?: string; volume?: string } => ({
+    template: typeof search.template === 'string' ? search.template : undefined,
     volume: typeof search.volume === 'string' ? search.volume : undefined,
   }),
   component: NewSandboxPage,
@@ -48,9 +49,9 @@ function NewSandboxPage() {
   const prefill = Route.useSearch()
   const [error, setError] = useState<string>()
 
-  const snapshots = useQuery({
-    queryKey: ['snapshots'],
-    queryFn: () => listAll<Snapshot>('/snapshots'),
+  const templates = useQuery({
+    queryKey: ['templates'],
+    queryFn: () => listAll<Template>('/templates'),
   })
   const capacity = useQuery({
     queryKey: ['capacity'],
@@ -73,7 +74,7 @@ function NewSandboxPage() {
   const form = useForm({
     defaultValues: {
       name: '',
-      snapshot: prefill.snapshot ?? '',
+      template: prefill.template ?? '',
       cpu: '1',
       memoryMiB: '512',
       diskMiB: '',
@@ -151,25 +152,45 @@ function NewSandboxPage() {
                 )}
               </form.Field>
 
-              <form.Field name="snapshot">
+              <form.Field name="template">
                 {(field) => (
-                  <Field>
-                    <FieldLabel htmlFor={field.name}>{m.label_snapshot()}</FieldLabel>
-                    <NativeSelect
-                      id={field.name}
-                      className="w-full"
-                      value={field.state.value}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                    >
-                      <NativeSelectOption value="">{m.new_deployment_default()}</NativeSelectOption>
-                      {snapshots.data?.map((snapshot) => (
-                        <NativeSelectOption key={snapshot.id} value={snapshot.name}>
-                          {snapshot.name}
-                          {snapshot.owner_id === null ? m.new_platform_suffix() : ''}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </Field>
+                  <form.Subscribe selector={(state) => state.values.gpuCount}>
+                    {(gpuCount) => {
+                      const defaultTemplate = resolveDefaultTemplate(
+                        templates.data ?? [],
+                        Number(gpuCount) || 0,
+                      )
+                      return (
+                        <Field>
+                          <FieldLabel htmlFor={field.name}>{m.label_template()}</FieldLabel>
+                          <NativeSelect
+                            id={field.name}
+                            className="w-full"
+                            value={field.state.value}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                          >
+                            <NativeSelectOption value="">
+                              {defaultTemplate
+                                ? defaultTemplate.description
+                                  ? m.new_deployment_default_template_description({
+                                      name: defaultTemplate.name,
+                                      description: defaultTemplate.description,
+                                    })
+                                  : m.new_deployment_default_template({ name: defaultTemplate.name })
+                                : m.new_deployment_default()}
+                            </NativeSelectOption>
+                            {templates.data?.map((template) => (
+                              <NativeSelectOption key={template.id} value={template.name}>
+                                {template.name}
+                                {template.owner_id === null ? m.new_platform_suffix() : ''}
+                                {template.description ? ` — ${template.description}` : ''}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                      )
+                    }}
+                  </form.Subscribe>
                 )}
               </form.Field>
 

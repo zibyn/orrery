@@ -44,7 +44,7 @@ const volumeMountsSchema = z
 
 export const createSandboxSchema = z.object({
   name: z.string().trim().min(1, { error: () => m.sandbox_form_name_required() }),
-  snapshot: z.string(),
+  template: z.string(),
   cpu: z.coerce.number().positive({ error: () => m.sandbox_form_cpu_positive() }),
   memoryMiB: z.coerce.number().int().positive({ error: () => m.sandbox_form_memory_positive() }),
   // Empty omits disk and takes the deployment default; "0" is an explicit
@@ -70,7 +70,7 @@ export function buildCreateSandboxBody(values: CreateSandboxFormValues): CreateS
     memory: values.memoryMiB * 1024 * 1024,
     ...(values.diskMiB !== '' ? { disk: Number(values.diskMiB) * 1024 * 1024 } : {}),
     idle_stop: values.idleStop,
-    ...(values.snapshot ? { snapshot: values.snapshot } : {}),
+    ...(values.template ? { template: values.template } : {}),
     ...(values.gpuCount > 0
       ? { gpu: { count: values.gpuCount, ...(values.gpuModel ? { model: values.gpuModel } : {}) } }
       : {}),
