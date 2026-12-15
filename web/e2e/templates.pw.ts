@@ -424,7 +424,7 @@ test('console: build a new version and land on its build log, one Idempotency-Ke
     await route.fulfill({ response })
   })
 
-  await page.getByLabel('Dockerfile').fill('FROM scratch\n')
+  await page.getByLabel('Dockerfile', { exact: true }).fill('FROM scratch\n')
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.locator('[data-sonner-toast]')).not.toBeEmpty()
   await page.getByRole('button', { name: 'Create version' }).click()
@@ -461,7 +461,7 @@ test('console: the build form validates base/FROM and derives build Secrets from
 
   const templateId = await createTemplateViaApi(page, 'pw-console-base')
   await page.goto(`/templates/${templateId}/versions/new`)
-  await expect(page.getByLabel('Dockerfile')).toBeVisible()
+  await expect(page.getByLabel('Dockerfile', { exact: true })).toBeVisible()
 
   await page.getByLabel('Base (Dockerfile writes FROM)').selectOption(platform.name)
   await expect(
@@ -469,7 +469,7 @@ test('console: the build form validates base/FROM and derives build Secrets from
   ).toBeVisible()
 
   // A base is prepended as FROM, so a Dockerfile FROM is rejected before submit.
-  await page.getByLabel('Dockerfile').fill('FROM scratch\nRUN true\n')
+  await page.getByLabel('Dockerfile', { exact: true }).fill('FROM scratch\nRUN true\n')
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.getByRole('alert')).toContainText(
     'A Dockerfile with a base must not contain FROM; write only build steps',
@@ -477,10 +477,10 @@ test('console: the build form validates base/FROM and derives build Secrets from
   await expect(page).toHaveURL(new RegExp(`/templates/${templateId}/versions/new$`))
 
   // Build Secrets appear only for Dockerfile secret references and select a Secret by id.
-  await page.getByLabel('Dockerfile').fill('RUN true\n')
+  await page.getByLabel('Dockerfile', { exact: true }).fill('RUN true\n')
   await expect(page.getByText('Build Secrets', { exact: true })).toHaveCount(0)
   await page
-    .getByLabel('Dockerfile')
+    .getByLabel('Dockerfile', { exact: true })
     .fill('RUN --mount=type=secret,id=token cat /run/secrets/token > /dev/null\n')
   await expect(page.getByText('Build Secrets', { exact: true })).toBeVisible()
   const secretSelect = page.getByLabel('token', { exact: true })
@@ -488,14 +488,14 @@ test('console: the build form validates base/FROM and derives build Secrets from
   await expect(secretSelect).toHaveValue(secretName)
 
   // Removing the reference removes the section again.
-  await page.getByLabel('Dockerfile').fill('RUN true\n')
+  await page.getByLabel('Dockerfile', { exact: true }).fill('RUN true\n')
   await expect(page.getByText('Build Secrets', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('token', { exact: true })).toHaveCount(0)
 
   // Pure steps with a base submit under the new contract.
   const dockerfile =
     'RUN true\nRUN --mount=type=secret,id=token cat /run/secrets/token > /dev/null\n'
-  await page.getByLabel('Dockerfile').fill(dockerfile)
+  await page.getByLabel('Dockerfile', { exact: true }).fill(dockerfile)
   await page.getByLabel('token', { exact: true }).selectOption(secretName)
   const submitted = page.waitForRequest(
     (request) =>
