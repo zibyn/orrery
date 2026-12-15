@@ -171,7 +171,7 @@ type RunOptions struct {
 	// localUser is the resolved LocalUser, filled by Run.
 	localUser *localUser
 	// Buildkit is the standalone buildkitd endpoint. Empty means none, and
-	// snapshot_build is unsupported (runtime.md §12); the flag defaults to
+	// template_build is unsupported (runtime.md §12); the flag defaults to
 	// DefaultBuildkitAddr.
 	Buildkit      string
 	DataRoot      string
@@ -528,7 +528,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 	// unfinished (runtime.md §8).
 	go rt.reconcileRecords(streamCtx, reportGone)
 
-	// snapshot_build is the BuildKit endpoint self-check, independent of the
+	// template_build is the BuildKit endpoint self-check, independent of the
 	// Runtime (runtime.md §12). It is reported even when the Runtime probe
 	// fails; the Node's status already keeps it out of placement then.
 	buildOK := rt.buildkitAvailable(streamCtx)
@@ -539,7 +539,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 		report = nodeproto.CapabilityReport{RuntimeProvider: rt.provider}
 		slog.Error("runtime self-check failed", "error", probeErr)
 	}
-	report = withSnapshotBuild(report, buildOK)
+	report = withTemplateBuild(report, buildOK)
 	rt.setEgressEnforced(report)
 	// The inventory is a hardware fact; placement still requires the CDI
 	// capability above, so a Node without working CDI shows GPUs it cannot attach.

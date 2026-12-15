@@ -31,7 +31,7 @@ type sandboxCreateInput struct {
 	Labels   map[string]string      `json:"labels"`
 	Runtime  *string                `json:"runtime"`
 	Volumes  []client.SandboxVolume `json:"volumes"`
-	Snapshot *string                `json:"snapshot"`
+	Template *string                `json:"template"`
 	Secrets  map[string]string      `json:"secrets"`
 	CPU      *float64               `json:"cpu"`
 	Memory   *int64                 `json:"memory"`
@@ -57,7 +57,7 @@ func (s *server) sandboxCreate(ctx context.Context, _ *sdk.CallToolRequest, in s
 		Labels:   in.Labels,
 		Runtime:  in.Runtime,
 		Volumes:  in.Volumes,
-		Snapshot: in.Snapshot,
+		Template: in.Template,
 		Secrets:  in.Secrets,
 		CPU:      in.CPU,
 		Memory:   in.Memory,

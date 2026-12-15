@@ -23,11 +23,11 @@ func probeTargetName(probe string) string {
 	return strings.Replace(probe, probePrefix, probePrefix+"target-", 1)
 }
 
-// withSnapshotBuild adds the BuildKit endpoint self-check to a Runtime report.
+// withTemplateBuild adds the BuildKit endpoint self-check to a Runtime report.
 // It is independent of the Runtime type (runtime.md §12): a Local Node with a
 // reachable BuildKit endpoint builds too.
-func withSnapshotBuild(report nodeproto.CapabilityReport, ok bool) nodeproto.CapabilityReport {
-	return withSelfCheck(report, nodeproto.CapSnapshotBuild, ok)
+func withTemplateBuild(report nodeproto.CapabilityReport, ok bool) nodeproto.CapabilityReport {
+	return withSelfCheck(report, nodeproto.CapTemplateBuild, ok)
 }
 
 // withSelfCheck sets a capability the Agent decides by its own self-check,
@@ -83,7 +83,7 @@ func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityR
 			{Name: nodeproto.CapEgressPolicy, Value: value(checks.egress)},
 			{Name: nodeproto.CapSandboxLinks, Value: value(checks.links)},
 			{Name: nodeproto.CapServiceDNS, Value: value(checks.serviceDNS)},
-			// snapshot_build is added by the Agent from the BuildKit endpoint
+			// template_build is added by the Agent from the BuildKit endpoint
 			// self-check, independent of the Runtime (runtime.md §12).
 		},
 	}

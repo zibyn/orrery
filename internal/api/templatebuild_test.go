@@ -133,7 +133,7 @@ func TestAdmissionExhaustedRequiresBuildCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.Entries = append(report.Entries, nodeproto.CapabilityEntry{
-		Name: nodeproto.CapSnapshotBuild, Value: nodeproto.ValueEnforced,
+		Name: nodeproto.CapTemplateBuild, Value: nodeproto.ValueEnforced,
 	})
 	capable := node
 	capable.Capabilities, _ = json.Marshal(report)

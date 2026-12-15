@@ -94,4 +94,4 @@ ORRERY_SANDBOX_TOKEN=<admin token> \
 python sdk/python/tests/parity.py
 ```
 
-GPU 主机上再加 `ORRERY_PARITY_GPU=1`（可用 `ORRERY_E2E_GPU_SNAPSHOT` 指定平台 Snapshot 名，默认 `cuda`）跑 `gpu-sandbox-ready`。
+GPU 主机上再加 `ORRERY_PARITY_GPU=1`（可用 `ORRERY_E2E_GPU_TEMPLATE` 指定平台 Template 名，默认 `cuda`）跑 `gpu-sandbox-ready`。

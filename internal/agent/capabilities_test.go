@@ -53,21 +53,21 @@ func TestCapabilitiesFollowTheProbe(t *testing.T) {
 	}
 }
 
-func TestSnapshotBuildCapabilityIsIndependent(t *testing.T) {
+func TestTemplateBuildCapabilityIsIndependent(t *testing.T) {
 	report := capabilities(supervisor.Result{WorkdirWritable: false}, probeChecks{})
-	enforced := withSnapshotBuild(report, true)
+	enforced := withTemplateBuild(report, true)
 	values := map[string]string{}
 	for _, entry := range enforced.Entries {
 		values[entry.Name] = entry.Value
 	}
-	if values[nodeproto.CapSnapshotBuild] != nodeproto.ValueEnforced {
-		t.Fatalf("snapshot_build = %q, want enforced even when the runtime probe is weak",
-			values[nodeproto.CapSnapshotBuild])
+	if values[nodeproto.CapTemplateBuild] != nodeproto.ValueEnforced {
+		t.Fatalf("template_build = %q, want enforced even when the runtime probe is weak",
+			values[nodeproto.CapTemplateBuild])
 	}
-	unsupported := withSnapshotBuild(report, false)
+	unsupported := withTemplateBuild(report, false)
 	for _, entry := range unsupported.Entries {
-		if entry.Name == nodeproto.CapSnapshotBuild && entry.Value != nodeproto.ValueUnsupported {
-			t.Fatalf("snapshot_build = %q, want unsupported", entry.Value)
+		if entry.Name == nodeproto.CapTemplateBuild && entry.Value != nodeproto.ValueUnsupported {
+			t.Fatalf("template_build = %q, want unsupported", entry.Value)
 		}
 	}
 }

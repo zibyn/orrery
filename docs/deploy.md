@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/zibyn/orrery/main/deploy/install.sh
 
 首次安装在 `/etc/orrery/` 生成 `config/`、`tls/`、`ca/`、`registry/`、`nginx/orrery.conf` 和 `.env`，此后不再重新生成。
 
-`config/config.yaml` 的 `platform_snapshots` 写入本版本的两个沙箱镜像，按 digest 固定：`ubuntu-24.04`（默认）和 `cuda-12.8-ubuntu-24.04`（GPU Sandbox 的默认，`defaults.md`）。digest 在安装时向 ghcr.io 查询，主机连不上 ghcr.io 时安装直接失败，不会写出没有 Snapshot 的配置。升级不改这两项；要换成新版本的镜像，手动更新 `ref`。
+`config/config.yaml` 的 `platform_templates` 写入本版本的两个沙箱镜像，按 digest 固定，并各带一段英文 `description` 简述镜像内容：`ubuntu-24.04`（默认，`default: true`）和 `cuda-12.8-ubuntu-24.04`（GPU Sandbox 的默认，`default_gpu: true`，`defaults.md`）。digest 在安装时向 ghcr.io 查询，主机连不上 ghcr.io 时安装直接失败，不会写出没有 Platform Template 的配置。升级不改这两项；要换成新版本的镜像，手动更新 `ref`。
 
 - **`--tls self-signed`（默认）**：生成 CA 和一张证书，SAN 同时覆盖公开入口和对象存储域名。Node 安装时带 `--ca`，并用 `--trust-registry` 把 CA 放进 Node 的系统信任库；Control Plane 和 registry 也信任它。证书有效期十年，没有自动轮换。
 - **`--tls cert`**：用 `--tls-cert FILE --tls-key FILE` 提供证书；私有 CA 再加 `--ca FILE`。同一张证书必须覆盖两个域名，脚本会检查并警告。
@@ -153,14 +153,14 @@ curl -fsSL https://raw.githubusercontent.com/zibyn/orrery/main/deploy/install.sh
 - 对象存储也要信任，因为 blob 下载会从 registry 307 到它。
 - `--trust-registry` 可重复；Agent 用宿主的系统信任库拉镜像，脚本把 CA 装进去（`update-ca-certificates` 或 `update-ca-trust`），Agent 重启后生效。同样这几个主机也写进捆绑 buildkitd 的 `buildkitd.toml`；之后重跑不带 `--trust-registry` 时沿用上次的主机。
 - `--runtime containerd|local` 之后可用 `--` 追加 `orrery-agent run` 的其它参数，例如 `-- --isolation runsc`、`-- --sandbox-subnet 10.213.1.0/24` 或 `-- --local-user sandbox`。
-- Agent 默认连捆绑的 containerd 和 buildkitd；`-- --buildkit=` 关掉 Snapshot 构建（`snapshot_build` 为 `unsupported`）。脚本没有用宿主 containerd 或 buildkitd 的方式：`--` 后的 `--containerd` 和带值的 `--buildkit` 会被去掉并打印出来。
+- Agent 默认连捆绑的 containerd 和 buildkitd；`-- --buildkit=` 关掉 Template 构建（`template_build` 为 `unsupported`）。脚本没有用宿主 containerd 或 buildkitd 的方式：`--` 后的 `--containerd` 和带值的 `--buildkit` 会被去掉并打印出来。
 
 ### containerd Node 的准备
 
 containerd、buildkitd 和 runsc 不用运维准备：脚本把包里的运行时装到 `/opt/orrery/bin/`，并起四个 systemd 服务：
 
 - `orrery-containerd`：Agent 私有的 containerd，socket `/run/orrery/containerd/containerd.sock`，root `/var/lib/orrery-agent/containerd`，配置 `/etc/orrery-agent/containerd.toml`。它不读宿主的 `/etc/containerd/conf.d`、不开 NRI 和 CRI，所以可以和宿主上的 Docker 及其 containerd 并存，互不影响。
-- `orrery-buildkitd`：Snapshot 构建用，socket `/run/orrery/buildkit/buildkitd.sock`，配置 `/etc/orrery-agent/buildkitd.toml`。`--runtime local` 的 Node 也装它（构建与 Runtime 无关），但不装 `orrery-containerd`。
+- `orrery-buildkitd`：Template 构建用，socket `/run/orrery/buildkit/buildkitd.sock`，配置 `/etc/orrery-agent/buildkitd.toml`。`--runtime local` 的 Node 也装它（构建与 Runtime 无关），但不装 `orrery-containerd`。
 - `orrery-volumefs`：卷的懒加载挂载（`orrery-agent volumefs`，`runtime.md` §11、§17），每个挂载的 Generation 一个 FUSE 实例：`rw` 卷可写，`ro` 卷和构建上下文只读，挂在 `/var/lib/orrery/volumes/<volume_id>/mnt`，块缓存在 `/var/lib/orrery/cache/blocks/`。`--runtime local` 的 Node 也装它。它独立于 Agent，Agent 重启不影响挂载。
   - **崩溃**：`Restart=always` 会把它拉起来，但已有的挂载随旧进程失效（读取返回 `Transport endpoint is not connected`），直到用到它们的 Sandbox 重启。
   - **升级**：脚本从不 `restart` 它。二进制或 unit 变了时执行 `systemctl reload-or-restart`，运行中的服务只会 reload（没在运行时才是启动）：`ExecReload` 以 `--takeover` 启动新二进制，新进程经控制 socket 从旧进程接过每个挂载的 `/dev/fuse` 会话，向 systemd 报 `MAINPID` 成为主进程（`Type=notify`、`NotifyAccess=all`），旧进程处理完手上的请求后退出，挂载不断，正在读的 Sandbox 不出错。交接失败（包括新进程 80 秒内没接管完）时 reload 报错、脚本停下，旧进程继续服务。Agent 带 `--data-root` 时，脚本把同一目录传给 `orrery-volumefs`。Agent 和它是同一个二进制，所以每次 Agent 升级都会交接一次。二进制和 unit 都没变时什么也不做。不要手动 `systemctl restart orrery-volumefs`，那会断掉所有卷挂载。
@@ -234,9 +234,9 @@ Egress Rules 写在 Control Plane 的 `config.yaml`（`defaults.md`）。**Rules
 
 对象存储（RustFS 卷 `orrery_rustfs-data`）的备份由部署方负责，脚本只备份 PostgreSQL。
 
-`registry/config.yml` 同样只在首次安装时生成，升级不覆盖；其中开启了 `storage.delete`，purge 靠它删掉已删除 Snapshot 和 SnapshotVersion 的 registry manifest（#151）。只删 manifest，不回收 blob；blob GC 仍是运维流程。
+`registry/config.yml` 同样只在首次安装时生成，升级不覆盖；其中开启了 `storage.delete`，purge 靠它删掉已删除 Template 和 TemplateVersion 的 registry manifest（#151）。只删 manifest，不回收 blob；blob GC 仍是运维流程。
 
-排障：Control Plane 通过公开地址推送 registry（`registry.push_addr` 默认等于 `registry.addr`）。如果容器解析不到公开地址或 NAT 不回环，Platform Snapshot 导入会失败。没有用 `--public-bind` 时（nginx 监听所有接口），可以在 `/etc/orrery/compose.override.yaml` 里给 `server` 加：
+排障：Control Plane 通过公开地址推送 registry（`registry.push_addr` 默认等于 `registry.addr`）。如果容器解析不到公开地址或 NAT 不回环，Platform Template 导入会失败。没有用 `--public-bind` 时（nginx 监听所有接口），可以在 `/etc/orrery/compose.override.yaml` 里给 `server` 加：
 
 ```yaml
 services:

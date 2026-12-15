@@ -254,7 +254,7 @@ func TestWriteIfChangedFailureStops(t *testing.T) {
 
 // Old deploy.md had operators pass the host's sockets; the bundled runtime leaves
 // install.sh no mode on the host daemons, so a rerun drops them. --buildkit=
-// stays: it turns Snapshot builds off.
+// stays: it turns Template builds off.
 func TestDropHostDaemons(t *testing.T) {
 	got := sh(t, `drop_host_daemons run --containerd /run/containerd/containerd.sock --isolation runsc --buildkit=unix:///run/buildkit/buildkitd.sock --containerd=/x --buildkit unix:///y 2>/dev/null`)
 	if got != "run --isolation runsc" {
@@ -302,8 +302,9 @@ func TestOIDCBlock(t *testing.T) {
 }
 
 // A fresh server install pins both sandbox images by the digest ghcr reports
-// for the release (#235; platform_snapshots is digest-only).
-func TestPlatformSnapshotsBlock(t *testing.T) {
+// for the release (#235; platform_templates is digest-only), with a short
+// description of each image's contents.
+func TestPlatformTemplatesBlock(t *testing.T) {
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	got := sh(t, `
 curl() {
@@ -314,32 +315,34 @@ curl() {
     *) return 22 ;;
   esac
 }
-platform_snapshots_block v1.2.3`)
+platform_templates_block v1.2.3`)
 	var parsed struct {
-		PlatformSnapshots []map[string]any `yaml:"platform_snapshots"`
+		PlatformTemplates []map[string]any `yaml:"platform_templates"`
 	}
 	if err := yaml.Unmarshal([]byte(got), &parsed); err != nil {
 		t.Fatalf("not YAML: %v\n%s", err, got)
 	}
 	want := []map[string]any{
-		{"name": "ubuntu-24.04", "ref": "ghcr.io/zibyn/orrery-sandbox@" + digest, "default": true},
-		{"name": "cuda-12.8-ubuntu-24.04", "ref": "ghcr.io/zibyn/orrery-sandbox-cuda@" + digest, "default_gpu": true},
+		{"name": "ubuntu-24.04", "ref": "ghcr.io/zibyn/orrery-sandbox@" + digest, "default": true,
+			"description": "Ubuntu 24.04 with bash, git, curl, jq, ripgrep, build-essential, Python 3, uv, and Node.js."},
+		{"name": "cuda-12.8-ubuntu-24.04", "ref": "ghcr.io/zibyn/orrery-sandbox-cuda@" + digest, "default_gpu": true,
+			"description": "CUDA 12.8 runtime on Ubuntu 24.04 with the same base tools (amd64 only)."},
 	}
-	if len(parsed.PlatformSnapshots) != len(want) {
-		t.Fatalf("platform_snapshots = %v", parsed.PlatformSnapshots)
+	if len(parsed.PlatformTemplates) != len(want) {
+		t.Fatalf("platform_templates = %v", parsed.PlatformTemplates)
 	}
 	for i, w := range want {
 		for k, v := range w {
-			if parsed.PlatformSnapshots[i][k] != v {
-				t.Errorf("entry %d %s = %v, want %v", i, k, parsed.PlatformSnapshots[i][k], v)
+			if parsed.PlatformTemplates[i][k] != v {
+				t.Errorf("entry %d %s = %v, want %v", i, k, parsed.PlatformTemplates[i][k], v)
 			}
 		}
 	}
 }
 
-// A failed lookup stops the install instead of writing one with no Snapshot.
-func TestPlatformSnapshotsBlockLookupFails(t *testing.T) {
-	cmd := exec.Command("bash", "-c", "source ./install.sh\ncurl() { return 22; }\nblock=\"$(platform_snapshots_block v1.2.3)\"\necho wrote")
+// A failed lookup stops the install instead of writing an empty section.
+func TestPlatformTemplatesBlockLookupFails(t *testing.T) {
+	cmd := exec.Command("bash", "-c", "source ./install.sh\ncurl() { return 22; }\nblock=\"$(platform_templates_block v1.2.3)\"\necho wrote")
 	out, err := cmd.CombinedOutput()
 	if err == nil || strings.Contains(string(out), "wrote") || !strings.Contains(string(out), "orrery-sandbox") {
 		t.Fatalf("a failed lookup did not stop the install: %v\n%s", err, out)

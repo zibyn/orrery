@@ -73,7 +73,7 @@ services:
       timeout: 3s
       retries: 60
 
-  # An unauthenticated local image source for e2e. Platform Snapshot import
+  # An unauthenticated local image source for e2e. Platform Template import
   # must not depend on Docker Hub availability or anonymous rate limits;
   # scripts/e2e.sh pushes the default base image here before the server starts.
   registry-source:
