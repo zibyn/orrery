@@ -34,10 +34,11 @@ function logicalLines(text: string): string[] {
 }
 
 // Mirrors internal/dockerfile.SecretIDs: the RUN --mount=type=secret ids in
-// first-seen order, deduplicated.
-export function dockerfileSecretIds(text: string): string[] {
+// first-seen order, deduplicated; a mount with no resolvable id is flagged.
+function parseDockerfileSecrets(text: string): { ids: string[]; missingId: boolean } {
   const ids: string[] = []
   const seen = new Set<string>()
+  let missingId = false
   for (const line of logicalLines(text)) {
     const words = line.trim().split(/\s+/)
     if (words[0]?.toLowerCase() !== 'run') continue
@@ -46,21 +47,47 @@ export function dockerfileSecretIds(text: string): string[] {
       if (!word.startsWith('--mount=')) continue
       let type = ''
       let id = ''
+      let source = ''
+      let target = ''
       for (const part of word.slice('--mount='.length).split(',')) {
         const eq = part.indexOf('=')
         if (eq < 0) continue
-        const key = part.slice(0, eq)
+        const key = part.slice(0, eq).toLowerCase()
         const value = part.slice(eq + 1)
         if (key === 'type') type = value
         else if (key === 'id') id = value
+        else if (key === 'source') source = value
+        else if (key === 'target') target = value
       }
-      if (type === 'secret' && id && !seen.has(id)) {
+      if (type.toLowerCase() !== 'secret') continue
+      if (!id) id = source
+      if (!id && target) {
+        const trimmed = target.replace(/\/+$/, '')
+        id = trimmed === '' ? '/' : trimmed.slice(trimmed.lastIndexOf('/') + 1)
+      }
+      if (!id) {
+        missingId = true
+        continue
+      }
+      if (!seen.has(id)) {
         seen.add(id)
         ids.push(id)
       }
     }
   }
-  return ids
+  return { ids, missingId }
+}
+
+export function dockerfileSecretIds(text: string): string[] {
+  return parseDockerfileSecrets(text).ids
+}
+
+// Mirrors internal/api validBuildName: the Dockerfile name grammar shared by
+// context names and Secret ids, with `base` reserved for the injected base.
+const buildNamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+
+function validBuildName(name: string): boolean {
+  return name.toLowerCase() !== 'base' && buildNamePattern.test(name)
 }
 
 function hasFromInstruction(text: string): boolean {
@@ -96,8 +123,22 @@ const buildSchema = z
         message: m.template_form_dockerfile_from_required(),
       })
     }
-    for (const id of dockerfileSecretIds(value.dockerfile)) {
-      if (!value.secrets[id]?.trim()) {
+    const { ids, missingId } = parseDockerfileSecrets(value.dockerfile)
+    if (missingId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dockerfile'],
+        message: m.template_form_dockerfile_secret_id_missing(),
+      })
+    }
+    for (const id of ids) {
+      if (!validBuildName(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', id],
+          message: m.template_form_secret_id_invalid(),
+        })
+      } else if (!value.secrets[id]?.trim()) {
         ctx.addIssue({
           code: 'custom',
           path: ['secrets', id],

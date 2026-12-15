@@ -26,6 +26,27 @@ describe('dockerfileSecretIds', () => {
       'RUN --mount=type=bind,id=ignored cat /x\n'
     expect(dockerfileSecretIds(text)).toEqual(['first', 'second', 'third'])
   })
+
+  it('parses option keys and the mount type case-insensitively', () => {
+    const text =
+      'FROM scratch\n' +
+      'RUN --mount=TYPE=SECRET,ID=token true\n' +
+      'RUN --mount=type=Secret,ID=other true\n'
+    expect(dockerfileSecretIds(text)).toEqual(['token', 'other'])
+  })
+
+  it('derives the id from the target basename when no id is given', () => {
+    const text = 'FROM scratch\nRUN --mount=type=secret,target=/run/secrets/token true\n'
+    expect(dockerfileSecretIds(text)).toEqual(['token'])
+  })
+
+  it('resolves the id from source before target and prefers id', () => {
+    const text =
+      'FROM scratch\n' +
+      'RUN --mount=type=secret,source=creds,target=/run/secrets/other true\n' +
+      'RUN --mount=type=secret,id=explicit,source=ignored,target=/run/secrets/ignored true\n'
+    expect(dockerfileSecretIds(text)).toEqual(['creds', 'explicit'])
+  })
 })
 
 const valid = {
@@ -195,6 +216,43 @@ describe('templateVersionSchema', () => {
         ...valid,
         dockerfile: 'FROM scratch\nRUN true\n',
         secrets: {},
+      }).success,
+    ).toBe(true)
+  })
+
+  it('rejects a secret mount with no resolvable id on the Dockerfile field', () => {
+    const result = templateVersionSchema.safeParse({
+      ...valid,
+      dockerfile:
+        'FROM scratch\nRUN --mount=type=secret,id= --mount=type=secret,id=token true\n',
+      secrets: { token: 'token-secret' },
+    })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(['dockerfile'])
+  })
+
+  it('rejects derived secret ids the API would reject', () => {
+    for (const id of ['a/b', 'base', 'BASE', 'x'.repeat(65)]) {
+      const result = templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile: `FROM scratch\nRUN --mount=type=secret,id=${id} true\n`,
+        secrets: { [id]: 'npm-token' },
+      })
+      expect(result.success).toBe(false)
+      expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(['secrets', id])
+    }
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile: 'FROM scratch\nRUN --mount=type=secret,id=A1.a_b-c true\n',
+        secrets: { 'A1.a_b-c': 'npm-token' },
+      }).success,
+    ).toBe(true)
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile: `FROM scratch\nRUN --mount=type=secret,id=${'a'.repeat(64)} true\n`,
+        secrets: { ['a'.repeat(64)]: 'npm-token' },
       }).success,
     ).toBe(true)
   })
