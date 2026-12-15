@@ -81,7 +81,7 @@ Volumes。Sandbox 的文件系统和卷都按 Generation 提交，流程相同�
 
 ## 构建
 
-`BuildTemplate` 由 Reconciler 在构建准入、拿到 Allocation 之后下发。`version_id` 是 TemplateVersion id，`sandbox_id` 是承载 Allocation 的 `kind=build` 行，`exec_id` 是构建 Exec，构建输出按普通 Exec 写进 Log Spool，经 `ExecOutput` 上送。`contexts` 是 Node 上只读挂载的卷 Generation（`runtime.md` §11）；`base_digest` 和 `push_repository` 都指向平台 registry，拉取和推送用 `HelloAck` 的 registry 凭据。`secrets` 的值与 `StartExec.secret_env` 一样，由 Control Plane 解密后下发。Agent 推送成功后发 `BuildObserved{digest, from_digests}`，失败发 `cause`。`CancelExec{exec_id}` 中止构建会话。执行细节见 `runtime.md` §12。
+`BuildTemplate` 由 Reconciler 在构建准入、拿到 Allocation 之后下发。`version_id` 是 TemplateVersion id，`sandbox_id` 是承载 Allocation 的 `kind=build` 行，`exec_id` 是构建 Exec，构建输出按普通 Exec 写进 Log Spool，经 `ExecOutput` 上送。`contexts` 是 Node 上只读挂载的卷 Generation（`runtime.md` §11）；`base_digest` 和 `push_repository` 都指向平台 registry，拉取和推送用 `HelloAck` 的 registry 凭据。`dockerfile` 是 Control Plane 拼好的有效 Dockerfile：请求带 `base` 时已以 `FROM base` 开头且 `base_digest` 非空，否则 Dockerfile 自带 `FROM` 且 `base_digest` 为空。`secrets` 的值与 `StartExec.secret_env` 一样，由 Control Plane 解密后下发，只含 Dockerfile 引用的 id。Agent 推送成功后发 `BuildObserved{digest, from_digests}`，失败发 `cause`。`CancelExec{exec_id}` 中止构建会话。执行细节见 `runtime.md` §12。
 
 ## ExecOutput：每个 Exec 一条
 

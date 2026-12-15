@@ -157,9 +157,9 @@ Local 上所有 User 共用 Node 配置里的同一个非特权 uid，User 之�
 
 - **能力**：Node 能否构建与它用哪种 Runtime 无关，containerd 和 Local Node 都跑捆绑的 buildkitd。`template_build` 由注册时的自检决定：`--buildkit` 为空、连不上端点或自检失败就报 `unsupported`。
 - **资源限制**：Agent 仿照 Local Runtime 建一个带 CPU/内存上限的 slice（`orrery-build-<version_id>.slice`，上限见 `defaults.md`），用 frontend 属性 `cgroup-parent` 指向它。实现时要验证 RUN 进程确实落在这个 slice 里；如果没有，改用 Node 级的构建上限。
-- **输入**：没有默认构建上下文。`contexts` 的每一项是 §11 的只读 Generation 挂载，经 session 的 `LocalMounts` 作为命名上下文 `context:<name>` 提供；`base` 以 `context:base=docker-image://<registry>/…@<digest>` 注入。Dockerfile 的 `FROM` 也可以写外部 `ref:tag` 或 `ref@digest`，由 BuildKit 直接从外部 registry 拉取。
+- **输入**：没有默认构建上下文。`contexts` 的每一项是 §11 的只读 Generation 挂载，经 session 的 `LocalMounts` 作为命名上下文 `context:<name>` 提供。请求带 `base` 时，Control Plane 把 `FROM base` 拼在用户步骤前再下发，并把 base digest 以 `context:base=docker-image://<registry>/…@<digest>` 注入。不带 `base` 时 Dockerfile 自带 `FROM`，可写外部 `ref:tag` 或 `ref@digest`，由 BuildKit 直接从外部 registry 拉取。
 - **凭据**：拉取 `base` 和推送用的 registry 凭据由 session 的 authprovider 提供。
-- **Secret**：由 session 的 secretsprovider 提供，Dockerfile 用 `RUN --mount=type=secret,id=<id>` 读取。带 Secret 的构建一律 `no-cache`：secret 不进缓存键，而 buildkitd 的缓存由所有客户端共用，否则别的 User 用同一份 Dockerfile 就能命中缓存，拿到用 Secret 生成的层。
+- **Secret**：由 session 的 secretsprovider 提供，Control Plane 只下发 Dockerfile 用 `RUN --mount=type=secret,id=<id>` 引用的 Secret。带 Secret 的构建一律 `no-cache`：secret 不进缓存键，而 buildkitd 的缓存由所有客户端共用，否则别的 User 用同一份 Dockerfile 就能命中缓存，拿到用 Secret 生成的层。
 - **输出**：构建输出按帧写进构建 Exec 的 `run/<exec_id>/output`，和普通 Exec 一样上送。成功后推到 `push_repository`，上报 digest 和 BuildKit 实际解析出的 FROM digest。
 - **结束**：超时以 `failed/timed_out` 结束；`CancelExec` 中止构建会话，以 `cancelled` 结束；Agent 重启时进行中的构建以 `failed/build_interrupted` 结束，不自动重试。Node 不可达时构建保持 `building`，Node 被宣告 lost 后为 `failed/node_lost`。
 

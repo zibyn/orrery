@@ -247,9 +247,9 @@ Paused Node 不接收新的 Sandbox（包括重新启动的）和构建，已经
 - **import**：`ref` 是 `ref:tag`（省略 tag 即 `latest`）或 `ref@sha256:…`。tag 在请求里用调用方凭据解析成 digest，解析失败返回 `invalid_request`，之后只按该 digest 复制，审计记录原始 ref 和解析结果；部署配置的 `platform_templates` 仍只认 digest。`auth_secret` 是调用方一个 Secret 的名字，值为 docker `config.json`。Control Plane 用 go-containerregistry 把整个 index 流式复制到平台 registry，保留原 digest。Node 只从平台 registry 拉镜像。
 - **build**：
   - `dockerfile` 是文本；没有默认构建上下文。
+  - `base?` 是平台内的 Template 引用（同 Sandbox 的 `template`），解析为该 Template 的 current 版本 digest。带 `base` 时构建是单阶段：`dockerfile` 只写该阶段的构建步骤，不得包含任何 `FROM`；平台把 `FROM base` 拼在步骤前，`base` 以命名上下文 `docker-image://<registry>/…@<digest>` 注入。不带 `base` 时 `dockerfile` 必须自带至少一条 `FROM`，可写外部镜像 `ref:tag` 或 `ref@sha256:…`、`scratch`、前面的 stage 或 `contexts` 里的命名上下文；tag 由 BuildKit 在构建时解析，provenance 记录解析出的 digest。`base` 与 Dockerfile 的 `FROM` 同时出现或都没有，返回 `invalid_request`；多阶段构建不写 `base`，在 Dockerfile 里自己写 `FROM`。
   - `contexts?: {name: volume}`，创建时钉住该卷的 head Generation，作为命名上下文只读传入。
-  - `base?` 是平台内的 Template 引用（同 Sandbox 的 `template`），以命名上下文 `base` 注入；`FROM` 也可以写外部镜像 `ref:tag` 或 `ref@sha256:…`，tag 由 BuildKit 在构建时解析，provenance 记录解析出的 digest。
-  - `secrets?: {id: secret_name}`，Dockerfile 用 `RUN --mount=type=secret,id=<id>` 读取；带 `secrets` 的构建不用缓存。
+  - `secrets?: {id: secret_name}`：Dockerfile 里每个 `RUN --mount=type=secret,id=<id>` 引用的 id 都必须映射到一个 Secret；`secrets` 里未被 Dockerfile 引用的 id 返回 `invalid_request`。带 `secrets` 的构建不用缓存。
   - 构建以 `system` 优先级准入，资源上限和超时见 `defaults.md`，不计入 User Quota；只放到 `template_build` 为 `enforced` 的 Node 上，与 Node 用哪种 Runtime 无关。provenance 记录 BuildKit 实际解析出的 FROM digest 和各 context 钉住的 Generation。执行细节见 `runtime.md` §12。
 
 构建中的 TemplateVersion 带 `build_exec_id`，构建日志用 `GET /execs/{id}/output` 读。
@@ -420,7 +420,7 @@ Sandbox 不在 `ready` 时返回 `409`。字段：`state` 从时间戳派生（`
 | 文件 | §5 的列目录；单文件上传 `PUT files/content`；下载走同源链接，文件用 `files/content`，目录用 `files/archive`。不做浏览器内 tar 上传、删除、移动、mkdir、编辑 |
 | 卷 | 列表与详情：`GET /volumes`、`GET /volumes/{id}`，显示名字、模式、state、持有它的 Sandbox、最近一次提交时间、大小；`POST /volumes` 新建（可选 `rw`/`ro`）；删除（`rw` 被持有时禁用并说明原因）。详情页用 §5 同样的浏览组件只读浏览 `GET /volumes/{id}/files`（标明「截至最近一次提交」），经 `POST /volumes/{id}/uploads` 上传文件和目录并提交，下载文件和目录归档，另有「用这个卷新建 Sandbox」 |
 | 端口 | 详情页输入端口号，`POST /sandboxes/{id}/ports/{port}/ticket` 后打开返回的 URL |
-| Template | 列表、创建（可填 description）、删除；列表与详情显示 description 和平台 Template 的 default / default_gpu 徽标；版本：构建（dockerfile、base、secrets）、导入、cancel、删除、设为 current；构建日志。构建的 contexts 用 CLI |
+| Template | 列表、创建（可填 description）、删除；列表与详情显示 description 和平台 Template 的 default / default_gpu 徽标；版本：构建（base、dockerfile、secrets）、导入、cancel、删除、设为 current；构建日志。构建表单选 `base` 时 Dockerfile 只写步骤（不写 `FROM`），不选时 Dockerfile 自带 `FROM`；构建密钥只在 Dockerfile 引用 `RUN --mount=type=secret,id=<id>` 时按 id 显示对应的 Secret 选择，没有引用时不显示，绑定密钥会禁用构建缓存。构建的 contexts 用 CLI |
 | Secret | 名字列表、覆盖写入、删除 |
 | 我的 token 与 Session | `/users/me/tokens` 的列表（带 `kind`、`last_used_at`）、创建（明文只显示一次）、吊销；`DELETE /sessions/current`；非机器 User 有链到 `GET /oidc/account` 的「编辑资料」 |
 | admin | User：列表（标出 Polaris 关联或机器 User）、Quota、删除。Node：`/nodes` 和 `/capacity` 列表、pause/resume、删除。`GET /audit` 按 actor、action、target、时间区间过滤并分页。declare-lost 和 Enrollment Packet 用 CLI |
