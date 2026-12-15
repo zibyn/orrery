@@ -49,10 +49,10 @@ const (
 	CapDiskCapacityQuota     = "disk_capacity_quota"
 	CapExecSupervisor        = "exec_supervisor"
 	CapArbitraryMounts       = "arbitrary_mounts_privileged_mode"
-	// CapSnapshotBuild is the Runtime's ability to run a Snapshot build on the
+	// CapTemplateBuild is the Runtime's ability to run a Template build on the
 	// host build API. It is optional: Local Runtime reports it unsupported and
 	// the Scheduler filters build rows to Nodes that enforce it.
-	CapSnapshotBuild = "snapshot_build"
+	CapTemplateBuild = "template_build"
 	// CapKernelIsolation is enforced only by a runsc containerd Node
 	//
 	CapKernelIsolation = "kernel_isolation"

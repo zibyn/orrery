@@ -18,7 +18,7 @@ import (
 
 // --- Reconciler ---------------------------------------------------------
 
-// builds derives BuildSnapshot and build cleanup from template_versions. It is
+// builds derives BuildTemplate and build cleanup from template_versions. It is
 // the build counterpart of the execs sweep: the desired-state tables are the
 // queue.
 func (r *reconciler) builds(ctx context.Context) {
@@ -84,7 +84,7 @@ func (r *reconciler) build(ctx context.Context, row store.ListBuildRunsRow, now 
 	// generation of their own, and this row never changes it.
 	id := commandID("build-template", version.ID, row.ExecGeneration)
 	r.send(ctx, sb.NodeID, id, &nodev1.ControlMessage{
-		Message: &nodev1.ControlMessage_BuildSnapshot{BuildSnapshot: cmd},
+		Message: &nodev1.ControlMessage_BuildTemplate{BuildTemplate: cmd},
 	})
 }
 
@@ -103,7 +103,7 @@ func (r *reconciler) failBuild(ctx context.Context, row store.ListBuildRunsRow, 
 
 // buildCommand assembles the wire command from the rows. Every field is
 // re-derived on every tick, so a reconnect redelivers the same work.
-func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRow) (*nodev1.BuildSnapshot, error) {
+func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRow) (*nodev1.BuildTemplate, error) {
 	version, sb := row.TemplateVersion, row.Sandbox
 	var request createTemplateVersionRequest
 	if err := json.Unmarshal(version.Request, &request); err != nil || request.Build == nil || request.Build.Dockerfile == "" {
@@ -153,7 +153,7 @@ func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRo
 	}
 	pushRepository := strings.TrimSuffix(r.s.cfg.RegistryAddr, "/") + "/" +
 		registry.Repo(template.ID, platformName(template))
-	return &nodev1.BuildSnapshot{
+	return &nodev1.BuildTemplate{
 		CommandId:      commandID("build-template", version.ID, row.ExecGeneration),
 		VersionId:      version.ID.String(),
 		SandboxId:      sb.ID.String(),

@@ -236,7 +236,7 @@ func (r *Runtime) mountBuildContextGenerations(ctx context.Context, id uuid.UUID
 		}
 		generations = append(generations, buildCtx.GetGenerationId())
 	}
-	previous := r.volumeGenerationRefs.release(id.String()) // a re-sent BuildSnapshot
+	previous := r.volumeGenerationRefs.release(id.String()) // a re-sent BuildTemplate
 	r.volumeGenerationRefs.hold(id.String(), generations)
 	for _, generation := range previous {
 		r.unmountUnusedGeneration(ctx, generation)

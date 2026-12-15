@@ -209,7 +209,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 		return false // A capable Node may connect before the admission deadline.
 	}
 	if sb.Kind == string(SandboxKindBuild) && len(nodes) == 0 {
-		// No Node can enforce snapshot_build.
+		// No Node can enforce template_build.
 		return true
 	}
 	known, unknown := false, false
@@ -239,7 +239,7 @@ func admissionExhausted(nodes []store.Node, gpus map[uuid.UUID][]store.Gpu, sb s
 			continue
 		}
 		if sb.Kind == string(SandboxKindBuild) {
-			if !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSnapshotBuild) {
+			if !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapTemplateBuild) {
 				// Reported and incapable: this Node can never take the build.
 				known = true
 				continue
@@ -431,7 +431,7 @@ func (r *reconciler) tryAdmit(ctx context.Context, q *store.Queries, sb store.Sa
 		if isBuild {
 			// Builds run on the host build API only, independent of
 			// the Node's Runtime.
-			if !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapSnapshotBuild) {
+			if !nodeproto.CapabilityEnforced(node.Capabilities, nodeproto.CapTemplateBuild) {
 				continue
 			}
 		} else {

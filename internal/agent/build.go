@@ -31,7 +31,7 @@ import (
 	"github.com/zibyn/orrery/internal/supervisor"
 )
 
-// Snapshot builds run through BuildKit's Go client against a BuildKit endpoint
+// Template builds run through BuildKit's Go client against a BuildKit endpoint
 // (runtime.md §12): the standalone buildkitd named by --buildkit.
 // Named contexts are session LocalMounts, base is a named
 // docker-image context, Secrets come from the session's secrets provider, and
@@ -39,7 +39,7 @@ import (
 // Exec's record and delivered by the normal ExecOutput machinery.
 
 const (
-	// buildLogCap mirrors defaults.md's Execution Log cap. BuildSnapshot has
+	// buildLogCap mirrors defaults.md's Execution Log cap. BuildTemplate has
 	// no log_cap field in the protocol, so the deployment default is fixed
 	// here.
 	buildLogCap = int64(16 << 20)
@@ -71,10 +71,10 @@ func (r *Runtime) buildMarkerPath(versionID string) string {
 	return filepath.Join(r.dataRoot, "builds", versionID+".json")
 }
 
-// buildSnapshot executes one BuildSnapshot command. Transport-level failures
+// buildTemplate executes one BuildTemplate command. Transport-level failures
 // return an error (the command is redelivered); a build that fails is reported
 // through BuildObserved and returns nil.
-func (r *Runtime) buildSnapshot(ctx context.Context, cmd *nodev1.BuildSnapshot) error {
+func (r *Runtime) buildTemplate(ctx context.Context, cmd *nodev1.BuildTemplate) error {
 	versionID, err := uuid.Parse(cmd.GetVersionId())
 	if err != nil {
 		return fmt.Errorf("invalid version id: %w", err)
@@ -87,7 +87,7 @@ func (r *Runtime) buildSnapshot(ctx context.Context, cmd *nodev1.BuildSnapshot) 
 	if err != nil {
 		return fmt.Errorf("invalid exec id: %w", err)
 	}
-	// A reconnect redelivers the BuildSnapshot command. If this process
+	// A reconnect redelivers the BuildTemplate command. If this process
 	// already finished the version, do nothing; if the marker still exists,
 	// the build is running (or a crashed run will be resumed on startup).
 	if r.buildCompleted(versionID.String()) {
@@ -200,7 +200,7 @@ func (r *Runtime) buildSnapshot(ctx context.Context, cmd *nodev1.BuildSnapshot) 
 		// The Control stream ended (or the Agent is shutting down). Leave the
 		// marker so the next startup reports build_interrupted and never
 		// retries on its own (runtime.md §12).
-		slog.Info("snapshot build interrupted by a lost connection", "version_id", versionID)
+		slog.Info("template build interrupted by a lost connection", "version_id", versionID)
 		return nil
 	}
 	completed = true
@@ -208,7 +208,7 @@ func (r *Runtime) buildSnapshot(ctx context.Context, cmd *nodev1.BuildSnapshot) 
 	r.send(&nodev1.AgentMessage{Message: &nodev1.AgentMessage_BuildObserved{
 		BuildObserved: &nodev1.BuildObserved{VersionId: versionID.String(), Cause: "build_failed"},
 	}})
-	slog.Warn("snapshot build failed", "version_id", versionID, "error", err)
+	slog.Warn("template build failed", "version_id", versionID, "error", err)
 	return nil
 }
 
@@ -221,7 +221,7 @@ type solveResult struct {
 }
 
 // solveBuild prepares the session inputs and runs the dockerfile frontend.
-func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildSnapshot, work string, output io.Writer) (solveResult, error) {
+func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildTemplate, work string, output io.Writer) (solveResult, error) {
 	dockerfileDir := filepath.Join(work, "dockerfile")
 	emptyContext := filepath.Join(work, "context")
 	for _, dir := range []string{dockerfileDir, emptyContext} {
@@ -386,7 +386,7 @@ func collectFromDigests(status *client.SolveStatus, set map[string]struct{}) {
 
 // pinnedFromDigests is the provenance fallback: every external FROM and
 // --from= reference was validated as digest-pinned at create time, and the
-// base Snapshot is pinned too.
+// base Template is pinned too.
 func pinnedFromDigests(text, baseDigest string) []string {
 	set := map[string]struct{}{}
 	add := func(ref string) {
@@ -573,7 +573,7 @@ func (r *Runtime) resumeBuilds(ctx context.Context) {
 			BuildObserved: &nodev1.BuildObserved{VersionId: marker.VersionID, Cause: "build_interrupted"},
 		}})
 		_ = os.Remove(path)
-		slog.Info("reported interrupted snapshot build", "version_id", marker.VersionID)
+		slog.Info("reported interrupted template build", "version_id", marker.VersionID)
 	}
 }
 
@@ -597,7 +597,7 @@ func writeBuildMarker(path string, marker buildMarker) error {
 // is the slice's cgroupfs path, because buildkitd joins cgroup-parent to the
 // cgroupfs root. An empty parent means the Node cannot bound a single build;
 // the deployment must bound builds Node-wide (runtime.md §12). The e2e
-// snapshot-build scenario asserts that a RUN process lands in
+// template-build scenario asserts that a RUN process lands in
 // orrery-build-<version_id>.slice when the slice can be created; when it cannot
 // (no systemd, no permission, no cgroupfs entry) the build deliberately falls
 // back to the Node-wide limit instead of failing.

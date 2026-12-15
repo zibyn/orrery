@@ -113,10 +113,10 @@ func TestRuntimeProviderAndCapabilityValue(t *testing.T) {
 	if got := CapabilityValue(raw, CapGPUDeviceVisibility); got != ValueBestEffort {
 		t.Fatalf("CapabilityValue = %q, want best_effort", got)
 	}
-	if got := CapabilityValue(raw, CapSnapshotBuild); got != "" {
+	if got := CapabilityValue(raw, CapTemplateBuild); got != "" {
 		t.Fatalf("CapabilityValue for an absent entry = %q, want empty", got)
 	}
-	if RuntimeProvider(nil) != "" || CapabilityValue(nil, CapSnapshotBuild) != "" {
+	if RuntimeProvider(nil) != "" || CapabilityValue(nil, CapTemplateBuild) != "" {
 		t.Fatal("missing capabilities must have no provider or values")
 	}
 }
