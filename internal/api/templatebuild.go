@@ -83,7 +83,7 @@ var (
 // validBuildName is the Dockerfile name grammar shared by context names and
 // Secret ids. `base` is reserved for the injected Template context.
 func validBuildName(name string) bool {
-	return name != "base" && buildNamePattern.MatchString(name)
+	return !strings.EqualFold(name, "base") && buildNamePattern.MatchString(name)
 }
 
 // resolveBuildContextVolume resolves one `contexts` value to the Volume it
