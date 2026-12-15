@@ -111,7 +111,7 @@ func concurrentCreates(t *testing.T, path, token, key string, body any) string {
 // TestIdempotencyKeyAfterDelete covers the Idempotency Key rules shared by the
 // create endpoints: the replay lookup ignores deleted rows (#122), concurrent
 // calls with one key converge even when the name index answers first (#127),
-// and Snapshots participate like every other create endpoint (#130).
+// and Templates participate like every other create endpoint (#130).
 func TestIdempotencyKeyAfterDelete(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 10)
@@ -122,53 +122,53 @@ func TestIdempotencyKeyAfterDelete(t *testing.T) {
 	startAgent(t, state, dataRoot)
 	waitForNodeReady(t, admin, nodeName)
 
-	// Snapshot (#130): a repeat before deletion replays the row; after it, the
-	// same key creates a new Snapshot.
-	snapshotName := fmt.Sprintf("replay-snapshot-%d", suffix)
-	snapshotKey := fmt.Sprintf("replay-snapshot-key-%d", suffix)
-	status, data := withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin, snapshotKey,
-		map[string]string{"name": snapshotName})
+	// Template (#130): a repeat before deletion replays the row; after it, the
+	// same key creates a new Template.
+	templateName := fmt.Sprintf("replay-template-%d", suffix)
+	templateKey := fmt.Sprintf("replay-template-key-%d", suffix)
+	status, data := withIdempotencyKey(t, http.MethodPost, "/api/v1/templates", admin, templateKey,
+		map[string]string{"name": templateName})
 	if status != http.StatusCreated {
-		t.Fatalf("create Snapshot: %d %s", status, data)
+		t.Fatalf("create Template: %d %s", status, data)
 	}
-	var firstSnapshot snapshotView
-	mustJSON(t, data, &firstSnapshot)
-	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin, snapshotKey,
-		map[string]string{"name": snapshotName})
+	var firstTemplate templateView
+	mustJSON(t, data, &firstTemplate)
+	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/templates", admin, templateKey,
+		map[string]string{"name": templateName})
 	if status != http.StatusOK {
-		t.Fatalf("replay Snapshot key: %d %s, want 200", status, data)
+		t.Fatalf("replay Template key: %d %s, want 200", status, data)
 	}
-	var replayedSnapshot snapshotView
-	mustJSON(t, data, &replayedSnapshot)
-	if replayedSnapshot.ID != firstSnapshot.ID {
-		t.Fatalf("replayed Snapshot %s, want %s", replayedSnapshot.ID, firstSnapshot.ID)
+	var replayedTemplate templateView
+	mustJSON(t, data, &replayedTemplate)
+	if replayedTemplate.ID != firstTemplate.ID {
+		t.Fatalf("replayed Template %s, want %s", replayedTemplate.ID, firstTemplate.ID)
 	}
-	if status, data := call(t, http.MethodDelete, "/api/v1/snapshots/"+firstSnapshot.ID, admin, nil); status != http.StatusAccepted {
-		t.Fatalf("delete Snapshot: %d %s", status, data)
+	if status, data := call(t, http.MethodDelete, "/api/v1/templates/"+firstTemplate.ID, admin, nil); status != http.StatusAccepted {
+		t.Fatalf("delete Template: %d %s", status, data)
 	}
-	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin, snapshotKey,
-		map[string]string{"name": snapshotName})
+	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/templates", admin, templateKey,
+		map[string]string{"name": templateName})
 	if status != http.StatusCreated {
-		t.Fatalf("replay Snapshot key after delete: %d %s, want 201", status, data)
+		t.Fatalf("replay Template key after delete: %d %s, want 201", status, data)
 	}
-	var secondSnapshot snapshotView
-	mustJSON(t, data, &secondSnapshot)
-	if secondSnapshot.ID == firstSnapshot.ID {
-		t.Fatalf("replayed Snapshot reused the tombstone %s", firstSnapshot.ID)
+	var secondTemplate templateView
+	mustJSON(t, data, &secondTemplate)
+	if secondTemplate.ID == firstTemplate.ID {
+		t.Fatalf("replayed Template reused the tombstone %s", firstTemplate.ID)
 	}
-	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/snapshots/"+secondSnapshot.ID, admin, nil) })
+	t.Cleanup(func() { _, _ = call(t, http.MethodDelete, "/api/v1/templates/"+secondTemplate.ID, admin, nil) })
 
-	// Concurrent same-key, same-name Snapshot creates converge on one row.
-	concurrentSnapshotID := concurrentCreates(t, "/api/v1/snapshots", admin,
-		fmt.Sprintf("concurrent-snapshot-key-%d", suffix),
-		map[string]string{"name": fmt.Sprintf("concurrent-snapshot-%d", suffix)})
+	// Concurrent same-key, same-name Template creates converge on one row.
+	concurrentTemplateID := concurrentCreates(t, "/api/v1/templates", admin,
+		fmt.Sprintf("concurrent-template-key-%d", suffix),
+		map[string]string{"name": fmt.Sprintf("concurrent-template-%d", suffix)})
 	t.Cleanup(func() {
-		_, _ = call(t, http.MethodDelete, "/api/v1/snapshots/"+concurrentSnapshotID, admin, nil)
+		_, _ = call(t, http.MethodDelete, "/api/v1/templates/"+concurrentTemplateID, admin, nil)
 	})
 
 	// An oversized key is rejected before the body is read.
-	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/snapshots", admin,
-		strings.Repeat("k", 256), map[string]string{"name": fmt.Sprintf("oversized-snapshot-%d", suffix)})
+	status, data = withIdempotencyKey(t, http.MethodPost, "/api/v1/templates", admin,
+		strings.Repeat("k", 256), map[string]string{"name": fmt.Sprintf("oversized-template-%d", suffix)})
 	if status != http.StatusBadRequest {
 		t.Fatalf("oversized Idempotency-Key: %d %s, want 400", status, data)
 	}

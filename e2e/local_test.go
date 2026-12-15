@@ -49,17 +49,17 @@ func TestLocalRuntime(t *testing.T) {
 		}
 	}
 	// No --buildkit endpoint is configured, so the BuildKit self-check fails;
-	// snapshot builds are independent of the Runtime (runtime.md §12).
-	if values["snapshot_build"] != "unsupported" {
-		t.Errorf("snapshot_build = %q, want unsupported without --buildkit", values["snapshot_build"])
+	// Template builds are independent of the Runtime (runtime.md §12).
+	if values["template_build"] != "unsupported" {
+		t.Errorf("template_build = %q, want unsupported without --buildkit", values["template_build"])
 	}
 
-	// Local has no Snapshot: naming one is 422 unsupported, before placement.
+	// Local has no Template: naming one is 422 unsupported, before placement.
 	status, data := call(t, http.MethodPost, "/api/v1/sandboxes", admin, map[string]any{
-		"cpu": 0.5, "memory": 64 << 20, "runtime": "local", "snapshot": os.Getenv("ORRERY_E2E_PLATFORM_SNAPSHOT"),
+		"cpu": 0.5, "memory": 64 << 20, "runtime": "local", "template": os.Getenv("ORRERY_E2E_PLATFORM_TEMPLATE"),
 	})
 	if status != http.StatusUnprocessableEntity {
-		t.Fatalf("local with a Snapshot: status = %d, want 422 (%s)", status, data)
+		t.Fatalf("local with a Template: status = %d, want 422 (%s)", status, data)
 	}
 	requireProblemCode(t, data, "unsupported")
 

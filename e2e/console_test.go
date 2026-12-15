@@ -10,10 +10,11 @@ import (
 )
 
 // TestWebConsole checks the deployed console: the SPA is served at / with a
-// client-route fallback, the real build is embedded rather than the
-// placeholder, and the API prefix is untouched (#77, api.md §8).
+// client-route fallback (including /templates), the real build is embedded
+// rather than the placeholder, it carries the Template copy and default
+// badge/description markup, and the API prefix is untouched (#77, api.md §8).
 func TestWebConsole(t *testing.T) {
-	for _, path := range []string{"/", "/login?return=%2Fcli-auth", "/cli-auth"} {
+	for _, path := range []string{"/", "/templates", "/login?return=%2Fcli-auth", "/cli-auth"} {
 		resp, body := request(t, http.MethodGet, path, nil, nil, nil)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s = %d, want 200: %s", path, resp.StatusCode, body)
@@ -37,6 +38,36 @@ func TestWebConsole(t *testing.T) {
 	}
 	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") {
 		t.Fatalf("asset Cache-Control = %q, want immutable", cc)
+	}
+
+	// Fetch the main bundle and every lazy route chunk it lists, then check the
+	// embedded Template copy and the default badge/description markup.
+	_, mainBody := request(t, http.MethodGet, string(match[1]), nil, nil, nil)
+	bundle := string(mainBody)
+	seen := map[string]bool{string(match[1]): true}
+	for _, chunk := range regexp.MustCompile(`assets/[A-Za-z0-9_.-]+\.js`).
+		FindAllString(string(mainBody), -1) {
+		path := "/" + chunk
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		chunkResp, chunkBody := request(t, http.MethodGet, path, nil, nil, nil)
+		if chunkResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, chunkResp.StatusCode)
+		}
+		bundle += string(chunkBody)
+	}
+	for _, want := range []string{
+		"模板版本", "模板", "CPU 默认", "GPU 默认", "描述",
+		"template-default-", "template-default-gpu-", "template-description",
+	} {
+		if !strings.Contains(bundle, want) {
+			t.Errorf("console bundle does not contain %q", want)
+		}
+	}
+	if strings.Contains(bundle, "快照") {
+		t.Error("console bundle still contains the old Snapshot copy 快照")
 	}
 
 	// The console fallback must not swallow the API's problem+json.

@@ -21,9 +21,9 @@ import (
 // The test deploys the Agent over SSH, opens a reverse tunnel so the host
 // reaches this machine's `node` listener on 127.0.0.1 (which the throwaway TLS
 // certificate covers), and drives the scenarios through the public REST API.
-// ORRERY_E2E_GPU_SNAPSHOT names a platform Snapshot for GPU Sandboxes (M4
-// imports images by digest and Sandboxes reference a Snapshot by name). The
-// deployment must list it in ORRERY_PLATFORM_SNAPSHOTS; a raw image reference
+// ORRERY_E2E_GPU_TEMPLATE names a platform Template for GPU Sandboxes (M4
+// imports images by digest and Sandboxes reference a Template by name). The
+// deployment must list it in ORRERY_PLATFORM_TEMPLATES; a raw image reference
 // is no longer accepted. The default CUDA image is the smallest glibc base
 // whose nvidia-smi can run.
 
@@ -84,10 +84,10 @@ func TestGPUSandboxReady(t *testing.T) {
 	}
 }
 
-// TestGPUSandboxDefaultSnapshot creates a GPU Sandbox without `snapshot`: it
-// pins the default_gpu platform Snapshot (scripts/e2e.sh marks the CUDA entry),
+// TestGPUSandboxDefaultTemplate creates a GPU Sandbox without `template`: it
+// pins the default_gpu platform Template (scripts/e2e.sh marks the CUDA entry),
 // not the Alpine CPU default, so nvidia-smi runs (#235).
-func TestGPUSandboxDefaultSnapshot(t *testing.T) {
+func TestGPUSandboxDefaultTemplate(t *testing.T) {
 	if os.Getenv("ORRERY_E2E_CUDA_IMAGE") == "" {
 		t.Skip("ORRERY_E2E_CUDA_IMAGE is not set; scripts/e2e.sh adds the default_gpu entry only with it")
 	}
@@ -99,12 +99,12 @@ func TestGPUSandboxDefaultSnapshot(t *testing.T) {
 	setGPUQuota(t, admin, int32(cards), int32(cards)+2)
 
 	body := gpuSandboxBody(t, node, 1)
-	delete(body, "snapshot")
+	delete(body, "template")
 	sb := createSandbox(t, admin, body)
 	t.Cleanup(func() { deleteSandbox(t, admin, sb.ID) })
 	waitForSandboxReady(t, admin, sb.ID)
 	if seen := remoteGPUUUIDs(t, host, sb.ID); len(seen) != 1 {
-		t.Fatalf("nvidia-smi in a default-Snapshot GPU Sandbox lists %v, want one card", seen)
+		t.Fatalf("nvidia-smi in a default-Template GPU Sandbox lists %v, want one card", seen)
 	}
 }
 
@@ -280,21 +280,21 @@ func gpuSandboxBody(t *testing.T, node nodeView, count int) map[string]any {
 	}
 	return map[string]any{
 		"cpu": cpu, "memory": 64 << 20, "idle_stop": 0,
-		// The default e2e Snapshot is Alpine, where the glibc-linked nvidia-smi
+		// The default e2e Template is Alpine, where the glibc-linked nvidia-smi
 		// the toolkit mounts cannot run. A CUDA base image is the smallest image
 		// that satisfies the acceptance check.
-		"snapshot": gpuSnapshotName(t),
+		"template": gpuTemplateName(t),
 		"gpu":      map[string]any{"count": count},
 	}
 }
 
-// gpuSnapshotName is a platform Snapshot name, not an image reference:
-// Sandboxes resolve a Snapshot name to its current ready version (api.md §3).
-func gpuSnapshotName(t *testing.T) string {
+// gpuTemplateName is a platform Template name, not an image reference:
+// Sandboxes resolve a Template name to its current ready version (api.md §3).
+func gpuTemplateName(t *testing.T) string {
 	t.Helper()
-	name := envOr("ORRERY_E2E_GPU_SNAPSHOT", "cuda")
+	name := envOr("ORRERY_E2E_GPU_TEMPLATE", "cuda")
 	if strings.ContainsAny(name, "/:") {
-		t.Fatalf("ORRERY_E2E_GPU_SNAPSHOT must be a Snapshot name listed in platform_snapshots, got image reference %q", name)
+		t.Fatalf("ORRERY_E2E_GPU_TEMPLATE must be a Template name listed in platform_templates, got image reference %q", name)
 	}
 	return name
 }

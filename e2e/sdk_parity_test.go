@@ -42,13 +42,13 @@ func TestSDKParityGPUSandboxReady(t *testing.T) {
 	cpu := body["cpu"].(float64)
 	memory := int64(body["memory"].(int))
 	idleStop := int32(body["idle_stop"].(int))
-	snapshot := body["snapshot"].(string)
+	template := body["template"].(string)
 	req := client.CreateSandboxRequest{
 		Name:     strPtr(fmt.Sprintf("sdk-gpu-%d", time.Now().UnixNano())),
 		CPU:      &cpu,
 		Memory:   &memory,
 		IdleStop: &idleStop,
-		Snapshot: &snapshot,
+		Template: &template,
 		GPU:      &client.SandboxGPU{Count: 1},
 	}
 	created, err := c.CreateSandbox(ctx, req, "")
@@ -345,7 +345,7 @@ func TestSDKParityPython(t *testing.T) {
 		setGPUQuota(t, admin, 1, int32(cards)+2)
 		env = append(env,
 			"ORRERY_PARITY_GPU=1",
-			"ORRERY_E2E_GPU_SNAPSHOT="+envOr("ORRERY_E2E_GPU_SNAPSHOT", "cuda"),
+			"ORRERY_E2E_GPU_TEMPLATE="+envOr("ORRERY_E2E_GPU_TEMPLATE", "cuda"),
 		)
 	}
 

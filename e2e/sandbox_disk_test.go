@@ -24,7 +24,7 @@ import (
 // supplies a dedicated mounted XFS filesystem with project enforcement, a
 // dedicated containerd at <path>/containerd.sock (all exported storage below
 // that path), and the usual e2e Control Plane and binaries. The selected ready
-// Snapshot must contain python3. No device, mount or quota-enable commands run.
+// Template must contain python3. No device, mount or quota-enable commands run.
 func TestSandboxXFSSharedHardQuota(t *testing.T) {
 	base := os.Getenv("ORRERY_TEST_XFS_PATH")
 	if base == "" {
@@ -89,9 +89,9 @@ func TestSandboxXFSSharedHardQuota(t *testing.T) {
 	if snapshotRoot == "" {
 		t.Fatal("dedicated daemon did not export its snapshotter root")
 	}
-	snapshot := os.Getenv("ORRERY_TEST_XFS_SNAPSHOT")
-	if snapshot == "" {
-		t.Fatal("ORRERY_TEST_XFS_SNAPSHOT must select a provisioned ready Snapshot containing python3")
+	template := os.Getenv("ORRERY_TEST_XFS_TEMPLATE")
+	if template == "" {
+		t.Fatal("ORRERY_TEST_XFS_TEMPLATE must select a provisioned ready Template containing python3")
 	}
 	admin := adminToken(t)
 	name := fmt.Sprintf("e2e-xfs-%d", time.Now().UnixNano())
@@ -124,7 +124,7 @@ func TestSandboxXFSSharedHardQuota(t *testing.T) {
 	raiseSandboxQuota(t, admin, 10)
 	makeSandbox := func(owner, suffix string) (string, string) {
 		volume := createVolume(t, owner, name+suffix)
-		id := createReadySandboxWith(t, owner, map[string]any{"name": name + suffix, "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20, "snapshot": snapshot, "idle_stop": 0, "volumes": []map[string]string{{"volume": volume, "path": "/data"}}})
+		id := createReadySandboxWith(t, owner, map[string]any{"name": name + suffix, "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20, "template": template, "idle_stop": 0, "volumes": []map[string]string{{"volume": volume, "path": "/data"}}})
 		t.Cleanup(func() { deleteSandbox(t, owner, id) })
 		return id, volume
 	}
@@ -238,7 +238,7 @@ else:
 	waitForSandboxState(t, ownerA, a, "stopped", 3*time.Minute)
 	c := createReadySandboxWith(t, ownerB, map[string]any{
 		"name": name + "-c", "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20,
-		"snapshot": snapshot, "idle_stop": 0,
+		"template": template, "idle_stop": 0,
 		"volumes": []map[string]string{{"volume": volumeA, "path": "/data"}},
 	})
 	t.Cleanup(func() { deleteSandbox(t, ownerB, c) })
@@ -267,7 +267,7 @@ a=open('/data/handoff','wb'); a.write(b'c'*(4<<20)); a.flush(); os.fsync(a.filen
 	deleteSandbox(t, ownerB, c)
 	d := createReadySandboxWith(t, ownerB, map[string]any{
 		"name": name + "-d", "cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20,
-		"snapshot": snapshot, "idle_stop": 0,
+		"template": template, "idle_stop": 0,
 		"volumes": []map[string]string{{"volume": volumeA, "path": "/data"}},
 	})
 	t.Cleanup(func() { deleteSandbox(t, ownerB, d) })
@@ -289,7 +289,7 @@ a=open('/workspace/recreated','wb'); a.write(b'd'*(1<<20)); a.flush(); os.fsync(
 	if err := os.WriteFile(filepath.Join(foreignData, "unattributed"), []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	status, data = call(t, http.MethodPost, "/api/v1/sandboxes", ownerA, map[string]any{"cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20, "snapshot": snapshot, "idle_stop": 0, "volumes": []map[string]string{{"volume": foreignVolume, "path": "/data"}}})
+	status, data = call(t, http.MethodPost, "/api/v1/sandboxes", ownerA, map[string]any{"cpu": 0.5, "memory": 256 << 20, "disk": 32 << 20, "template": template, "idle_stop": 0, "volumes": []map[string]string{{"volume": foreignVolume, "path": "/data"}}})
 	var refused sandboxView
 	mustJSON(t, data, &refused)
 	if status != 201 {

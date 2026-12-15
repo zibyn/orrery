@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ type sandboxView struct {
 	State    string            `json:"state"`
 	Cause    *string           `json:"cause"`
 	NodeID   *string           `json:"node_id"`
-	Snapshot string            `json:"snapshot"`
+	Template string            `json:"template"`
 	CPU      float64           `json:"cpu"`
 	Memory   int64             `json:"memory"`
 	GPU      *struct {
@@ -69,8 +70,25 @@ func TestSandboxLifecycle(t *testing.T) {
 	if created.State != "pending" || created.CPU != 0.5 || created.Memory != 128<<20 {
 		t.Fatalf("created Sandbox = %+v", created)
 	}
-	if created.Snapshot == "" {
-		t.Fatal("created Sandbox has no Snapshot digest")
+	if created.Template == "" {
+		t.Fatal("created Sandbox has no Template digest")
+	}
+	// A create without `template` resolves the default platform Template.
+	platformName := os.Getenv("ORRERY_E2E_PLATFORM_TEMPLATE")
+	if platformName == "" {
+		t.Fatal("ORRERY_E2E_PLATFORM_TEMPLATE is not set; run ./scripts/e2e.sh")
+	}
+	platform := findTemplate(t, admin, platformName)
+	if platform.CurrentVersionID == nil {
+		t.Fatalf("platform Template %q has no current version", platformName)
+	}
+	platformVersion := getTemplateVersion(t, admin, platform.ID, *platform.CurrentVersionID)
+	if platformVersion.Digest == nil {
+		t.Fatalf("platform Template %q current version has no digest", platformName)
+	}
+	want := "/platform/" + platformName + "@" + *platformVersion.Digest
+	if !strings.HasSuffix(created.Template, want) {
+		t.Fatalf("created Sandbox template = %q, want the default platform Template suffix %q", created.Template, want)
 	}
 
 	// The same Idempotency-Key returns the existing Sandbox.
