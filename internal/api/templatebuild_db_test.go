@@ -227,7 +227,7 @@ func TestBuildWithoutBaseSendsDockerfileUnchanged(t *testing.T) {
 func TestBuildRejectsSecretMappingMismatch(t *testing.T) {
 	a := newBuildAPI(t)
 	snap := a.createTemplateFor(t)
-	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusOK)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusCreated)
 	withSecret := "FROM scratch\nRUN --mount=type=secret,id=token cat /run/secrets/token\n"
 	tests := []struct {
 		name  string
@@ -256,8 +256,8 @@ func TestBuildRejectsSecretMappingMismatch(t *testing.T) {
 func TestBuildSendsReferencedSecretsAndAuditsNames(t *testing.T) {
 	a := newBuildAPI(t)
 	snap := a.createTemplateFor(t)
-	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusOK)
-	a.do(http.MethodPut, "/secrets/npm-token", map[string]string{"value": "npm-val"}).want(t, http.StatusOK)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusCreated)
+	a.do(http.MethodPut, "/secrets/npm-token", map[string]string{"value": "npm-val"}).want(t, http.StatusCreated)
 	dockerfile := "FROM scratch\nRUN --mount=type=secret,id=token --mount=type=secret,target=/root/.npmrc,id=npm cat /run/secrets/token\n"
 	version := want[templateVersionDTO](t, a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{
 		"build": map[string]any{
