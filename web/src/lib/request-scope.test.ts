@@ -11,6 +11,7 @@ describe('isAllowedConsoleUrl', () => {
     expect(isAllowedConsoleUrl(`${origin}/sandboxes?x=1`, scope)).toBe(true)
     expect(isAllowedConsoleUrl(`${origin}/sandboxes/abc/execs?exec=1`, scope)).toBe(true)
     expect(isAllowedConsoleUrl(`${origin}/login?return=%2Fsandboxes`, scope)).toBe(true)
+    expect(isAllowedConsoleUrl(`${origin}/templates/abc`, scope)).toBe(true)
     expect(isAllowedConsoleUrl(`${origin}/admin/users`, scope)).toBe(true)
     expect(isAllowedConsoleUrl(`${origin}/api/v1/sandboxes`, scope)).toBe(true)
     expect(isAllowedConsoleUrl(`${origin}/assets/index-abc.js`, scope)).toBe(true)

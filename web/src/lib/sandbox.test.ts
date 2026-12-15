@@ -12,7 +12,7 @@ function sandbox(state: SandboxState): Sandbox {
     state,
     cause: null,
     node_id: null,
-    snapshot: 'ref',
+    template: 'ref',
     cpu: 1,
     memory: 1024,
     idle_stop: 900,

@@ -235,18 +235,18 @@ func (q *Queries) CancelSandboxExecs(ctx context.Context, sandboxID uuid.UUID) (
 	return result.RowsAffected(), nil
 }
 
-const cancelSnapshotVersion = `-- name: CancelSnapshotVersion :one
-UPDATE snapshot_versions SET state = 'cancelled'
+const cancelTemplateVersion = `-- name: CancelTemplateVersion :one
+UPDATE template_versions SET state = 'cancelled'
 WHERE id = $1 AND state = 'building'
-RETURNING id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
+RETURNING id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
 `
 
-func (q *Queries) CancelSnapshotVersion(ctx context.Context, id uuid.UUID) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, cancelSnapshotVersion, id)
-	var i SnapshotVersion
+func (q *Queries) CancelTemplateVersion(ctx context.Context, id uuid.UUID) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, cancelTemplateVersion, id)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -284,13 +284,13 @@ func (q *Queries) ClearDeletedVolumeHead(ctx context.Context, headGenerationID *
 	return err
 }
 
-const clearSnapshotCurrent = `-- name: ClearSnapshotCurrent :exec
-UPDATE snapshots SET current_version_id = NULL
+const clearTemplateCurrent = `-- name: ClearTemplateCurrent :exec
+UPDATE templates SET current_version_id = NULL
 WHERE id = $1 AND deleted_at IS NOT NULL
 `
 
-func (q *Queries) ClearSnapshotCurrent(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, clearSnapshotCurrent, id)
+func (q *Queries) ClearTemplateCurrent(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearTemplateCurrent, id)
 	return err
 }
 
@@ -396,15 +396,15 @@ func (q *Queries) CountActiveSandboxResources(ctx context.Context, ownerID uuid.
 	return i, err
 }
 
-const countBuildingSnapshotImports = `-- name: CountBuildingSnapshotImports :one
-SELECT count(*)::bigint FROM snapshot_versions
-WHERE snapshot_id = $1 AND state = 'building' AND source = 'import' AND deleted_at IS NULL
+const countBuildingTemplateImports = `-- name: CountBuildingTemplateImports :one
+SELECT count(*)::bigint FROM template_versions
+WHERE template_id = $1 AND state = 'building' AND source = 'import' AND deleted_at IS NULL
 `
 
 // An import has no digest until it is ready, so it may be copying any one
 // (#251).
-func (q *Queries) CountBuildingSnapshotImports(ctx context.Context, snapshotID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countBuildingSnapshotImports, snapshotID)
+func (q *Queries) CountBuildingTemplateImports(ctx context.Context, templateID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countBuildingTemplateImports, templateID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -461,17 +461,17 @@ func (q *Queries) CountSandboxBindings(ctx context.Context, sandboxID uuid.UUID)
 	return column_1, err
 }
 
-const countSandboxSnapshotReferences = `-- name: CountSandboxSnapshotReferences :one
+const countSandboxTemplateReferences = `-- name: CountSandboxTemplateReferences :one
 SELECT count(*)::bigint FROM sandboxes
 WHERE state <> 'deleted' AND (kind = 'user' OR state <> 'stopped')
-  AND right(snapshot_digest, length($1::text)) = $1::text
+  AND right(template_digest, length($1::text)) = $1::text
 `
 
 // The suffix is "<repo>@<digest>"; matching the suffix avoids caring which
 // registry address a Sandbox was created against.
 // A build Sandbox pins its base until its build is done (#251).
-func (q *Queries) CountSandboxSnapshotReferences(ctx context.Context, ref string) (int64, error) {
-	row := q.db.QueryRow(ctx, countSandboxSnapshotReferences, ref)
+func (q *Queries) CountSandboxTemplateReferences(ctx context.Context, ref string) (int64, error) {
+	row := q.db.QueryRow(ctx, countSandboxTemplateReferences, ref)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -510,32 +510,32 @@ func (q *Queries) CountServices(ctx context.Context, ownerID uuid.UUID) (int64, 
 	return column_1, err
 }
 
-const countSnapshotVersionDigestReferences = `-- name: CountSnapshotVersionDigestReferences :one
-SELECT count(*)::bigint FROM snapshot_versions
-WHERE snapshot_id = $1 AND digest = $2 AND id <> $3 AND deleted_at IS NULL
+const countTemplateVersionDigestReferences = `-- name: CountTemplateVersionDigestReferences :one
+SELECT count(*)::bigint FROM template_versions
+WHERE template_id = $1 AND digest = $2 AND id <> $3 AND deleted_at IS NULL
 `
 
-type CountSnapshotVersionDigestReferencesParams struct {
-	SnapshotID uuid.UUID
+type CountTemplateVersionDigestReferencesParams struct {
+	TemplateID uuid.UUID
 	Digest     *string
 	ID         uuid.UUID
 }
 
-// Snapshot digests are unique content too; deleting a version must not remove
-// a manifest another version of the same Snapshot still uses.
-func (q *Queries) CountSnapshotVersionDigestReferences(ctx context.Context, arg CountSnapshotVersionDigestReferencesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSnapshotVersionDigestReferences, arg.SnapshotID, arg.Digest, arg.ID)
+// Template digests are unique content too; deleting a version must not remove
+// a manifest another version of the same Template still uses.
+func (q *Queries) CountTemplateVersionDigestReferences(ctx context.Context, arg CountTemplateVersionDigestReferencesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTemplateVersionDigestReferences, arg.TemplateID, arg.Digest, arg.ID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
-const countSnapshotVersions = `-- name: CountSnapshotVersions :one
-SELECT count(*)::bigint FROM snapshot_versions WHERE snapshot_id = $1
+const countTemplateVersions = `-- name: CountTemplateVersions :one
+SELECT count(*)::bigint FROM template_versions WHERE template_id = $1
 `
 
-func (q *Queries) CountSnapshotVersions(ctx context.Context, snapshotID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countSnapshotVersions, snapshotID)
+func (q *Queries) CountTemplateVersions(ctx context.Context, templateID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countTemplateVersions, templateID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -605,23 +605,23 @@ func (q *Queries) CreateAllocation(ctx context.Context, arg CreateAllocationPara
 
 const createBuildSandbox = `-- name: CreateBuildSandbox :one
 INSERT INTO sandboxes (
-    id, owner_id, kind, name, labels, desired_state, state, snapshot_digest,
+    id, owner_id, kind, name, labels, desired_state, state, template_digest,
     cpu, memory, gpu_count, idle_stop_seconds, generation, secret_env_ct
 ) VALUES ($1, $2, 'build', $3, '{}', 'running', 'pending', $4, $5, $6, 0, 0, 1, $7)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type CreateBuildSandboxParams struct {
 	ID             uuid.UUID
 	OwnerID        uuid.UUID
 	Name           string
-	SnapshotDigest string
+	TemplateDigest string
 	Cpu            float64
 	Memory         int64
 	SecretEnvCt    []byte
 }
 
-// CreateBuildSandbox is the internal row that carries a Snapshot build's
+// CreateBuildSandbox is the internal row that carries a Template build's
 // Allocation and Exec (schema.md). It has no Volume and no
 // Runtime; secret_env_ct holds the build's Secret snapshot.
 func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandboxParams) (Sandbox, error) {
@@ -629,7 +629,7 @@ func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandbox
 		arg.ID,
 		arg.OwnerID,
 		arg.Name,
-		arg.SnapshotDigest,
+		arg.TemplateDigest,
 		arg.Cpu,
 		arg.Memory,
 		arg.SecretEnvCt,
@@ -644,7 +644,7 @@ func (q *Queries) CreateBuildSandbox(ctx context.Context, arg CreateBuildSandbox
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -1013,11 +1013,11 @@ func (q *Queries) CreateOIDCUser(ctx context.Context, arg CreateOIDCUserParams) 
 const createSandbox = `-- name: CreateSandbox :one
 
 INSERT INTO sandboxes (
-    id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
+    id, owner_id, name, labels, runtime, desired_state, state, template_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
     idempotency_key, secret_env_ct, egress_mode, egress_allow, disk
 ) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type CreateSandboxParams struct {
@@ -1026,7 +1026,7 @@ type CreateSandboxParams struct {
 	Name            string
 	Labels          json.RawMessage
 	Runtime         string
-	SnapshotDigest  string
+	TemplateDigest  string
 	Cpu             float64
 	Memory          int64
 	GpuCount        int32
@@ -1047,7 +1047,7 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		arg.Name,
 		arg.Labels,
 		arg.Runtime,
-		arg.SnapshotDigest,
+		arg.TemplateDigest,
 		arg.Cpu,
 		arg.Memory,
 		arg.GpuCount,
@@ -1069,7 +1069,7 @@ func (q *Queries) CreateSandbox(ctx context.Context, arg CreateSandboxParams) (S
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -1205,18 +1205,19 @@ func (q *Queries) CreateServiceEndpoint(ctx context.Context, arg CreateServiceEn
 	return i, err
 }
 
-const createSnapshot = `-- name: CreateSnapshot :one
+const createTemplate = `-- name: CreateTemplate :one
 
 
-INSERT INTO snapshots (id, owner_id, name, idempotency_key)
-VALUES ($1, $2, $3, $4)
-RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key
+INSERT INTO templates (id, owner_id, name, description, idempotency_key)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description
 `
 
-type CreateSnapshotParams struct {
+type CreateTemplateParams struct {
 	ID             uuid.UUID
 	OwnerID        *uuid.UUID
 	Name           string
+	Description    string
 	IdempotencyKey *string
 }
 
@@ -1225,15 +1226,16 @@ type CreateSnapshotParams struct {
 // Only objects and manifests of a Generation mounted by a Sandbox allocated
 // to this Node may be signed for GET. CAS keys are owner-scoped, so the
 // caller needs the owner.
-// M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
-func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, createSnapshot,
+// M4 ticket #88: Templates and TemplateVersions (schema.md).
+func (q *Queries) CreateTemplate(ctx context.Context, arg CreateTemplateParams) (Template, error) {
+	row := q.db.QueryRow(ctx, createTemplate,
 		arg.ID,
 		arg.OwnerID,
 		arg.Name,
+		arg.Description,
 		arg.IdempotencyKey,
 	)
-	var i Snapshot
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -1242,13 +1244,14 @@ func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) 
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const createSnapshotVersion = `-- name: CreateSnapshotVersion :one
-INSERT INTO snapshot_versions (
-    id, snapshot_id, digest, state, cause, source,
+const createTemplateVersion = `-- name: CreateTemplateVersion :one
+INSERT INTO template_versions (
+    id, template_id, digest, state, cause, source,
     build_sandbox_id, build_exec_id, provenance, idempotency_key, request
 ) VALUES (
     $1, $2, $3, $4,
@@ -1256,12 +1259,12 @@ INSERT INTO snapshot_versions (
     $8, $9, $10,
     $11
 )
-RETURNING id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
+RETURNING id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
 `
 
-type CreateSnapshotVersionParams struct {
+type CreateTemplateVersionParams struct {
 	ID             uuid.UUID
-	SnapshotID     uuid.UUID
+	TemplateID     uuid.UUID
 	Digest         *string
 	State          string
 	Cause          *string
@@ -1273,10 +1276,10 @@ type CreateSnapshotVersionParams struct {
 	Request        json.RawMessage
 }
 
-func (q *Queries) CreateSnapshotVersion(ctx context.Context, arg CreateSnapshotVersionParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, createSnapshotVersion,
+func (q *Queries) CreateTemplateVersion(ctx context.Context, arg CreateTemplateVersionParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, createTemplateVersion,
 		arg.ID,
-		arg.SnapshotID,
+		arg.TemplateID,
 		arg.Digest,
 		arg.State,
 		arg.Cause,
@@ -1287,10 +1290,10 @@ func (q *Queries) CreateSnapshotVersion(ctx context.Context, arg CreateSnapshotV
 		arg.IdempotencyKey,
 		arg.Request,
 	)
-	var i SnapshotVersion
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -1463,13 +1466,13 @@ func (q *Queries) DeleteCASObject(ctx context.Context, arg DeleteCASObjectParams
 	return err
 }
 
-const deleteDeletedSnapshot = `-- name: DeleteDeletedSnapshot :exec
-DELETE FROM snapshots
+const deleteDeletedTemplate = `-- name: DeleteDeletedTemplate :exec
+DELETE FROM templates
 WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL
 `
 
-func (q *Queries) DeleteDeletedSnapshot(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteDeletedSnapshot, id)
+func (q *Queries) DeleteDeletedTemplate(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDeletedTemplate, id)
 	return err
 }
 
@@ -1560,7 +1563,7 @@ UPDATE sandboxes
 SET desired_state = 'deleted', state = 'deleting', deleted_at = now(),
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state <> 'deleted'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -1575,7 +1578,7 @@ func (q *Queries) DeleteSandbox(ctx context.Context, id uuid.UUID) (Sandbox, err
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -1715,20 +1718,20 @@ func (q *Queries) DeleteSessionsBySid(ctx context.Context, sid *string) ([]Delet
 	return items, nil
 }
 
-const deleteSnapshot = `-- name: DeleteSnapshot :one
-UPDATE snapshots SET deleted_at = now()
+const deleteTemplate = `-- name: DeleteTemplate :one
+UPDATE templates SET deleted_at = now()
 WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL
-RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key
+RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description
 `
 
-type DeleteSnapshotParams struct {
+type DeleteTemplateParams struct {
 	ID      uuid.UUID
 	OwnerID *uuid.UUID
 }
 
-func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, deleteSnapshot, arg.ID, arg.OwnerID)
-	var i Snapshot
+func (q *Queries) DeleteTemplate(ctx context.Context, arg DeleteTemplateParams) (Template, error) {
+	row := q.db.QueryRow(ctx, deleteTemplate, arg.ID, arg.OwnerID)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -1737,21 +1740,22 @@ func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) 
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const deleteSnapshotVersion = `-- name: DeleteSnapshotVersion :exec
-DELETE FROM snapshot_versions WHERE id = $1 AND snapshot_id = $2
+const deleteTemplateVersion = `-- name: DeleteTemplateVersion :exec
+DELETE FROM template_versions WHERE id = $1 AND template_id = $2
 `
 
-type DeleteSnapshotVersionParams struct {
+type DeleteTemplateVersionParams struct {
 	ID         uuid.UUID
-	SnapshotID uuid.UUID
+	TemplateID uuid.UUID
 }
 
-func (q *Queries) DeleteSnapshotVersion(ctx context.Context, arg DeleteSnapshotVersionParams) error {
-	_, err := q.db.Exec(ctx, deleteSnapshotVersion, arg.ID, arg.SnapshotID)
+func (q *Queries) DeleteTemplateVersion(ctx context.Context, arg DeleteTemplateVersionParams) error {
+	_, err := q.db.Exec(ctx, deleteTemplateVersion, arg.ID, arg.TemplateID)
 	return err
 }
 
@@ -1821,20 +1825,20 @@ func (q *Queries) EndAdmissionRequest(ctx context.Context, arg EndAdmissionReque
 	return result.RowsAffected(), nil
 }
 
-const failBuildingSnapshotImports = `-- name: FailBuildingSnapshotImports :exec
-UPDATE snapshot_versions SET state = 'failed', cause = 'import_failed'
+const failBuildingTemplateImports = `-- name: FailBuildingTemplateImports :exec
+UPDATE template_versions SET state = 'failed', cause = 'import_failed'
 WHERE state = 'building' AND source = 'import'
 `
 
 // An import runs in the Control Plane process, so a restart leaves only a
 // building row behind; mark it failed rather than letting it hang.
-func (q *Queries) FailBuildingSnapshotImports(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, failBuildingSnapshotImports)
+func (q *Queries) FailBuildingTemplateImports(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, failBuildingTemplateImports)
 	return err
 }
 
 const failBuildsOnNodeLost = `-- name: FailBuildsOnNodeLost :execrows
-UPDATE snapshot_versions
+UPDATE template_versions
 SET state = 'failed', cause = 'node_lost'
 WHERE state = 'building'
   AND build_sandbox_id IN (SELECT id FROM sandboxes WHERE node_id = $1)
@@ -2393,14 +2397,14 @@ func (q *Queries) GetNodeByName(ctx context.Context, name string) (Node, error) 
 	return i, err
 }
 
-const getPlatformSnapshotByName = `-- name: GetPlatformSnapshotByName :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
+const getPlatformTemplateByName = `-- name: GetPlatformTemplateByName :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates
 WHERE owner_id IS NULL AND name = $1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetPlatformSnapshotByName(ctx context.Context, name string) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, getPlatformSnapshotByName, name)
-	var i Snapshot
+func (q *Queries) GetPlatformTemplateByName(ctx context.Context, name string) (Template, error) {
+	row := q.db.QueryRow(ctx, getPlatformTemplateByName, name)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -2409,12 +2413,13 @@ func (q *Queries) GetPlatformSnapshotByName(ctx context.Context, name string) (S
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
 const getSandbox = `-- name: GetSandbox :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND kind = 'user' AND state <> 'deleted'
 `
 
 func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -2429,7 +2434,7 @@ func (q *Queries) GetSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error)
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -2477,7 +2482,7 @@ func (q *Queries) GetSandboxBinding(ctx context.Context, arg GetSandboxBindingPa
 }
 
 const getSandboxByIdempotencyKey = `-- name: GetSandboxByIdempotencyKey :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE owner_id = $1 AND kind = 'user' AND idempotency_key = $2 AND state <> 'deleted'
 `
 
@@ -2498,7 +2503,7 @@ func (q *Queries) GetSandboxByIdempotencyKey(ctx context.Context, arg GetSandbox
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -2530,7 +2535,7 @@ func (q *Queries) GetSandboxByIdempotencyKey(ctx context.Context, arg GetSandbox
 }
 
 const getSandboxIncludingDeleted = `-- name: GetSandboxIncludingDeleted :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1
 `
 
 // GetSandboxIncludingDeleted does not filter kind: a build Exec's log is
@@ -2547,7 +2552,7 @@ func (q *Queries) GetSandboxIncludingDeleted(ctx context.Context, id uuid.UUID) 
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -2669,13 +2674,13 @@ func (q *Queries) GetServiceEndpoint(ctx context.Context, arg GetServiceEndpoint
 	return i, err
 }
 
-const getSnapshot = `-- name: GetSnapshot :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots WHERE id = $1 AND deleted_at IS NULL
+const getTemplate = `-- name: GetTemplate :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates WHERE id = $1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetSnapshot(ctx context.Context, id uuid.UUID) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, getSnapshot, id)
-	var i Snapshot
+func (q *Queries) GetTemplate(ctx context.Context, id uuid.UUID) (Template, error) {
+	row := q.db.QueryRow(ctx, getTemplate, id)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -2684,23 +2689,24 @@ func (q *Queries) GetSnapshot(ctx context.Context, id uuid.UUID) (Snapshot, erro
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const getSnapshotByIdempotencyKey = `-- name: GetSnapshotByIdempotencyKey :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
+const getTemplateByIdempotencyKey = `-- name: GetTemplateByIdempotencyKey :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates
 WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
 `
 
-type GetSnapshotByIdempotencyKeyParams struct {
+type GetTemplateByIdempotencyKeyParams struct {
 	OwnerID        *uuid.UUID
 	IdempotencyKey *string
 }
 
-func (q *Queries) GetSnapshotByIdempotencyKey(ctx context.Context, arg GetSnapshotByIdempotencyKeyParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, getSnapshotByIdempotencyKey, arg.OwnerID, arg.IdempotencyKey)
-	var i Snapshot
+func (q *Queries) GetTemplateByIdempotencyKey(ctx context.Context, arg GetTemplateByIdempotencyKeyParams) (Template, error) {
+	row := q.db.QueryRow(ctx, getTemplateByIdempotencyKey, arg.OwnerID, arg.IdempotencyKey)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -2709,23 +2715,24 @@ func (q *Queries) GetSnapshotByIdempotencyKey(ctx context.Context, arg GetSnapsh
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const getSnapshotByName = `-- name: GetSnapshotByName :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
+const getTemplateByName = `-- name: GetTemplateByName :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates
 WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL
 `
 
-type GetSnapshotByNameParams struct {
+type GetTemplateByNameParams struct {
 	OwnerID *uuid.UUID
 	Name    string
 }
 
-func (q *Queries) GetSnapshotByName(ctx context.Context, arg GetSnapshotByNameParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, getSnapshotByName, arg.OwnerID, arg.Name)
-	var i Snapshot
+func (q *Queries) GetTemplateByName(ctx context.Context, arg GetTemplateByNameParams) (Template, error) {
+	row := q.db.QueryRow(ctx, getTemplateByName, arg.OwnerID, arg.Name)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -2734,19 +2741,20 @@ func (q *Queries) GetSnapshotByName(ctx context.Context, arg GetSnapshotByNamePa
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const getSnapshotIncludingDeleted = `-- name: GetSnapshotIncludingDeleted :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots WHERE id = $1
+const getTemplateIncludingDeleted = `-- name: GetTemplateIncludingDeleted :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates WHERE id = $1
 `
 
-// GetSnapshotIncludingDeleted serves a build or import still running under a
-// tombstoned Snapshot: the version finishes, only the pointer stays put.
-func (q *Queries) GetSnapshotIncludingDeleted(ctx context.Context, id uuid.UUID) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, getSnapshotIncludingDeleted, id)
-	var i Snapshot
+// GetTemplateIncludingDeleted serves a build or import still running under a
+// tombstoned Template: the version finishes, only the pointer stays put.
+func (q *Queries) GetTemplateIncludingDeleted(ctx context.Context, id uuid.UUID) (Template, error) {
+	row := q.db.QueryRow(ctx, getTemplateIncludingDeleted, id)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -2755,25 +2763,26 @@ func (q *Queries) GetSnapshotIncludingDeleted(ctx context.Context, id uuid.UUID)
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
 
-const getSnapshotVersion = `-- name: GetSnapshotVersion :one
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions WHERE id = $1 AND snapshot_id = $2 AND deleted_at IS NULL
+const getTemplateVersion = `-- name: GetTemplateVersion :one
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions WHERE id = $1 AND template_id = $2 AND deleted_at IS NULL
 `
 
-type GetSnapshotVersionParams struct {
+type GetTemplateVersionParams struct {
 	ID         uuid.UUID
-	SnapshotID uuid.UUID
+	TemplateID uuid.UUID
 }
 
-func (q *Queries) GetSnapshotVersion(ctx context.Context, arg GetSnapshotVersionParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, getSnapshotVersion, arg.ID, arg.SnapshotID)
-	var i SnapshotVersion
+func (q *Queries) GetTemplateVersion(ctx context.Context, arg GetTemplateVersionParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, getTemplateVersion, arg.ID, arg.TemplateID)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -2789,16 +2798,16 @@ func (q *Queries) GetSnapshotVersion(ctx context.Context, arg GetSnapshotVersion
 	return i, err
 }
 
-const getSnapshotVersionByID = `-- name: GetSnapshotVersionByID :one
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions WHERE id = $1 AND deleted_at IS NULL
+const getTemplateVersionByID = `-- name: GetTemplateVersionByID :one
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions WHERE id = $1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetSnapshotVersionByID(ctx context.Context, id uuid.UUID) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, getSnapshotVersionByID, id)
-	var i SnapshotVersion
+func (q *Queries) GetTemplateVersionByID(ctx context.Context, id uuid.UUID) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, getTemplateVersionByID, id)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -2814,22 +2823,22 @@ func (q *Queries) GetSnapshotVersionByID(ctx context.Context, id uuid.UUID) (Sna
 	return i, err
 }
 
-const getSnapshotVersionByIdempotencyKey = `-- name: GetSnapshotVersionByIdempotencyKey :one
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions
-WHERE snapshot_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
+const getTemplateVersionByIdempotencyKey = `-- name: GetTemplateVersionByIdempotencyKey :one
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions
+WHERE template_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL
 `
 
-type GetSnapshotVersionByIdempotencyKeyParams struct {
-	SnapshotID     uuid.UUID
+type GetTemplateVersionByIdempotencyKeyParams struct {
+	TemplateID     uuid.UUID
 	IdempotencyKey *string
 }
 
-func (q *Queries) GetSnapshotVersionByIdempotencyKey(ctx context.Context, arg GetSnapshotVersionByIdempotencyKeyParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, getSnapshotVersionByIdempotencyKey, arg.SnapshotID, arg.IdempotencyKey)
-	var i SnapshotVersion
+func (q *Queries) GetTemplateVersionByIdempotencyKey(ctx context.Context, arg GetTemplateVersionByIdempotencyKeyParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, getTemplateVersionByIdempotencyKey, arg.TemplateID, arg.IdempotencyKey)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -3397,13 +3406,13 @@ func (q *Queries) ListAudit(ctx context.Context, arg ListAuditParams) ([]ListAud
 }
 
 const listBuildRuns = `-- name: ListBuildRuns :many
-SELECT v.id, v.snapshot_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target,
+SELECT v.id, v.template_id, v.digest, v.state, v.cause, v.source, v.build_sandbox_id, v.build_exec_id, v.provenance, v.idempotency_key, v.created_at, v.request, v.deleted_at, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.template_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target,
        e.id AS exec_id, e.accepted_at AS exec_accepted_at,
        e.started_at AS exec_started_at, e.deadline_at AS exec_deadline_at,
        e.cancel_requested_at AS exec_cancel_requested_at,
        e.finished_at AS exec_finished_at, e.timeout_seconds AS exec_timeout_seconds,
        e.generation AS exec_generation
-FROM snapshot_versions v
+FROM template_versions v
 JOIN sandboxes s ON s.id = v.build_sandbox_id
 JOIN execs e ON e.id = v.build_exec_id
 WHERE v.source = 'build' AND s.kind = 'build'
@@ -3414,7 +3423,7 @@ ORDER BY v.id
 `
 
 type ListBuildRunsRow struct {
-	SnapshotVersion       SnapshotVersion
+	TemplateVersion       TemplateVersion
 	Sandbox               Sandbox
 	ExecID                uuid.UUID
 	ExecAcceptedAt        pgtype.Timestamptz
@@ -3439,19 +3448,19 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 	for rows.Next() {
 		var i ListBuildRunsRow
 		if err := rows.Scan(
-			&i.SnapshotVersion.ID,
-			&i.SnapshotVersion.SnapshotID,
-			&i.SnapshotVersion.Digest,
-			&i.SnapshotVersion.State,
-			&i.SnapshotVersion.Cause,
-			&i.SnapshotVersion.Source,
-			&i.SnapshotVersion.BuildSandboxID,
-			&i.SnapshotVersion.BuildExecID,
-			&i.SnapshotVersion.Provenance,
-			&i.SnapshotVersion.IdempotencyKey,
-			&i.SnapshotVersion.CreatedAt,
-			&i.SnapshotVersion.Request,
-			&i.SnapshotVersion.DeletedAt,
+			&i.TemplateVersion.ID,
+			&i.TemplateVersion.TemplateID,
+			&i.TemplateVersion.Digest,
+			&i.TemplateVersion.State,
+			&i.TemplateVersion.Cause,
+			&i.TemplateVersion.Source,
+			&i.TemplateVersion.BuildSandboxID,
+			&i.TemplateVersion.BuildExecID,
+			&i.TemplateVersion.Provenance,
+			&i.TemplateVersion.IdempotencyKey,
+			&i.TemplateVersion.CreatedAt,
+			&i.TemplateVersion.Request,
+			&i.TemplateVersion.DeletedAt,
 			&i.Sandbox.ID,
 			&i.Sandbox.OwnerID,
 			&i.Sandbox.Name,
@@ -3460,7 +3469,7 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 			&i.Sandbox.State,
 			&i.Sandbox.Cause,
 			&i.Sandbox.NodeID,
-			&i.Sandbox.SnapshotDigest,
+			&i.Sandbox.TemplateDigest,
 			&i.Sandbox.Cpu,
 			&i.Sandbox.Memory,
 			&i.Sandbox.GpuCount,
@@ -3506,8 +3515,8 @@ func (q *Queries) ListBuildRuns(ctx context.Context) ([]ListBuildRunsRow, error)
 	return items, nil
 }
 
-const listDeletedSnapshotVersions = `-- name: ListDeletedSnapshotVersions :many
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions
+const listDeletedTemplateVersions = `-- name: ListDeletedTemplateVersions :many
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions
 WHERE deleted_at IS NOT NULL AND state <> 'building'
 ORDER BY deleted_at
 LIMIT $1
@@ -3515,18 +3524,18 @@ LIMIT $1
 
 // A building version still belongs to its build or import; the sweep takes
 // it once terminal.
-func (q *Queries) ListDeletedSnapshotVersions(ctx context.Context, limit int32) ([]SnapshotVersion, error) {
-	rows, err := q.db.Query(ctx, listDeletedSnapshotVersions, limit)
+func (q *Queries) ListDeletedTemplateVersions(ctx context.Context, limit int32) ([]TemplateVersion, error) {
+	rows, err := q.db.Query(ctx, listDeletedTemplateVersions, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SnapshotVersion{}
+	items := []TemplateVersion{}
 	for rows.Next() {
-		var i SnapshotVersion
+		var i TemplateVersion
 		if err := rows.Scan(
 			&i.ID,
-			&i.SnapshotID,
+			&i.TemplateID,
 			&i.Digest,
 			&i.State,
 			&i.Cause,
@@ -3549,24 +3558,24 @@ func (q *Queries) ListDeletedSnapshotVersions(ctx context.Context, limit int32) 
 	return items, nil
 }
 
-const listDeletedSnapshots = `-- name: ListDeletedSnapshots :many
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
+const listDeletedTemplates = `-- name: ListDeletedTemplates :many
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates
 WHERE deleted_at IS NOT NULL
 ORDER BY deleted_at
 LIMIT $1
 `
 
-// Tombstoned Snapshots drop each version once the last Sandbox reference is
+// Tombstoned Templates drop each version once the last Sandbox reference is
 // gone (registry manifest first), then the row.
-func (q *Queries) ListDeletedSnapshots(ctx context.Context, limit int32) ([]Snapshot, error) {
-	rows, err := q.db.Query(ctx, listDeletedSnapshots, limit)
+func (q *Queries) ListDeletedTemplates(ctx context.Context, limit int32) ([]Template, error) {
+	rows, err := q.db.Query(ctx, listDeletedTemplates, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Snapshot{}
+	items := []Template{}
 	for rows.Next() {
-		var i Snapshot
+		var i Template
 		if err := rows.Scan(
 			&i.ID,
 			&i.OwnerID,
@@ -3575,6 +3584,7 @@ func (q *Queries) ListDeletedSnapshots(ctx context.Context, limit int32) ([]Snap
 			&i.DeletedAt,
 			&i.CreatedAt,
 			&i.IdempotencyKey,
+			&i.Description,
 		); err != nil {
 			return nil, err
 		}
@@ -3772,7 +3782,7 @@ func (q *Queries) ListGarbageGenerations(ctx context.Context, limit int32) ([]Ge
 }
 
 const listIdleSandboxes = `-- name: ListIdleSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE kind = 'user' AND state = 'ready' AND desired_state = 'running' AND idle_stop_seconds > 0
 ORDER BY id
 `
@@ -3797,7 +3807,7 @@ func (q *Queries) ListIdleSandboxes(ctx context.Context) ([]Sandbox, error) {
 			&i.State,
 			&i.Cause,
 			&i.NodeID,
-			&i.SnapshotDigest,
+			&i.TemplateDigest,
 			&i.Cpu,
 			&i.Memory,
 			&i.GpuCount,
@@ -4074,7 +4084,7 @@ func (q *Queries) ListNodes(ctx context.Context, arg ListNodesParams) ([]Node, e
 }
 
 const listOpenAdmissionRequests = `-- name: ListOpenAdmissionRequests :many
-SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.snapshot_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target
+SELECT a.id, a.sandbox_id, a.priority, a.enqueued_at, a.deadline_at, a.ended_at, a.outcome, s.id, s.owner_id, s.name, s.labels, s.desired_state, s.state, s.cause, s.node_id, s.template_digest, s.cpu, s.memory, s.gpu_count, s.idle_stop_seconds, s.last_activity_at, s.secret_env_ct, s.generation, s.idempotency_key, s.created_at, s.updated_at, s.deleted_at, s.gpu_model, s.conditions, s.kind, s.runtime, s.egress_mode, s.egress_allow, s.address, s.head_generation_id, s.commit_requested, s.commit_done, s.commit_idempotency_key, s.stage, s.reason, s.disk, s.link_target
 FROM admission_requests a
 JOIN sandboxes s ON s.id = a.sandbox_id
 WHERE a.ended_at IS NULL
@@ -4113,7 +4123,7 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 			&i.Sandbox.State,
 			&i.Sandbox.Cause,
 			&i.Sandbox.NodeID,
-			&i.Sandbox.SnapshotDigest,
+			&i.Sandbox.TemplateDigest,
 			&i.Sandbox.Cpu,
 			&i.Sandbox.Memory,
 			&i.Sandbox.GpuCount,
@@ -4153,7 +4163,7 @@ func (q *Queries) ListOpenAdmissionRequests(ctx context.Context) ([]ListOpenAdmi
 
 const listReconcilableSandboxes = `-- name: ListReconcilableSandboxes :many
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE kind = 'user'
   AND (state IN ('pending', 'provisioning', 'ready', 'stopping', 'deleting')
        -- A failed Sandbox can still hold a Runtime; the stop
@@ -4184,7 +4194,7 @@ func (q *Queries) ListReconcilableSandboxes(ctx context.Context) ([]Sandbox, err
 			&i.State,
 			&i.Cause,
 			&i.NodeID,
-			&i.SnapshotDigest,
+			&i.TemplateDigest,
 			&i.Cpu,
 			&i.Memory,
 			&i.GpuCount,
@@ -4452,7 +4462,7 @@ func (q *Queries) ListSandboxVolumes(ctx context.Context, sandboxID uuid.UUID) (
 }
 
 const listSandboxes = `-- name: ListSandboxes :many
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes
 WHERE owner_id = $1
   AND kind = 'user'
   AND state <> 'deleted'
@@ -4505,7 +4515,7 @@ func (q *Queries) ListSandboxes(ctx context.Context, arg ListSandboxesParams) ([
 			&i.State,
 			&i.Cause,
 			&i.NodeID,
-			&i.SnapshotDigest,
+			&i.TemplateDigest,
 			&i.Cpu,
 			&i.Memory,
 			&i.GpuCount,
@@ -4782,147 +4792,6 @@ func (q *Queries) ListServices(ctx context.Context, arg ListServicesParams) ([]S
 	return items, nil
 }
 
-const listSnapshotVersions = `-- name: ListSnapshotVersions :many
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions
-WHERE snapshot_id = $1 AND deleted_at IS NULL
-  AND ($2::uuid IS NULL OR id > $2)
-ORDER BY id
-LIMIT $3
-`
-
-type ListSnapshotVersionsParams struct {
-	SnapshotID uuid.UUID
-	After      *uuid.UUID
-	Limit      int32
-}
-
-func (q *Queries) ListSnapshotVersions(ctx context.Context, arg ListSnapshotVersionsParams) ([]SnapshotVersion, error) {
-	rows, err := q.db.Query(ctx, listSnapshotVersions, arg.SnapshotID, arg.After, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SnapshotVersion{}
-	for rows.Next() {
-		var i SnapshotVersion
-		if err := rows.Scan(
-			&i.ID,
-			&i.SnapshotID,
-			&i.Digest,
-			&i.State,
-			&i.Cause,
-			&i.Source,
-			&i.BuildSandboxID,
-			&i.BuildExecID,
-			&i.Provenance,
-			&i.IdempotencyKey,
-			&i.CreatedAt,
-			&i.Request,
-			&i.DeletedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSnapshotVersionsForCleanup = `-- name: ListSnapshotVersionsForCleanup :many
-SELECT id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM snapshot_versions
-WHERE snapshot_id = $1
-  AND state <> 'building'
-ORDER BY id
-LIMIT $2
-`
-
-type ListSnapshotVersionsForCleanupParams struct {
-	SnapshotID uuid.UUID
-	Limit      int32
-}
-
-// A Snapshot deleted mid-build must keep its building version: the build row
-// still owns the Sandbox and Exec that release its allocation. Only terminal
-// versions are tombstone garbage.
-func (q *Queries) ListSnapshotVersionsForCleanup(ctx context.Context, arg ListSnapshotVersionsForCleanupParams) ([]SnapshotVersion, error) {
-	rows, err := q.db.Query(ctx, listSnapshotVersionsForCleanup, arg.SnapshotID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SnapshotVersion{}
-	for rows.Next() {
-		var i SnapshotVersion
-		if err := rows.Scan(
-			&i.ID,
-			&i.SnapshotID,
-			&i.Digest,
-			&i.State,
-			&i.Cause,
-			&i.Source,
-			&i.BuildSandboxID,
-			&i.BuildExecID,
-			&i.Provenance,
-			&i.IdempotencyKey,
-			&i.CreatedAt,
-			&i.Request,
-			&i.DeletedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSnapshots = `-- name: ListSnapshots :many
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots
-WHERE deleted_at IS NULL
-  AND (owner_id = $1 OR owner_id IS NULL)
-  AND ($2::uuid IS NULL OR id > $2)
-ORDER BY id
-LIMIT $3
-`
-
-type ListSnapshotsParams struct {
-	OwnerID *uuid.UUID
-	After   *uuid.UUID
-	Limit   int32
-}
-
-func (q *Queries) ListSnapshots(ctx context.Context, arg ListSnapshotsParams) ([]Snapshot, error) {
-	rows, err := q.db.Query(ctx, listSnapshots, arg.OwnerID, arg.After, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Snapshot{}
-	for rows.Next() {
-		var i Snapshot
-		if err := rows.Scan(
-			&i.ID,
-			&i.OwnerID,
-			&i.Name,
-			&i.CurrentVersionID,
-			&i.DeletedAt,
-			&i.CreatedAt,
-			&i.IdempotencyKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSweepableCASObjects = `-- name: ListSweepableCASObjects :many
 
 SELECT c.owner_id, c.sha256, c.created_at
@@ -4963,6 +4832,148 @@ func (q *Queries) ListSweepableCASObjects(ctx context.Context, arg ListSweepable
 	for rows.Next() {
 		var i ListSweepableCASObjectsRow
 		if err := rows.Scan(&i.OwnerID, &i.Sha256, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTemplateVersions = `-- name: ListTemplateVersions :many
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions
+WHERE template_id = $1 AND deleted_at IS NULL
+  AND ($2::uuid IS NULL OR id > $2)
+ORDER BY id
+LIMIT $3
+`
+
+type ListTemplateVersionsParams struct {
+	TemplateID uuid.UUID
+	After      *uuid.UUID
+	Limit      int32
+}
+
+func (q *Queries) ListTemplateVersions(ctx context.Context, arg ListTemplateVersionsParams) ([]TemplateVersion, error) {
+	rows, err := q.db.Query(ctx, listTemplateVersions, arg.TemplateID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TemplateVersion{}
+	for rows.Next() {
+		var i TemplateVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.TemplateID,
+			&i.Digest,
+			&i.State,
+			&i.Cause,
+			&i.Source,
+			&i.BuildSandboxID,
+			&i.BuildExecID,
+			&i.Provenance,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.Request,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTemplateVersionsForCleanup = `-- name: ListTemplateVersionsForCleanup :many
+SELECT id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at FROM template_versions
+WHERE template_id = $1
+  AND state <> 'building'
+ORDER BY id
+LIMIT $2
+`
+
+type ListTemplateVersionsForCleanupParams struct {
+	TemplateID uuid.UUID
+	Limit      int32
+}
+
+// A Template deleted mid-build must keep its building version: the build row
+// still owns the Sandbox and Exec that release its allocation. Only terminal
+// versions are tombstone garbage.
+func (q *Queries) ListTemplateVersionsForCleanup(ctx context.Context, arg ListTemplateVersionsForCleanupParams) ([]TemplateVersion, error) {
+	rows, err := q.db.Query(ctx, listTemplateVersionsForCleanup, arg.TemplateID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TemplateVersion{}
+	for rows.Next() {
+		var i TemplateVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.TemplateID,
+			&i.Digest,
+			&i.State,
+			&i.Cause,
+			&i.Source,
+			&i.BuildSandboxID,
+			&i.BuildExecID,
+			&i.Provenance,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.Request,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTemplates = `-- name: ListTemplates :many
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates
+WHERE deleted_at IS NULL
+  AND (owner_id = $1 OR owner_id IS NULL)
+  AND ($2::uuid IS NULL OR id > $2)
+ORDER BY id
+LIMIT $3
+`
+
+type ListTemplatesParams struct {
+	OwnerID *uuid.UUID
+	After   *uuid.UUID
+	Limit   int32
+}
+
+func (q *Queries) ListTemplates(ctx context.Context, arg ListTemplatesParams) ([]Template, error) {
+	rows, err := q.db.Query(ctx, listTemplates, arg.OwnerID, arg.After, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Template{}
+	for rows.Next() {
+		var i Template
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.CurrentVersionID,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.IdempotencyKey,
+			&i.Description,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5128,7 +5139,7 @@ func (q *Queries) LockExecStoredSeq(ctx context.Context, id uuid.UUID) (int64, e
 
 const lockGenerationSandbox = `-- name: LockGenerationSandbox :one
 
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 FOR UPDATE
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 FOR UPDATE
 `
 
 // Generations (Volumes, node-protocol.md "Generation 提交").
@@ -5146,7 +5157,7 @@ func (q *Queries) LockGenerationSandbox(ctx context.Context, id uuid.UUID) (Sand
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -5224,7 +5235,7 @@ func (q *Queries) LockLiveVolumeShare(ctx context.Context, id uuid.UUID) (Volume
 }
 
 const lockSandbox = `-- name: LockSandbox :one
-SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+SELECT id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target FROM sandboxes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `
 
 // LockSandbox takes a Sandbox's row lock so concurrent Binding creates for it
@@ -5241,7 +5252,7 @@ func (q *Queries) LockSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -5336,15 +5347,15 @@ func (q *Queries) LockService(ctx context.Context, id uuid.UUID) (Service, error
 	return i, err
 }
 
-const lockSnapshot = `-- name: LockSnapshot :one
-SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key FROM snapshots WHERE id = $1 FOR UPDATE
+const lockTemplate = `-- name: LockTemplate :one
+SELECT id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description FROM templates WHERE id = $1 FOR UPDATE
 `
 
-// LockSnapshot serializes moving the current pointer against deleting a
+// LockTemplate serializes moving the current pointer against deleting a
 // version: each takes this lock before reading the pointer or the tombstone.
-func (q *Queries) LockSnapshot(ctx context.Context, id uuid.UUID) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, lockSnapshot, id)
-	var i Snapshot
+func (q *Queries) LockTemplate(ctx context.Context, id uuid.UUID) (Template, error) {
+	row := q.db.QueryRow(ctx, lockTemplate, id)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -5353,6 +5364,7 @@ func (q *Queries) LockSnapshot(ctx context.Context, id uuid.UUID) (Snapshot, err
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
@@ -5597,23 +5609,23 @@ func (q *Queries) MarkServiceDeleted(ctx context.Context, id uuid.UUID) (Service
 	return i, err
 }
 
-const markSnapshotVersionFailed = `-- name: MarkSnapshotVersionFailed :one
-UPDATE snapshot_versions SET state = 'failed', cause = $1
+const markTemplateVersionFailed = `-- name: MarkTemplateVersionFailed :one
+UPDATE template_versions SET state = 'failed', cause = $1
 WHERE id = $2 AND state = 'building'
-RETURNING id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
+RETURNING id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
 `
 
-type MarkSnapshotVersionFailedParams struct {
+type MarkTemplateVersionFailedParams struct {
 	Cause *string
 	ID    uuid.UUID
 }
 
-func (q *Queries) MarkSnapshotVersionFailed(ctx context.Context, arg MarkSnapshotVersionFailedParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, markSnapshotVersionFailed, arg.Cause, arg.ID)
-	var i SnapshotVersion
+func (q *Queries) MarkTemplateVersionFailed(ctx context.Context, arg MarkTemplateVersionFailedParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, markTemplateVersionFailed, arg.Cause, arg.ID)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -5629,25 +5641,25 @@ func (q *Queries) MarkSnapshotVersionFailed(ctx context.Context, arg MarkSnapsho
 	return i, err
 }
 
-const markSnapshotVersionReady = `-- name: MarkSnapshotVersionReady :one
-UPDATE snapshot_versions
+const markTemplateVersionReady = `-- name: MarkTemplateVersionReady :one
+UPDATE template_versions
 SET state = 'ready', digest = $1, provenance = $2
 WHERE id = $3 AND state = 'building'
-RETURNING id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
+RETURNING id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
 `
 
-type MarkSnapshotVersionReadyParams struct {
+type MarkTemplateVersionReadyParams struct {
 	Digest     *string
 	Provenance json.RawMessage
 	ID         uuid.UUID
 }
 
-func (q *Queries) MarkSnapshotVersionReady(ctx context.Context, arg MarkSnapshotVersionReadyParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, markSnapshotVersionReady, arg.Digest, arg.Provenance, arg.ID)
-	var i SnapshotVersion
+func (q *Queries) MarkTemplateVersionReady(ctx context.Context, arg MarkTemplateVersionReadyParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, markTemplateVersionReady, arg.Digest, arg.Provenance, arg.ID)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,
@@ -5969,13 +5981,13 @@ func (q *Queries) PurgeServiceTombstones(ctx context.Context) error {
 	return err
 }
 
-const purgeSnapshotIdempotencyKeys = `-- name: PurgeSnapshotIdempotencyKeys :exec
-UPDATE snapshots SET idempotency_key = NULL
+const purgeTemplateIdempotencyKeys = `-- name: PurgeTemplateIdempotencyKeys :exec
+UPDATE templates SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours'
 `
 
-func (q *Queries) PurgeSnapshotIdempotencyKeys(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, purgeSnapshotIdempotencyKeys)
+func (q *Queries) PurgeTemplateIdempotencyKeys(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, purgeTemplateIdempotencyKeys)
 	return err
 }
 
@@ -6069,7 +6081,7 @@ SET commit_requested = commit_requested + 1,
 WHERE id = $1 AND state = 'ready'
   AND ($2::text IS NULL
        OR commit_idempotency_key IS DISTINCT FROM $2::text)
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 type RequestSandboxCommitParams struct {
@@ -6092,7 +6104,7 @@ func (q *Queries) RequestSandboxCommit(ctx context.Context, arg RequestSandboxCo
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -6248,6 +6260,24 @@ type SetNodeCapabilitiesParams struct {
 
 func (q *Queries) SetNodeCapabilities(ctx context.Context, arg SetNodeCapabilitiesParams) error {
 	_, err := q.db.Exec(ctx, setNodeCapabilities, arg.ID, arg.Capabilities)
+	return err
+}
+
+const setPlatformTemplateDescription = `-- name: SetPlatformTemplateDescription :exec
+UPDATE templates SET description = $1
+WHERE id = $2 AND owner_id IS NULL AND deleted_at IS NULL
+`
+
+type SetPlatformTemplateDescriptionParams struct {
+	Description string
+	ID          uuid.UUID
+}
+
+// SetPlatformTemplateDescription writes the deployment configuration's
+// description onto an existing platform Template even when its digest did not
+// change (defaults.md).
+func (q *Queries) SetPlatformTemplateDescription(ctx context.Context, arg SetPlatformTemplateDescriptionParams) error {
+	_, err := q.db.Exec(ctx, setPlatformTemplateDescription, arg.Description, arg.ID)
 	return err
 }
 
@@ -6432,20 +6462,20 @@ func (q *Queries) SetServiceEndpointReady(ctx context.Context, arg SetServiceEnd
 	return i, err
 }
 
-const setSnapshotCurrentVersion = `-- name: SetSnapshotCurrentVersion :one
-UPDATE snapshots SET current_version_id = $1
+const setTemplateCurrentVersion = `-- name: SetTemplateCurrentVersion :one
+UPDATE templates SET current_version_id = $1
 WHERE id = $2 AND deleted_at IS NULL
-RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key
+RETURNING id, owner_id, name, current_version_id, deleted_at, created_at, idempotency_key, description
 `
 
-type SetSnapshotCurrentVersionParams struct {
+type SetTemplateCurrentVersionParams struct {
 	VersionID *uuid.UUID
 	ID        uuid.UUID
 }
 
-func (q *Queries) SetSnapshotCurrentVersion(ctx context.Context, arg SetSnapshotCurrentVersionParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, setSnapshotCurrentVersion, arg.VersionID, arg.ID)
-	var i Snapshot
+func (q *Queries) SetTemplateCurrentVersion(ctx context.Context, arg SetTemplateCurrentVersionParams) (Template, error) {
+	row := q.db.QueryRow(ctx, setTemplateCurrentVersion, arg.VersionID, arg.ID)
+	var i Template
 	err := row.Scan(
 		&i.ID,
 		&i.OwnerID,
@@ -6454,6 +6484,7 @@ func (q *Queries) SetSnapshotCurrentVersion(ctx context.Context, arg SetSnapshot
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.IdempotencyKey,
+		&i.Description,
 	)
 	return i, err
 }
@@ -6593,7 +6624,7 @@ UPDATE sandboxes
 SET desired_state = 'running', state = 'pending', cause = NULL, stage = NULL, reason = NULL, address = NULL,
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state = 'stopped'
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -6608,7 +6639,7 @@ func (q *Queries) StartSandbox(ctx context.Context, id uuid.UUID) (Sandbox, erro
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -6644,7 +6675,7 @@ UPDATE sandboxes
 SET desired_state = 'stopped', state = 'stopping',
     generation = generation + 1, updated_at = now()
 WHERE id = $1 AND state IN ('pending', 'provisioning', 'ready')
-RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, snapshot_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
+RETURNING id, owner_id, name, labels, desired_state, state, cause, node_id, template_digest, cpu, memory, gpu_count, idle_stop_seconds, last_activity_at, secret_env_ct, generation, idempotency_key, created_at, updated_at, deleted_at, gpu_model, conditions, kind, runtime, egress_mode, egress_allow, address, head_generation_id, commit_requested, commit_done, commit_idempotency_key, stage, reason, disk, link_target
 `
 
 func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error) {
@@ -6659,7 +6690,7 @@ func (q *Queries) StopSandbox(ctx context.Context, id uuid.UUID) (Sandbox, error
 		&i.State,
 		&i.Cause,
 		&i.NodeID,
-		&i.SnapshotDigest,
+		&i.TemplateDigest,
 		&i.Cpu,
 		&i.Memory,
 		&i.GpuCount,
@@ -6776,23 +6807,23 @@ func (q *Queries) TombstoneNode(ctx context.Context, id uuid.UUID) (int64, error
 	return result.RowsAffected(), nil
 }
 
-const tombstoneSnapshotVersion = `-- name: TombstoneSnapshotVersion :one
-UPDATE snapshot_versions SET deleted_at = now()
-WHERE id = $1 AND snapshot_id = $2 AND deleted_at IS NULL
-RETURNING id, snapshot_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
+const tombstoneTemplateVersion = `-- name: TombstoneTemplateVersion :one
+UPDATE template_versions SET deleted_at = now()
+WHERE id = $1 AND template_id = $2 AND deleted_at IS NULL
+RETURNING id, template_id, digest, state, cause, source, build_sandbox_id, build_exec_id, provenance, idempotency_key, created_at, request, deleted_at
 `
 
-type TombstoneSnapshotVersionParams struct {
+type TombstoneTemplateVersionParams struct {
 	ID         uuid.UUID
-	SnapshotID uuid.UUID
+	TemplateID uuid.UUID
 }
 
-func (q *Queries) TombstoneSnapshotVersion(ctx context.Context, arg TombstoneSnapshotVersionParams) (SnapshotVersion, error) {
-	row := q.db.QueryRow(ctx, tombstoneSnapshotVersion, arg.ID, arg.SnapshotID)
-	var i SnapshotVersion
+func (q *Queries) TombstoneTemplateVersion(ctx context.Context, arg TombstoneTemplateVersionParams) (TemplateVersion, error) {
+	row := q.db.QueryRow(ctx, tombstoneTemplateVersion, arg.ID, arg.TemplateID)
+	var i TemplateVersion
 	err := row.Scan(
 		&i.ID,
-		&i.SnapshotID,
+		&i.TemplateID,
 		&i.Digest,
 		&i.State,
 		&i.Cause,

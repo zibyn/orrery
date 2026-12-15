@@ -166,7 +166,7 @@ func newGenerationFixture(t *testing.T) *generationFixture {
 	nodeID := uuid.New()
 	f.exec(`INSERT INTO users (id, name) VALUES ($1, $2)`, f.user, "u-"+f.user.String())
 	f.exec(`INSERT INTO nodes (id, name, token_hash) VALUES ($1, $2, '')`, nodeID, "n-"+nodeID.String())
-	f.exec(`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, state, desired_state, node_id)
+	f.exec(`INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, state, desired_state, node_id)
 		VALUES ($1, $2, 'sb', 'sha256:x', 1, 1, 'stopping', 'stopped', $3)`, f.sandbox, f.user, nodeID)
 	if f.node, err = f.s.q.GetNode(ctx, nodeID); err != nil {
 		t.Fatal(err)

@@ -175,7 +175,7 @@ func validScope(s string) bool {
 }
 
 func validDisplayName(s string) bool {
-	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= maxNameLen
+	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsRune(s, '\x00') && utf8.RuneCountInString(s) <= maxNameLen
 }
 
 // idempotencyKey returns nil when the header is absent. A present but oversized

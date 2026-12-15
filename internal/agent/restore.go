@@ -23,7 +23,7 @@ import (
 // filesystem is the Generation restore (runtime.md §16): its stat table
 // describes that head. A commit whose reply was lost but which became the
 // head is settled into the table first. No head never matches: a Sandbox that
-// never committed starts from its SnapshotVersion.
+// never committed starts from its TemplateVersion.
 func (r *Runtime) cachedDiffMatches(id uuid.UUID, restore string) bool {
 	if restore == "" {
 		return false

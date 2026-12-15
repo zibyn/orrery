@@ -50,8 +50,8 @@ func TestExecRecordMustComeFromItsOwnSandbox(t *testing.T) {
 	}{
 		{`INSERT INTO users (id, name) VALUES ($1, $2)`, []any{user, "u-" + user.String()}},
 		{`INSERT INTO nodes (id, name, token_hash) VALUES ($1, $2, $3)`, []any{nodeID, "n-" + nodeID.String(), hash}},
-		{`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, node_id) VALUES ($1, $2, 'own', 'sha256:x', 1, 1, $3)`, []any{own, user, nodeID}},
-		{`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, node_id) VALUES ($1, $2, 'other', 'sha256:x', 1, 1, $3)`, []any{other, user, nodeID}},
+		{`INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, node_id) VALUES ($1, $2, 'own', 'sha256:x', 1, 1, $3)`, []any{own, user, nodeID}},
+		{`INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, node_id) VALUES ($1, $2, 'other', 'sha256:x', 1, 1, $3)`, []any{other, user, nodeID}},
 		{`INSERT INTO execs (id, sandbox_id, argv, generation) VALUES ($1, $2, '["true"]', 1)`, []any{execID, own}},
 	} {
 		if _, err := s.pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {

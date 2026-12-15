@@ -27,7 +27,7 @@ const sandboxSchema = `{
     "stage": {"type": ["string", "null"]},
     "reason": {"type": ["string", "null"]},
     "node_id": {"type": ["string", "null"]},
-    "snapshot": {"type": "string"},
+    "template": {"type": "string"},
     "cpu": {"type": "number"},
     "memory": {"type": "integer"},
     "disk": {"type": "integer", "minimum": 0},
@@ -188,7 +188,7 @@ func (s *server) register(srv *sdk.Server) {
       "volume": {"type": "string", "description": "Volume id or name."},
       "path": {"type": "string", "description": "Absolute, normalized mount path; may be /workspace."}
     }, "required": ["volume", "path"]}},
-    "snapshot": {"type": "string", "description": "SnapshotVersion id or Snapshot name."},
+    "template": {"type": "string", "description": "TemplateVersion id or Template name."},
     "secrets": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Environment variable name to Secret name."},
     "cpu": {"type": "number"},
     "memory": {"type": "integer", "description": "Memory limit in bytes."},

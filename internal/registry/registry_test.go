@@ -26,7 +26,7 @@ func TestRepo(t *testing.T) {
 		platform string
 		want     string
 	}{
-		{"user", id, "", "snapshots/" + id.String()},
+		{"user", id, "", "templates/" + id.String()},
 		{"platform", uuid.Nil, "default", "platform/default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestParseSourceRef(t *testing.T) {
 }
 
 func TestRewriteRegistry(t *testing.T) {
-	source, err := ParseSourceRef("127.0.0.1:15000/snapshots/abc@" + testDigest)
+	source, err := ParseSourceRef("127.0.0.1:15000/templates/abc@" + testDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestRewriteRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "172.17.0.1:15000/snapshots/abc@" + testDigest
+	want := "172.17.0.1:15000/templates/abc@" + testDigest
 	if got.String() != want {
 		t.Fatalf("RewriteRegistry = %q, want %q", got.String(), want)
 	}
@@ -119,7 +119,7 @@ func TestParseImportRef(t *testing.T) {
 }
 
 func TestRewriteRegistryKeepsTag(t *testing.T) {
-	tag, err := ParseImportRef("127.0.0.1:15000/snapshots/abc:v1")
+	tag, err := ParseImportRef("127.0.0.1:15000/templates/abc:v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestRewriteRegistryKeepsTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.String() != "172.17.0.1:15000/snapshots/abc:v1" {
+	if got.String() != "172.17.0.1:15000/templates/abc:v1" {
 		t.Fatalf("RewriteRegistry = %q", got.String())
 	}
 }

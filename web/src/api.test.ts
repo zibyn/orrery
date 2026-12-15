@@ -16,9 +16,9 @@ afterEach(() => vi.unstubAllGlobals())
 describe('listAll', () => {
   it('returns a single page', async () => {
     const fetch = stubPages({ '': { items: [1, 2], next_cursor: null } })
-    expect(await listAll('/snapshots')).toEqual([1, 2])
+    expect(await listAll('/templates')).toEqual([1, 2])
     expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls[0][0]).toBe('/api/v1/snapshots?limit=200')
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/templates?limit=200')
   })
 
   it('follows next_cursor and joins the pages in order', async () => {
@@ -27,11 +27,11 @@ describe('listAll', () => {
       a: { items: [3], next_cursor: 'b' },
       b: { items: [4], next_cursor: null },
     })
-    expect(await listAll('/snapshots/s/versions')).toEqual([1, 2, 3, 4])
+    expect(await listAll('/templates/t/versions')).toEqual([1, 2, 3, 4])
     expect(fetch.mock.calls.map((call) => call[0])).toEqual([
-      '/api/v1/snapshots/s/versions?limit=200',
-      '/api/v1/snapshots/s/versions?limit=200&cursor=a',
-      '/api/v1/snapshots/s/versions?limit=200&cursor=b',
+      '/api/v1/templates/t/versions?limit=200',
+      '/api/v1/templates/t/versions?limit=200&cursor=a',
+      '/api/v1/templates/t/versions?limit=200&cursor=b',
     ])
   })
 

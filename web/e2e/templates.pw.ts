@@ -4,62 +4,70 @@ import { assertConsoleScope, origin, signIn, watchRequests } from './harness'
 
 type CapabilityEntry = { name: string; value: string }
 type NodeList = { items: { capabilities?: { entries?: CapabilityEntry[] } }[] }
+type ListedTemplate = {
+  id: string
+  name: string
+  description: string
+  owner_id: string | null
+  default: boolean
+  default_gpu: boolean
+}
 
-// The local e2e Agent reports snapshot_build=enforced only when its BuildKit
+// The local e2e Agent reports template_build=enforced only when its BuildKit
 // self-check succeeds (runtime.md §12). Without it a build cannot run.
-async function snapshotBuildSupported(page: Page): Promise<boolean> {
+async function templateBuildSupported(page: Page): Promise<boolean> {
   const res = await page.context().request.get(`${origin}/api/v1/nodes?limit=200`)
   if (!res.ok()) return false
   const nodes = (await res.json()) as NodeList
   return nodes.items.some((node) =>
     (node.capabilities?.entries ?? []).some(
-      (entry) => entry.name === 'snapshot_build' && entry.value === 'enforced',
+      (entry) => entry.name === 'template_build' && entry.value === 'enforced',
     ),
   )
 }
 
-test('console-parity: list Snapshots, watch a build change state and read its log', async ({
+test('console-parity: list Templates, watch a build change state and read its log', async ({
   page,
 }) => {
   const requests = watchRequests(page)
 
-  await signIn(page, { returnTo: '/snapshots' })
-  await expect(page).toHaveURL(/\/snapshots$/)
+  await signIn(page, { returnTo: '/templates' })
+  await expect(page).toHaveURL(/\/templates$/)
 
-  const buildsSupported = await snapshotBuildSupported(page)
+  const buildsSupported = await templateBuildSupported(page)
 
-  // Create a Snapshot and trigger a build through the API (the console form
+  // Create a Template and trigger a build through the API (the console form
   // has its own cases below).
-  const snapshotName = `pw-snapshot-${Date.now()}`
+  const templateName = `pw-template-${Date.now()}`
   const created = await page
     .context()
-    .request.post(`${origin}/api/v1/snapshots`, { data: { name: snapshotName } })
+    .request.post(`${origin}/api/v1/templates`, { data: { name: templateName } })
   expect(created.status()).toBe(201)
-  const snapshot = (await created.json()) as { id: string }
+  const template = (await created.json()) as { id: string }
 
-  const listed = await page.context().request.get(`${origin}/api/v1/snapshots?limit=200`)
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
   expect(listed.status()).toBe(200)
-  const platformSnapshots = ((await listed.json()) as {
+  const platformTemplates = ((await listed.json()) as {
     items: { name: string; owner_id: string | null }[]
   }).items.filter((item) => item.owner_id === null)
 
   // A slow RUN keeps the building state observable in the console. Without a
   // platform base, FROM scratch needs no pull and still exercises BuildKit.
-  const build = platformSnapshots[0]
-    ? { dockerfile: 'FROM base\nRUN sleep 15\n', base: platformSnapshots[0].name }
+  const build = platformTemplates[0]
+    ? { dockerfile: 'FROM base\nRUN sleep 15\n', base: platformTemplates[0].name }
     : { dockerfile: 'FROM scratch\n' }
   const createdVersion = await page
     .context()
-    .request.post(`${origin}/api/v1/snapshots/${snapshot.id}/versions`, { data: { build } })
+    .request.post(`${origin}/api/v1/templates/${template.id}/versions`, { data: { build } })
   expect(createdVersion.status()).toBe(201)
   const version = (await createdVersion.json()) as { id: string; build_exec_id?: string }
   expect(version.build_exec_id, 'a build version carries its build Exec id').toBeTruthy()
 
-  // The list shows the new Snapshot, and the detail page shows the version.
-  await page.goto('/snapshots')
-  await expect(page.getByRole('link', { name: snapshotName })).toBeVisible()
-  await page.getByRole('link', { name: snapshotName }).click()
-  await expect(page).toHaveURL(new RegExp(`/snapshots/${snapshot.id}$`))
+  // The list shows the new Template, and the detail page shows the version.
+  await page.goto('/templates')
+  await expect(page.getByRole('link', { name: templateName })).toBeVisible()
+  await page.getByRole('link', { name: templateName }).click()
+  await expect(page).toHaveURL(new RegExp(`/templates/${template.id}$`))
 
   const state = page.getByTestId(`version-state-${version.id}`)
   await expect(state).toBeVisible()
@@ -84,7 +92,7 @@ test('console-parity: list Snapshots, watch a build change state and read its lo
     })
   } else {
     const reason =
-      'build log assertion skipped: no Node reports snapshot_build=enforced (BuildKit is unavailable in this deployment)'
+      'build log assertion skipped: no Node reports template_build=enforced (BuildKit is unavailable in this deployment)'
     test.info().annotations.push({ type: 'skip', description: reason })
     console.warn(reason)
     await expect(state, reason).toHaveText(/ready|failed|cancelled/, { timeout: 120_000 })
@@ -93,112 +101,217 @@ test('console-parity: list Snapshots, watch a build change state and read its lo
   assertConsoleScope(requests)
 })
 
-test('console: create a Snapshot with its first version, reject a duplicate name, then delete it', async ({
+test('console: create a Template with its first version, reject a duplicate name, then delete it', async ({
   page,
 }) => {
   const requests = watchRequests(page)
 
-  await signIn(page, { returnTo: '/snapshots' })
-  await expect(page).toHaveURL(/\/snapshots$/)
+  await signIn(page, { returnTo: '/templates' })
+  await expect(page).toHaveURL(/\/templates$/)
 
   // The import itself may fail without registry access; the console owns
-  // creating the Snapshot and its version in one submit.
-  const snapshotName = `pw-console-snapshot-${Date.now()}`
+  // creating the Template and its version in one submit.
+  const templateName = `pw-console-template-${Date.now()}`
+  const description = 'Playwright template description'
   const ref = `docker.io/library/busybox@sha256:${'a'.repeat(64)}`
-  await page.getByRole('link', { name: 'New Snapshot' }).click()
-  await expect(page).toHaveURL(/\/snapshots\/new$/)
-  await page.getByLabel('Name').fill(snapshotName)
+  await page.getByRole('link', { name: 'New Template' }).click()
+  await expect(page).toHaveURL(/\/templates\/new$/)
+  await page.getByLabel('Name').fill(templateName)
+  await page.getByLabel('Description').fill(description)
   await page.getByLabel('Source').selectOption('import')
   await page.getByLabel('Image ref').fill(ref)
   await page.getByRole('button', { name: 'Create version' }).click()
 
-  // Creating lands on the new Snapshot's detail page, its version selected.
-  await expect(page).toHaveURL(/\/snapshots\/[^/?]+\?version=/)
-  await expect(page.getByRole('heading', { name: snapshotName })).toBeVisible()
+  // Creating lands on the new Template's detail page, its version selected.
+  await expect(page).toHaveURL(/\/templates\/[^/?]+\?version=/)
+  await expect(page.getByRole('heading', { name: templateName })).toBeVisible()
+  await expect(page.getByTestId('template-description')).toHaveText(description)
   const detailUrl = page.url().split('?')[0]
+  const templateId = detailUrl.split('/').pop()!
 
   // A duplicate name shows the server's problem detail and stays on the form.
-  await page.goto('/snapshots/new')
-  await page.getByLabel('Name').fill(snapshotName)
+  await page.goto('/templates/new')
+  await page.getByLabel('Name').fill(templateName)
   await page.getByLabel('Source').selectOption('import')
   await page.getByLabel('Image ref').fill(ref)
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.locator('[data-sonner-toast]')).not.toBeEmpty()
-  await expect(page).toHaveURL(/\/snapshots\/new$/)
+  await expect(page).toHaveURL(/\/templates\/new$/)
 
-  // Deleting after confirming returns to the list, without the Snapshot.
+  // The list shows the Template's description as well.
+  await page.goto('/templates')
+  await expect(page.getByTestId(`template-description-${templateId}`)).toHaveText(description)
+
+  // Deleting after confirming returns to the list, without the Template.
   await page.goto(detailUrl)
-  // The failed import's row has its own Delete; target the Snapshot's.
-  await page.getByTestId('snapshot-delete').click()
+  // The failed import's row has its own Delete; target the Template's.
+  await page.getByTestId('template-delete').click()
   await page.getByTestId('confirm-action').click()
-  await expect(page).toHaveURL(/\/snapshots$/)
-  await expect(page.getByRole('heading', { name: 'Snapshots' })).toBeVisible()
-  await expect(page.getByRole('link', { name: snapshotName })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/templates$/)
+  await expect(page.getByRole('heading', { name: 'Templates' })).toBeVisible()
+  await expect(page.getByRole('link', { name: templateName })).toHaveCount(0)
 
   assertConsoleScope(requests)
 })
 
-test('console: a Platform Snapshot shows no Delete action', async ({ page }) => {
-  await signIn(page, { returnTo: '/snapshots' })
+test('console: a Platform Template shows no Delete action', async ({ page }) => {
+  await signIn(page, { returnTo: '/templates' })
 
-  const listed = await page.context().request.get(`${origin}/api/v1/snapshots?limit=200`)
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
   expect(listed.status()).toBe(200)
   const platform = (
     (await listed.json()) as { items: { id: string; owner_id: string | null }[] }
   ).items.find((item) => item.owner_id === null)
-  test.skip(!platform, 'no Platform Snapshot is configured in this deployment')
+  test.skip(!platform, 'no Platform Template is configured in this deployment')
   if (!platform) return
 
-  await page.goto(`/snapshots/${platform.id}`)
+  await page.goto(`/templates/${platform.id}`)
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-  await expect(page.getByText('Platform', { exact: true })).toBeVisible()
+  await expect(page.getByText('Platform Template', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
   await expect(page.locator('[data-testid^="version-cancel-"]')).toHaveCount(0)
   await expect(page.locator('[data-testid^="version-set-current-"]')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'New version' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'New TemplateVersion' })).toHaveCount(0)
 })
 
-// Creates an owned Snapshot and starts one build per Dockerfile through the
+test('console: Platform Templates show default badges and descriptions in the list', async ({
+  page,
+}) => {
+  const requests = watchRequests(page)
+
+  await signIn(page, { returnTo: '/templates' })
+  await expect(page).toHaveURL(/\/templates$/)
+
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
+  expect(listed.status()).toBe(200)
+  const platformTemplates = ((await listed.json()) as { items: ListedTemplate[] }).items.filter(
+    (item) => item.owner_id === null,
+  )
+  const cpuDefault = platformTemplates.find((item) => item.default)
+  const gpuDefault = platformTemplates.find((item) => item.default_gpu)
+  test.skip(!cpuDefault, 'no default Platform Template is configured in this deployment')
+  if (!cpuDefault) return
+  expect(
+    cpuDefault.description,
+    'the deployment default Platform Template carries a description',
+  ).not.toBe('')
+
+  await expect(page.getByTestId(`template-default-${cpuDefault.id}`)).toHaveText('CPU default')
+  await expect(page.getByTestId(`template-description-${cpuDefault.id}`)).toHaveText(
+    cpuDefault.description,
+  )
+  if (gpuDefault) {
+    await expect(page.getByTestId(`template-default-gpu-${gpuDefault.id}`)).toHaveText(
+      'GPU default',
+    )
+    if (gpuDefault.description) {
+      await expect(page.getByTestId(`template-description-${gpuDefault.id}`)).toHaveText(
+        gpuDefault.description,
+      )
+    }
+  }
+
+  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: '中文' }).click()
+  await expect(page.getByTestId(`template-default-${cpuDefault.id}`)).toHaveText('CPU 默认')
+  if (gpuDefault) {
+    await expect(page.getByTestId(`template-default-gpu-${gpuDefault.id}`)).toHaveText('GPU 默认')
+  }
+
+  assertConsoleScope(requests)
+})
+
+test('console: the Sandbox create form Deployment default names the resolved Platform Template', async ({
+  page,
+}) => {
+  const requests = watchRequests(page)
+
+  await signIn(page, { returnTo: '/sandboxes/new' })
+  await expect(page).toHaveURL(/\/sandboxes\/new$/)
+
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
+  expect(listed.status()).toBe(200)
+  const platformTemplates = ((await listed.json()) as { items: ListedTemplate[] }).items.filter(
+    (item) => item.owner_id === null,
+  )
+  const cpuDefault = platformTemplates.find((item) => item.default)
+  const gpuDefault = platformTemplates.find((item) => item.default_gpu)
+  test.skip(!cpuDefault, 'no default Platform Template is configured in this deployment')
+  if (!cpuDefault) return
+  expect(
+    cpuDefault.description,
+    'the deployment default Platform Template carries a description',
+  ).not.toBe('')
+
+  const cpuLabel = `${cpuDefault.name} — ${cpuDefault.description}`
+  await expect(
+    page.getByLabel('Template').locator('option[value=""]'),
+  ).toHaveText(`Deployment default: ${cpuLabel}`)
+
+  // A GPU request resolves the GPU default when the deployment configures one.
+  if (gpuDefault) {
+    await page.getByLabel('GPUs').fill('1')
+    const gpuLabel = gpuDefault.description
+      ? `${gpuDefault.name} — ${gpuDefault.description}`
+      : gpuDefault.name
+    await expect(
+      page.getByLabel('Template').locator('option[value=""]'),
+    ).toHaveText(`Deployment default: ${gpuLabel}`)
+    await page.getByLabel('GPUs').fill('0')
+    await expect(
+      page.getByLabel('Template').locator('option[value=""]'),
+    ).toHaveText(`Deployment default: ${cpuLabel}`)
+  }
+
+  // The resolved option is localized too.
+  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: '中文' }).click()
+  await expect(
+    page.getByLabel('模板').locator('option[value=""]'),
+  ).toHaveText(`部署默认：${cpuLabel}`)
+
+  assertConsoleScope(requests)
+})
+
+// Creates an owned Template and starts one build per Dockerfile through the
 // API, so these cases do not depend on the console's New version form.
-async function snapshotWithBuilds(
+async function templateWithBuilds(
   page: Page,
   builds: { dockerfile: string; base?: string }[],
-): Promise<{ snapshotId: string; versionIds: string[] }> {
+): Promise<{ templateId: string; versionIds: string[] }> {
   const request = page.context().request
-  const created = await request.post(`${origin}/api/v1/snapshots`, {
+  const created = await request.post(`${origin}/api/v1/templates`, {
     data: { name: `pw-versions-${Date.now()}` },
   })
   expect(created.status()).toBe(201)
-  const snapshotId = ((await created.json()) as { id: string }).id
+  const templateId = ((await created.json()) as { id: string }).id
   const versionIds: string[] = []
   for (const build of builds) {
-    const res = await request.post(`${origin}/api/v1/snapshots/${snapshotId}/versions`, {
+    const res = await request.post(`${origin}/api/v1/templates/${templateId}/versions`, {
       data: { build },
     })
     expect(res.status()).toBe(201)
     versionIds.push(((await res.json()) as { id: string }).id)
   }
-  return { snapshotId, versionIds }
+  return { templateId, versionIds }
 }
 
 test('console: cancel a building version', async ({ page }) => {
   const requests = watchRequests(page)
-  await signIn(page, { returnTo: '/snapshots' })
-  test.skip(!(await snapshotBuildSupported(page)), 'no Node reports snapshot_build=enforced')
+  await signIn(page, { returnTo: '/templates' })
+  test.skip(!(await templateBuildSupported(page)), 'no Node reports template_build=enforced')
 
-  const listed = await page.context().request.get(`${origin}/api/v1/snapshots?limit=200`)
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
   const platform = (
     (await listed.json()) as { items: { name: string; owner_id: string | null }[] }
   ).items.find((item) => item.owner_id === null)
   // A slow RUN needs a base image; FROM scratch finishes before it can be cancelled.
-  test.skip(!platform, 'no Platform Snapshot to build a slow version on')
+  test.skip(!platform, 'no Platform Template to build a slow version on')
   if (!platform) return
 
-  const { snapshotId, versionIds } = await snapshotWithBuilds(page, [
+  const { templateId, versionIds } = await templateWithBuilds(page, [
     { dockerfile: 'FROM base\nRUN sleep 120\n', base: platform.name },
   ])
   const [version] = versionIds
-  await page.goto(`/snapshots/${snapshotId}`)
+  await page.goto(`/templates/${templateId}`)
   await expect(page.getByTestId(`version-state-${version}`)).toHaveText('building')
   // A running build must be cancelled before it can be deleted.
   await expect(page.getByTestId(`version-delete-${version}`)).toHaveCount(0)
@@ -216,10 +329,10 @@ test('console: set a version as current, and delete only a non-current one', asy
   page,
 }) => {
   const requests = watchRequests(page)
-  await signIn(page, { returnTo: '/snapshots' })
-  test.skip(!(await snapshotBuildSupported(page)), 'no Node reports snapshot_build=enforced')
+  await signIn(page, { returnTo: '/templates' })
+  test.skip(!(await templateBuildSupported(page)), 'no Node reports template_build=enforced')
 
-  const { snapshotId, versionIds } = await snapshotWithBuilds(page, [
+  const { templateId, versionIds } = await templateWithBuilds(page, [
     { dockerfile: 'FROM scratch\n' },
     { dockerfile: 'FROM scratch\nLABEL second=1\n' },
   ])
@@ -227,11 +340,11 @@ test('console: set a version as current, and delete only a non-current one', asy
   const setCurrent = async (version: string) => {
     const res = await page
       .context()
-      .request.put(`${origin}/api/v1/snapshots/${snapshotId}/current`, { data: { version } })
+      .request.put(`${origin}/api/v1/templates/${templateId}/current`, { data: { version } })
     expect(res.status()).toBe(200)
   }
 
-  await page.goto(`/snapshots/${snapshotId}`)
+  await page.goto(`/templates/${templateId}`)
   for (const id of versionIds) {
     await expect(page.getByTestId(`version-state-${id}`)).toHaveText('ready', {
       timeout: 120_000,
@@ -247,7 +360,7 @@ test('console: set a version as current, and delete only a non-current one', asy
   // Set the first version as current; the header and the badge follow.
   await page.getByTestId(`version-set-current-${first}`).click()
   await expect(page.getByTestId(`version-current-${first}`)).toBeVisible()
-  await expect(page.getByText(/^current version/)).toContainText(first)
+  await expect(page.getByText(/^current TemplateVersion/)).toContainText(first)
   await expect(page.getByTestId(`version-delete-${first}`)).toHaveCount(0)
 
   // Move the pointer back behind the page's back: the server refuses to
@@ -268,10 +381,10 @@ test('console: set a version as current, and delete only a non-current one', asy
   assertConsoleScope(requests)
 })
 
-async function createSnapshotViaApi(page: Page, prefix: string): Promise<string> {
+async function createTemplateViaApi(page: Page, prefix: string): Promise<string> {
   const created = await page
     .context()
-    .request.post(`${origin}/api/v1/snapshots`, { data: { name: `${prefix}-${Date.now()}` } })
+    .request.post(`${origin}/api/v1/templates`, { data: { name: `${prefix}-${Date.now()}` } })
   expect(created.status()).toBe(201)
   return ((await created.json()) as { id: string }).id
 }
@@ -289,18 +402,18 @@ test('console: build a new version and land on its build log, one Idempotency-Ke
   page,
 }) => {
   const requests = watchRequests(page)
-  await signIn(page, { returnTo: '/snapshots' })
-  const snapshotId = await createSnapshotViaApi(page, 'pw-console-build')
+  await signIn(page, { returnTo: '/templates' })
+  const templateId = await createTemplateViaApi(page, 'pw-console-build')
 
-  await page.goto(`/snapshots/${snapshotId}`)
-  await page.getByRole('link', { name: 'New version' }).click()
-  await expect(page).toHaveURL(new RegExp(`/snapshots/${snapshotId}/versions/new$`))
+  await page.goto(`/templates/${templateId}`)
+  await page.getByRole('link', { name: 'New TemplateVersion' }).click()
+  await expect(page).toHaveURL(new RegExp(`/templates/${templateId}/versions/new$`))
 
   // The first response is lost on the way back, so the User submits again.
   // Both submits carry the same key and the server returns the same version.
   const keys: string[] = []
   let firstVersionId = ''
-  await page.route(`**/api/v1/snapshots/${snapshotId}/versions`, async (route) => {
+  await page.route(`**/api/v1/templates/${templateId}/versions`, async (route) => {
     keys.push((await route.request().headerValue('idempotency-key')) ?? '')
     const response = await route.fetch()
     if (keys.length === 1) {
@@ -316,7 +429,7 @@ test('console: build a new version and land on its build log, one Idempotency-Ke
   await expect(page.locator('[data-sonner-toast]')).not.toBeEmpty()
   await page.getByRole('button', { name: 'Create version' }).click()
 
-  await expect(page).toHaveURL(new RegExp(`/snapshots/${snapshotId}\\?version=${firstVersionId}`))
+  await expect(page).toHaveURL(new RegExp(`/templates/${templateId}\\?version=${firstVersionId}`))
   expect(keys).toHaveLength(2)
   expect(keys[0]).not.toBe('')
   expect(keys[1]).toBe(keys[0])
@@ -330,17 +443,17 @@ test('console: import rejects a blank ref before any request, lands on the versi
   page,
 }) => {
   const requests = watchRequests(page)
-  await signIn(page, { returnTo: '/snapshots' })
-  const snapshotId = await createSnapshotViaApi(page, 'pw-console-import')
+  await signIn(page, { returnTo: '/templates' })
+  const templateId = await createTemplateViaApi(page, 'pw-console-import')
 
   let posts = 0
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith(`/snapshots/${snapshotId}/versions`)) {
+    if (request.method() === 'POST' && request.url().endsWith(`/templates/${templateId}/versions`)) {
       posts++
     }
   })
 
-  await page.goto(`/snapshots/${snapshotId}/versions/new`)
+  await page.goto(`/templates/${templateId}/versions/new`)
   await page.getByLabel('Source').selectOption('import')
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.getByRole('alert')).toContainText('Enter an image ref')
@@ -350,7 +463,7 @@ test('console: import rejects a blank ref before any request, lands on the versi
   // selected version is what the console owns.
   await page.getByLabel('Image ref').fill(`docker.io/library/busybox@sha256:${'a'.repeat(64)}`)
   await page.getByRole('button', { name: 'Create version' }).click()
-  await expect(page).toHaveURL(new RegExp(`/snapshots/${snapshotId}\\?version=`))
+  await expect(page).toHaveURL(new RegExp(`/templates/${templateId}\\?version=`))
   expect(posts).toBe(1)
   const versionId = new URL(page.url()).searchParams.get('version')
   await expect(page.getByTestId(`version-state-${versionId}`)).toBeVisible()

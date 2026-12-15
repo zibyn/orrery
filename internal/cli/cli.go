@@ -85,8 +85,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runToken(c, rest[1:], stderr)
 	case "secret":
 		err = runSecret(c, rest[1:], stderr)
-	case "snapshot":
-		err = runSnapshot(c, rest[1:], stderr)
+	case "template":
+		err = runTemplate(c, rest[1:], stderr)
 	case "audit":
 		err = runAudit(c, rest[1:], stderr)
 	case "sandbox":
@@ -127,15 +127,15 @@ commands:
   secret set [--file PATH] <name>   write a value from stdin or a file
   secret list
   secret rm <name>
-  snapshot import <name> <ref:tag|ref@sha256:…> [--auth-secret NAME]
+  template import <name> <ref:tag|ref@sha256:…> [--auth-secret NAME]
                                     import an image and follow it to a terminal state
-  snapshot build <name> -f Dockerfile [--base SNAPSHOT]
+  template build <name> -f Dockerfile [--base TEMPLATE]
                    [--context name=volume ...] [--secret id=secret ...]
-                                    build a Snapshot and follow its log
-  snapshot ls
-  snapshot rm <name-or-id>
-  snapshot versions <name-or-id>
-  snapshot current <name-or-id> [<version-id>]
+                                    build a Template and follow its log
+  template ls
+  template rm <name-or-id>
+  template versions <name-or-id>
+  template current <name-or-id> [<version-id>]
                                     show or move the current version
   audit list
   sandbox commit <sandbox-id>      commit the filesystem and Volumes off the Node, and wait

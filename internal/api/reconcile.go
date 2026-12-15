@@ -340,7 +340,7 @@ func createSandboxCommand(id string, sb store.Sandbox, gpus []string) *nodev1.Cr
 		CommandId:   id,
 		SandboxId:   sb.ID.String(),
 		Generation:  sb.Generation,
-		ImageDigest: sb.SnapshotDigest,
+		ImageDigest: sb.TemplateDigest,
 		Limits:      &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk},
 		GpuUuids:    gpus,
 		Egress:      &nodev1.EgressMode{Mode: sandboxEgressValue(sb.EgressMode), Allow: sb.EgressAllow},

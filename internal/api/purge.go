@@ -83,7 +83,7 @@ func (s *Server) purgeExpiredRows(ctx context.Context) {
 			{"Sandbox idempotency keys", func() error { return q.PurgeSandboxIdempotencyKeys(ctx) }},
 			{"Volume idempotency keys", func() error { return q.PurgeVolumeIdempotencyKeys(ctx) }},
 			{"expired Volume uploads", func() error { _, err := q.DeleteExpiredVolumeUploads(ctx); return err }},
-			{"Snapshot idempotency keys", func() error { return q.PurgeSnapshotIdempotencyKeys(ctx) }},
+			{"Template idempotency keys", func() error { return q.PurgeTemplateIdempotencyKeys(ctx) }},
 			{"Service idempotency keys", func() error { return q.PurgeServiceIdempotencyKeys(ctx) }},
 			{"Service tombstones", func() error { return q.PurgeServiceTombstones(ctx) }},
 			{"Enrollment Packets", func() error { return q.PurgeEnrollmentPackets(ctx) }},
@@ -129,8 +129,8 @@ func (s *Server) purgeGC(ctx context.Context, now time.Time) {
 	}{
 		{"Generations", s.purgeGenerations},
 		{"CAS objects", func(ctx context.Context) error { return s.purgeCASObjects(ctx, now) }},
-		{"SnapshotVersion tombstones", s.purgeSnapshotVersionTombstones},
-		{"Snapshot tombstones", s.purgeSnapshotTombstones},
+		{"TemplateVersion tombstones", s.purgeTemplateVersionTombstones},
+		{"Template tombstones", s.purgeTemplateTombstones},
 	}
 	for _, step := range steps {
 		err := step.run(ctx)
@@ -238,157 +238,157 @@ func (s *Server) purgeCASObjects(ctx context.Context, now time.Time) error {
 	}
 }
 
-// snapshotVersionCleanable reports whether a tombstoned Snapshot's version may
+// templateVersionCleanable reports whether a tombstoned Template's version may
 // be removed. A building version still belongs to the build sweep, which
 // releases its Sandbox and Allocation; a later sweep removes it once terminal.
-func snapshotVersionCleanable(state string) bool {
-	return state == string(SnapshotVersionReady) ||
-		state == string(SnapshotVersionFailed) ||
-		state == string(SnapshotVersionCancelled)
+func templateVersionCleanable(state string) bool {
+	return state == string(TemplateVersionReady) ||
+		state == string(TemplateVersionFailed) ||
+		state == string(TemplateVersionCancelled)
 }
 
-// purgeSnapshotTombstones removes each version of a deleted Snapshot once the
+// purgeTemplateTombstones removes each version of a deleted Template once the
 // last Sandbox reference is gone: the registry manifest first, then the row,
-// and finally the Snapshot. Blob GC stays an operator procedure.
-func (s *Server) purgeSnapshotTombstones(ctx context.Context) error {
+// and finally the Template. Blob GC stays an operator procedure.
+func (s *Server) purgeTemplateTombstones(ctx context.Context) error {
 	if s.cfg.RegistryPushAddr == "" {
 		return nil
 	}
-	snapshots, err := s.q.ListDeletedSnapshots(ctx, gcBatch)
+	templates, err := s.q.ListDeletedTemplates(ctx, gcBatch)
 	if err != nil {
-		return fmt.Errorf("list deleted Snapshots: %w", err)
+		return fmt.Errorf("list deleted Templates: %w", err)
 	}
-	for _, snap := range snapshots {
-		if err := s.purgeSnapshotTombstone(ctx, snap); err != nil {
+	for _, snap := range templates {
+		if err := s.purgeTemplateTombstone(ctx, snap); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Server) purgeSnapshotTombstone(ctx context.Context, snap store.Snapshot) error {
+func (s *Server) purgeTemplateTombstone(ctx context.Context, snap store.Template) error {
 	repo := registry.Repo(snap.ID, platformName(snap))
-	versions, err := s.q.ListSnapshotVersionsForCleanup(ctx, store.ListSnapshotVersionsForCleanupParams{
-		SnapshotID: snap.ID, Limit: gcBatch,
+	versions, err := s.q.ListTemplateVersionsForCleanup(ctx, store.ListTemplateVersionsForCleanupParams{
+		TemplateID: snap.ID, Limit: gcBatch,
 	})
 	if err != nil {
-		return fmt.Errorf("list Snapshot versions for cleanup: %w", err)
+		return fmt.Errorf("list Template versions for cleanup: %w", err)
 	}
 	for _, version := range versions {
-		if !snapshotVersionCleanable(version.State) {
+		if !templateVersionCleanable(version.State) {
 			continue
 		}
-		if err := s.purgeSnapshotVersion(ctx, repo, version); err != nil {
+		if err := s.purgeTemplateVersion(ctx, repo, version); err != nil {
 			return err
 		}
 	}
-	remaining, err := s.q.CountSnapshotVersions(ctx, snap.ID)
+	remaining, err := s.q.CountTemplateVersions(ctx, snap.ID)
 	if err != nil {
-		return fmt.Errorf("count Snapshot versions: %w", err)
+		return fmt.Errorf("count Template versions: %w", err)
 	}
 	if remaining > 0 {
 		return nil
 	}
 	return s.purgeTx(ctx, func(q *store.Queries) error {
-		if err := q.DeleteDeletedSnapshot(ctx, snap.ID); err != nil {
-			return fmt.Errorf("delete Snapshot row: %w", err)
+		if err := q.DeleteDeletedTemplate(ctx, snap.ID); err != nil {
+			return fmt.Errorf("delete Template row: %w", err)
 		}
 		return nil
 	})
 }
 
-// snapshotVersionGarbage reports whether an unreferenced version may lose its
+// templateVersionGarbage reports whether an unreferenced version may lose its
 // row, and whether its manifest goes too: the manifest is shared content, so
 // an identical digest another live version names keeps the object.
-func (s *Server) snapshotVersionGarbage(ctx context.Context, repo string, version store.SnapshotVersion) (removable, manifest bool, err error) {
+func (s *Server) templateVersionGarbage(ctx context.Context, repo string, version store.TemplateVersion) (removable, manifest bool, err error) {
 	if version.Digest == nil {
 		return true, false, nil
 	}
-	count, err := s.q.CountSandboxSnapshotReferences(ctx, repo+"@"+*version.Digest)
+	count, err := s.q.CountSandboxTemplateReferences(ctx, repo+"@"+*version.Digest)
 	if err != nil {
-		return false, false, fmt.Errorf("count Snapshot references: %w", err)
+		return false, false, fmt.Errorf("count Template references: %w", err)
 	}
 	if count > 0 {
 		return false, false, nil
 	}
-	shared, err := s.q.CountSnapshotVersionDigestReferences(ctx,
-		store.CountSnapshotVersionDigestReferencesParams{
-			SnapshotID: version.SnapshotID, Digest: version.Digest, ID: version.ID,
+	shared, err := s.q.CountTemplateVersionDigestReferences(ctx,
+		store.CountTemplateVersionDigestReferencesParams{
+			TemplateID: version.TemplateID, Digest: version.Digest, ID: version.ID,
 		})
 	if err != nil {
-		return false, false, fmt.Errorf("count Snapshot digest references: %w", err)
+		return false, false, fmt.Errorf("count Template digest references: %w", err)
 	}
 	if shared > 0 {
 		return true, false, nil
 	}
 	// An import in flight may be copying this digest and would commit ready
 	// over a deleted manifest; the next tick retries once it ends (#251).
-	imports, err := s.q.CountBuildingSnapshotImports(ctx, version.SnapshotID)
+	imports, err := s.q.CountBuildingTemplateImports(ctx, version.TemplateID)
 	if err != nil {
-		return false, false, fmt.Errorf("count building Snapshot imports: %w", err)
+		return false, false, fmt.Errorf("count building Template imports: %w", err)
 	}
 	return imports == 0, true, nil
 }
 
-func (s *Server) deleteSnapshotManifest(repo string) func(context.Context, store.SnapshotVersion) error {
-	return func(ctx context.Context, version store.SnapshotVersion) error {
+func (s *Server) deleteTemplateManifest(repo string) func(context.Context, store.TemplateVersion) error {
+	return func(ctx context.Context, version store.TemplateVersion) error {
 		if err := registry.DeleteManifest(ctx, registry.Ref(s.cfg.RegistryPushAddr, repo, *version.Digest),
 			s.cfg.RegistryCredentialDoc); err != nil {
-			return fmt.Errorf("delete Snapshot manifest: %w", err)
+			return fmt.Errorf("delete Template manifest: %w", err)
 		}
 		return nil
 	}
 }
 
-// purgeSnapshotVersionTombstones removes explicitly deleted versions (#151):
+// purgeTemplateVersionTombstones removes explicitly deleted versions (#151):
 // the registry manifest first, then the row. A version a Sandbox references
-// waits, as under a deleted Snapshot.
-func (s *Server) purgeSnapshotVersionTombstones(ctx context.Context) error {
+// waits, as under a deleted Template.
+func (s *Server) purgeTemplateVersionTombstones(ctx context.Context) error {
 	if s.cfg.RegistryPushAddr == "" {
 		return nil
 	}
-	versions, err := s.q.ListDeletedSnapshotVersions(ctx, gcBatch)
+	versions, err := s.q.ListDeletedTemplateVersions(ctx, gcBatch)
 	if err != nil {
-		return fmt.Errorf("list deleted Snapshot versions: %w", err)
+		return fmt.Errorf("list deleted Template versions: %w", err)
 	}
 	for _, version := range versions {
-		snap, err := s.q.GetSnapshotIncludingDeleted(ctx, version.SnapshotID)
+		snap, err := s.q.GetTemplateIncludingDeleted(ctx, version.TemplateID)
 		if err != nil {
-			return fmt.Errorf("get Snapshot of deleted version: %w", err)
+			return fmt.Errorf("get Template of deleted version: %w", err)
 		}
-		if err := s.purgeSnapshotVersion(ctx, registry.Repo(snap.ID, platformName(snap)), version); err != nil {
+		if err := s.purgeTemplateVersion(ctx, registry.Repo(snap.ID, platformName(snap)), version); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// purgeSnapshotVersion removes one version unless a Sandbox references it
+// purgeTemplateVersion removes one version unless a Sandbox references it
 // (schema.md: the reference retains it): the manifest first, when no other
 // live version names the digest, then the row. Rows go one at a time, so the
 // last of several versions sharing a digest sees no other and takes the
 // manifest with it (#152).
-func (s *Server) purgeSnapshotVersion(ctx context.Context, repo string, version store.SnapshotVersion) error {
-	removable, manifest, err := s.snapshotVersionGarbage(ctx, repo, version)
+func (s *Server) purgeTemplateVersion(ctx context.Context, repo string, version store.TemplateVersion) error {
+	removable, manifest, err := s.templateVersionGarbage(ctx, repo, version)
 	if err != nil || !removable {
 		return err
 	}
-	var manifests []store.SnapshotVersion
+	var manifests []store.TemplateVersion
 	if manifest {
 		manifests = append(manifests, version)
 	}
-	return deleteObjectsThenRows(ctx, manifests, s.deleteSnapshotManifest(repo),
+	return deleteObjectsThenRows(ctx, manifests, s.deleteTemplateManifest(repo),
 		func(ctx context.Context) error {
 			return s.purgeTx(ctx, func(q *store.Queries) error {
 				// The current pointer restricts the delete; this only clears it
-				// on a deleted Snapshot, never a live one.
-				if err := q.ClearSnapshotCurrent(ctx, version.SnapshotID); err != nil {
-					return fmt.Errorf("clear Snapshot current: %w", err)
+				// on a deleted Template, never a live one.
+				if err := q.ClearTemplateCurrent(ctx, version.TemplateID); err != nil {
+					return fmt.Errorf("clear Template current: %w", err)
 				}
-				if err := q.DeleteSnapshotVersion(ctx, store.DeleteSnapshotVersionParams{
-					ID: version.ID, SnapshotID: version.SnapshotID,
+				if err := q.DeleteTemplateVersion(ctx, store.DeleteTemplateVersionParams{
+					ID: version.ID, TemplateID: version.TemplateID,
 				}); err != nil {
-					return fmt.Errorf("delete Snapshot version: %w", err)
+					return fmt.Errorf("delete Template version: %w", err)
 				}
 				return nil
 			})

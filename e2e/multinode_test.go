@@ -289,7 +289,7 @@ func TestRetireNode(t *testing.T) {
 	if n := psqlCount(t, fmt.Sprintf(`
 		WITH b AS (
 			INSERT INTO sandboxes
-				(id, owner_id, kind, name, state, node_id, snapshot_digest, cpu, memory)
+				(id, owner_id, kind, name, state, node_id, template_digest, cpu, memory)
 			VALUES (gen_random_uuid(), (SELECT id FROM users LIMIT 1), 'build',
 				'e2e-build-%d', 'stopped', '%s', '', 1, 1073741824)
 			RETURNING 1

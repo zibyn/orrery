@@ -115,6 +115,20 @@ class SandboxTest(unittest.TestCase):
                     self.assertEqual(bodies[0]["disk"], disk)
                 self.assertEqual(sandbox.disk, effective)
 
+    def test_template_is_sent_and_decoded(self) -> None:
+        sent = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(201, json={
+                "id": "sb-1", "state": "pending",
+                "template": "registry.example/templates/x@sha256:abc",
+            })
+
+        sandbox = client(handler).create_sandbox(template="tv-1")
+        self.assertEqual(sent[0]["template"], "tv-1")
+        self.assertEqual(sandbox.template, "registry.example/templates/x@sha256:abc")
+
     def test_sandbox_diagnostics_and_old_responses(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={

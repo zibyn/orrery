@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Plus, Upload, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
-import { api, listAll, type ListResponse, type Secret, type Snapshot } from '@/api'
+import { api, listAll, type ListResponse, type Secret, type Template } from '@/api'
 import { notifyError } from '@/lib/notify'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardFooter } from '@/components/ui/card'
@@ -20,33 +20,33 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  snapshotVersionSchema,
-  type SnapshotVersionFormFields,
-  type SnapshotVersionFormValues,
-} from '@/lib/snapshot-form'
-import { baseSnapshotOptions } from '@/lib/snapshots'
+  templateVersionSchema,
+  type TemplateVersionFormFields,
+  type TemplateVersionFormValues,
+} from '@/lib/template-form'
+import { baseTemplateOptions } from '@/lib/templates'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 
-// The build-or-import form shared by a new version and a new Snapshot. A
+// The build-or-import form shared by a new version and a new Template. A
 // rejected onSubmit shows its error under the form.
-export function SnapshotVersionForm({
+export function TemplateVersionForm({
   initial,
   above,
   onSubmit,
   onCancel,
 }: {
-  initial: SnapshotVersionFormFields
+  initial: TemplateVersionFormFields
   above?: ReactNode
-  onSubmit: (values: SnapshotVersionFormValues) => Promise<void>
+  onSubmit: (values: TemplateVersionFormValues) => Promise<void>
   onCancel: () => void
 }) {
   const [error, setError] = useState<string>()
   // Secret row index to its message, so a bad row shows its error in place.
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({})
-  const snapshots = useQuery({
-    queryKey: ['snapshots'],
-    queryFn: () => listAll<Snapshot>('/snapshots'),
+  const templates = useQuery({
+    queryKey: ['templates'],
+    queryFn: () => listAll<Template>('/templates'),
   })
   const secrets = useQuery({
     queryKey: ['secrets'],
@@ -58,7 +58,7 @@ export function SnapshotVersionForm({
     onSubmit: async ({ value }) => {
       setError(undefined)
       setRowErrors({})
-      const parsed = snapshotVersionSchema.safeParse(value)
+      const parsed = templateVersionSchema.safeParse(value)
       if (!parsed.success) {
         const rows: Record<number, string> = {}
         for (const issue of parsed.error.issues) {
@@ -78,7 +78,7 @@ export function SnapshotVersionForm({
     },
   })
 
-  const baseOptions = baseSnapshotOptions(snapshots.data ?? [])
+  const baseOptions = baseTemplateOptions(templates.data ?? [])
   const secretOptions = secrets.data?.items.map((secret) => (
     <NativeSelectOption key={secret.name} value={secret.name}>
       {secret.name}

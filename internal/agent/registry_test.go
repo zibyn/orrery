@@ -14,7 +14,7 @@ func TestRegistryCredentialMatchesImageHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const ref = "127.0.0.1:15000/snapshots/0192@sha256:abc"
+	const ref = "127.0.0.1:15000/templates/0192@sha256:abc"
 	header := authHeader(cred, ref)
 	if header == "" {
 		t.Fatalf("no auth for %s", ref)

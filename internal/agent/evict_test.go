@@ -20,7 +20,7 @@ func TestContainerdImageEviction(t *testing.T) {
 	target := digest.Digest("sha256:" + strings.Repeat("a", 64))
 	created := time.Unix(1234, 0)
 	for _, name := range []string{
-		"127.0.0.1:15000/snapshots/x@" + target.String(),
+		"127.0.0.1:15000/templates/x@" + target.String(),
 		"127.0.0.1:15000/e2e-evict:1",
 	} {
 		image := containerdCachedImage(images.Image{
@@ -68,7 +68,7 @@ func TestSandboxPinsSurviveStop(t *testing.T) {
 	sandboxDir := filepath.Join(root, "sandboxes", uuid.NewString())
 	split := "sha256:" + "abcdef"
 	if err := writeSandboxPins(sandboxDir, sandboxPins{
-		ImageDigest: "127.0.0.1:15000/snapshots/x@" + split,
+		ImageDigest: "127.0.0.1:15000/templates/x@" + split,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +117,12 @@ func TestImageEvictionUsesLastUsed(t *testing.T) {
 	root := t.TempDir()
 	used := cachedImage{
 		ID:          "sha256:used",
-		RepoDigests: []string{"registry.example/snapshots/x@sha256:used"},
+		RepoDigests: []string{"registry.example/templates/x@sha256:used"},
 		Created:     1000,
 	}
 	untouched := cachedImage{ID: "sha256:untouched", Created: 2000}
 
-	touchImageUsage(root, "registry.example/snapshots/x@sha256:used")
+	touchImageUsage(root, "registry.example/templates/x@sha256:used")
 	usage := loadImageUsage(root)
 	if got := imageLastUsed(usage, untouched); !got.Equal(time.Unix(2000, 0)) {
 		t.Fatalf("untouched image clock = %v, want Created", got)

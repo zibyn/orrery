@@ -25,7 +25,7 @@ func (n *nodeService) recordBuildObserved(ctx context.Context, nodeID uuid.UUID,
 	if err != nil {
 		return
 	}
-	version, err := n.s.q.GetSnapshotVersionByID(ctx, versionID)
+	version, err := n.s.q.GetTemplateVersionByID(ctx, versionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
 	}
@@ -33,7 +33,7 @@ func (n *nodeService) recordBuildObserved(ctx context.Context, nodeID uuid.UUID,
 		n.s.log.Warn("record BuildObserved", "version_id", versionID, "error", err)
 		return
 	}
-	if version.State != string(SnapshotVersionBuilding) || version.BuildSandboxID == nil || version.BuildExecID == nil {
+	if version.State != string(TemplateVersionBuilding) || version.BuildSandboxID == nil || version.BuildExecID == nil {
 		return
 	}
 	sb, err := n.s.q.GetSandboxIncludingDeleted(ctx, *version.BuildSandboxID)
@@ -54,15 +54,15 @@ func (n *nodeService) recordBuildObserved(ctx context.Context, nodeID uuid.UUID,
 		n.finishBuildObserved(ctx, version, sb, nil, "build_failed")
 		return
 	}
-	snapshot, err := n.s.q.GetSnapshotIncludingDeleted(ctx, version.SnapshotID)
+	template, err := n.s.q.GetTemplateIncludingDeleted(ctx, version.TemplateID)
 	if err != nil {
-		n.s.log.Warn("record BuildObserved Snapshot", "version_id", versionID, "error", err)
+		n.s.log.Warn("record BuildObserved Template", "version_id", versionID, "error", err)
 		return
 	}
 	// The Agent pushed to the registry the Node reaches; verify the manifest
 	// through the Control Plane's push address before moving the pointer.
 	ref := registry.Ref(n.s.cfg.RegistryPushAddr,
-		registry.Repo(snapshot.ID, platformName(snapshot)), obs.Digest)
+		registry.Repo(template.ID, platformName(template)), obs.Digest)
 	verifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := registry.VerifyDigest(verifyCtx, ref, n.s.cfg.RegistryCredentialDoc); err != nil {
@@ -83,7 +83,7 @@ func (n *nodeService) recordBuildObserved(ctx context.Context, nodeID uuid.UUID,
 		n.s.log.Warn("encode build provenance", "version_id", versionID, "error", err)
 		return
 	}
-	n.finishBuildObserved(ctx, version, sb, &store.MarkSnapshotVersionReadyParams{
+	n.finishBuildObserved(ctx, version, sb, &store.MarkTemplateVersionReadyParams{
 		ID: version.ID, Digest: &obs.Digest, Provenance: provenance,
 	}, "")
 }
@@ -102,8 +102,8 @@ func buildFailureCause(cause string) string {
 // finishBuildObserved commits the version transition, the current pointer,
 // the Exec result and the Allocation release together. A conditional update
 // losing the race to a cancel or timeout writes nothing and is dropped.
-func (n *nodeService) finishBuildObserved(ctx context.Context, version store.SnapshotVersion,
-	sb store.Sandbox, ready *store.MarkSnapshotVersionReadyParams, cause string) {
+func (n *nodeService) finishBuildObserved(ctx context.Context, version store.TemplateVersion,
+	sb store.Sandbox, ready *store.MarkTemplateVersionReadyParams, cause string) {
 	tx, err := n.s.pool.Begin(ctx)
 	if err != nil {
 		n.s.log.Warn("begin build observation", "version_id", version.ID, "error", err)
@@ -112,21 +112,21 @@ func (n *nodeService) finishBuildObserved(ctx context.Context, version store.Sna
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := n.s.q.WithTx(tx)
 	if ready != nil {
-		if _, err := q.MarkSnapshotVersionReady(ctx, *ready); err != nil {
+		if _, err := q.MarkTemplateVersionReady(ctx, *ready); err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				n.s.log.Warn("mark build ready", "version_id", version.ID, "error", err)
 			}
 			return
 		}
-		// A tombstoned Snapshot keeps its pointer; the version still ends ready.
-		if _, err := q.SetSnapshotCurrentVersion(ctx, store.SetSnapshotCurrentVersionParams{
-			ID: version.SnapshotID, VersionID: &version.ID,
+		// A tombstoned Template keeps its pointer; the version still ends ready.
+		if _, err := q.SetTemplateCurrentVersion(ctx, store.SetTemplateCurrentVersionParams{
+			ID: version.TemplateID, VersionID: &version.ID,
 		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			n.s.log.Warn("move Snapshot current pointer", "version_id", version.ID, "error", err)
+			n.s.log.Warn("move Template current pointer", "version_id", version.ID, "error", err)
 			return
 		}
 	} else {
-		if _, err := q.MarkSnapshotVersionFailed(ctx, store.MarkSnapshotVersionFailedParams{
+		if _, err := q.MarkTemplateVersionFailed(ctx, store.MarkTemplateVersionFailedParams{
 			ID: version.ID, Cause: &cause,
 		}); err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
@@ -155,21 +155,21 @@ func (n *nodeService) finishBuildObserved(ctx context.Context, version store.Sna
 		n.s.log.Warn("commit build observation", "version_id", version.ID, "error", err)
 		return
 	}
-	action := "snapshot.version.build.failed"
+	action := "template.version.build.failed"
 	detail := map[string]any{"version": version.ID.String(), "cause": cause}
 	if ready != nil {
-		action = "snapshot.version.build"
+		action = "template.version.build"
 		detail["digest"] = *ready.Digest
 	}
-	owner := snapshotOwner(ctx, n.s.q, version.SnapshotID)
-	n.s.auditAs(ctx, owner, nil, action, "snapshot", version.SnapshotID.String(), detail)
+	owner := templateOwner(ctx, n.s.q, version.TemplateID)
+	n.s.auditAs(ctx, owner, nil, action, "template", version.TemplateID.String(), detail)
 	n.s.reconcile.notify()
 }
 
-// snapshotOwner resolves the User a Snapshot belongs to, for audit records
+// templateOwner resolves the User a Template belongs to, for audit records
 // written from an Agent observation (which carries no principal).
-func snapshotOwner(ctx context.Context, q *store.Queries, snapshotID uuid.UUID) *uuid.UUID {
-	snap, err := q.GetSnapshotIncludingDeleted(ctx, snapshotID)
+func templateOwner(ctx context.Context, q *store.Queries, templateID uuid.UUID) *uuid.UUID {
+	snap, err := q.GetTemplateIncludingDeleted(ctx, templateID)
 	if err != nil || snap.OwnerID == nil {
 		return nil
 	}

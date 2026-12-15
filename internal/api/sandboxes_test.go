@@ -47,7 +47,7 @@ func TestSandboxListOwner(t *testing.T) {
 }
 
 // api.md §3: runtime is `container` (the default) or `local`; anything else is
-// invalid. Local has no Snapshot.
+// invalid. Local has no Template.
 func TestSandboxRuntimeRequest(t *testing.T) {
 	str := func(v string) *string { return &v }
 	tests := []struct {
@@ -55,7 +55,7 @@ func TestSandboxRuntimeRequest(t *testing.T) {
 		raw      *string
 		runtime  string
 		code     string
-		snapshot *string
+		template *string
 		wantCode string
 	}{
 		{name: "omitted defaults to container", raw: nil, runtime: "container"},
@@ -63,17 +63,17 @@ func TestSandboxRuntimeRequest(t *testing.T) {
 		{name: "container", raw: str("container"), runtime: "container"},
 		{name: "local", raw: str("local"), runtime: "local"},
 		{name: "unknown", raw: str("podman"), code: "invalid_request"},
-		{name: "local with a Snapshot", raw: str("local"), code: "unsupported", snapshot: str("default")},
-		{name: "local with an empty Snapshot is fine", raw: str("local"), runtime: "local", snapshot: str("")},
-		{name: "container with a Snapshot", raw: str("container"), runtime: "container", snapshot: str("default")},
+		{name: "local with a Template", raw: str("local"), code: "unsupported", template: str("default")},
+		{name: "local with an empty Template is fine", raw: str("local"), runtime: "local", template: str("")},
+		{name: "container with a Template", raw: str("container"), runtime: "container", template: str("default")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var snapshot *string
-			if tt.snapshot != nil {
-				snapshot = tt.snapshot
+			var template *string
+			if tt.template != nil {
+				template = tt.template
 			}
-			req := createSandboxRequest{Runtime: tt.raw, Snapshot: snapshot}
+			req := createSandboxRequest{Runtime: tt.raw, Template: template}
 			got, code, _ := sandboxRuntime(req)
 			if tt.code != "" {
 				if code != tt.code {
@@ -174,7 +174,7 @@ func TestCreateSandboxRejectsLinks(t *testing.T) {
 	}
 	source := a.containerSandbox()
 	rejected := a.do(http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(a.user),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(a.user),
 		"links": map[string]any{"from": []string{source.ID}},
 	})
 	if rejected.code != http.StatusBadRequest {
@@ -191,7 +191,7 @@ func TestCreateSandboxRejectsLinks(t *testing.T) {
 	}
 
 	created := a.do(http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(a.user),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(a.user),
 	})
 	created.want(t, http.StatusCreated)
 	if bytes.Contains(created.body, []byte(`"links"`)) {

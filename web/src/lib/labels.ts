@@ -158,8 +158,8 @@ export function scopeLabel(scope: string): string {
 }
 
 export function sourceLabel(source: string): string {
-  if (source === 'build') return m.snapshot_source_build()
-  if (source === 'import') return m.snapshot_source_import()
+  if (source === 'build') return m.template_source_build()
+  if (source === 'import') return m.template_source_import()
   return source
 }
 

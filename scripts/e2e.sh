@@ -120,7 +120,7 @@ export ORRERY_APPS_DOMAIN="${ORRERY_APPS_DOMAIN:-apps.test}"
 # buildkitd running at their default sockets under /run/orrery (the bundled runtime;
 # scripts/ci-e2e-node.sh sets them up as install.sh does), ctr and buildctl on
 # PATH, and ORRERY_E2E_BUILDKIT=unix:///run/orrery/buildkit/buildkitd.sock for
-# snapshot builds. ORRERY_E2E_CTR replaces `ctr --address <the Agent's
+# Template builds. ORRERY_E2E_CTR replaces `ctr --address <the Agent's
 # socket>` with one executable. ORRERY_E2E_ISOLATION=runsc runs every Agent
 # under runsc.
 # GPU scenarios are skipped unless a GPU host is reachable over SSH:
@@ -155,8 +155,8 @@ E2E_OIDC_ISSUER_URL="http://polaris.invalid"
 E2E_OIDC_SECRET="orrery-oidc-secret"
 E2E_OIDC_WEBHOOK_SECRET="orrery-e2e-webhook-secret"
 
-# Every Sandbox without an explicit snapshot runs the deployment default
-# platform Snapshot (api.md §3, defaults.md). The Control Plane imports it into
+# Every Sandbox without an explicit template runs the deployment default
+# platform Template (api.md §3, defaults.md). The Control Plane imports it into
 # the platform registry at startup. The source is the local unauthenticated
 # registry-source service, so the run never depends on Docker Hub availability
 # or anonymous rate limits; the image is pushed there below, before the server
@@ -167,7 +167,8 @@ BASE_IMAGE="${ORRERY_E2E_BASE_IMAGE:-alpine:3.22}"
 if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
   docker pull "$BASE_IMAGE" >/dev/null
 fi
-export ORRERY_DEFAULT_SNAPSHOT="${ORRERY_DEFAULT_SNAPSHOT:-alpine-3.22}"
+export ORRERY_DEFAULT_TEMPLATE="${ORRERY_DEFAULT_TEMPLATE:-alpine-3.22}"
+export ORRERY_E2E_GPU_TEMPLATE="${ORRERY_E2E_GPU_TEMPLATE:-cuda}"
 
 CONSOLE_AGENT_PID=""
 cleanup() {
@@ -176,7 +177,7 @@ cleanup() {
   if [ "$code" -ne 0 ]; then
     "${COMPOSE[@]}" logs --no-color --tail 400 server 2>&1 | grep -v '"msg":"request"' | tail -40 || true
     "${COMPOSE[@]}" logs --no-color registry 2>&1 |
-      grep -E '(PUT|POST) /v2/snapshots|level=error' | tail -20 || true
+      grep -E '(PUT|POST) /v2/templates|level=error' | tail -20 || true
     "${COMPOSE[@]}" logs --no-color --tail 100 rustfs 2>&1 | grep -iE 'error|warn' | tail -10 || true
   fi
   if [ -n "$CONSOLE_AGENT_PID" ]; then
@@ -192,7 +193,7 @@ trap cleanup EXIT
 "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 
 # RustFS and the platform registry are behind the object-store and image-pull
-# scenarios, and the Control Plane imports the configured platform_snapshots
+# scenarios, and the Control Plane imports the configured platform_templates
 # at startup, so both must be serving first. The registry answers 401 without
 # credentials once it is serving.
 "${COMPOSE[@]}" up -d rustfs rustfs-init registry registry-source
@@ -234,11 +235,11 @@ if [ -z "$SOURCE_DIGEST" ]; then
 fi
 ORRERY_E2E_ALPINE_REF="${SOURCE_HOST}:5000/alpine@${SOURCE_DIGEST}"
 export ORRERY_E2E_ALPINE_REF
-SNAPSHOTS_YAML="  - {name: ${ORRERY_DEFAULT_SNAPSHOT}, ref: ${ORRERY_E2E_ALPINE_REF}, default: true}"
+TEMPLATES_YAML="  - {name: ${ORRERY_DEFAULT_TEMPLATE}, ref: ${ORRERY_E2E_ALPINE_REF}, description: Alpine 3.22 base image, default: true}"
 # gpu-sandbox-ready runs nvidia-smi inside the Sandbox, which the default
 # Alpine image cannot (gpu_test.go). ORRERY_E2E_CUDA_IMAGE names a local image
-# to publish as the `cuda` platform Snapshot for GPU hosts; it is the GPU
-# default, so a GPU create without snapshot pins it.
+# to publish as the `cuda` platform Template for GPU hosts; it is the GPU
+# default, so a GPU create without template pins it.
 if [ -n "${ORRERY_E2E_CUDA_IMAGE:-}" ]; then
   docker tag "${ORRERY_E2E_CUDA_IMAGE}" "${SOURCE_REGISTRY}/e2e-cuda:latest"
   docker push "${SOURCE_REGISTRY}/e2e-cuda:latest" >/dev/null
@@ -249,7 +250,7 @@ if [ -n "${ORRERY_E2E_CUDA_IMAGE:-}" ]; then
     echo "the local source registry did not return a digest for the CUDA image" >&2
     exit 1
   fi
-  SNAPSHOTS_YAML+=$'\n'"  - {name: ${ORRERY_E2E_GPU_SNAPSHOT:-cuda}, ref: ${SOURCE_HOST}:5000/e2e-cuda@${CUDA_DIGEST}, default_gpu: true}"
+  TEMPLATES_YAML+=$'\n'"  - {name: ${ORRERY_E2E_GPU_TEMPLATE}, ref: ${SOURCE_HOST}:5000/e2e-cuda@${CUDA_DIGEST}, description: CUDA runtime image for GPU Sandboxes, default_gpu: true}"
 fi
 
 # The Control Plane runs from config.yaml: the e2e scenario for the deployment config.
@@ -297,8 +298,8 @@ registry:
   push_addr: ${ORRERY_REGISTRY_PUSH_ADDR}
   username: orrery
   password: orrery-registry-password
-platform_snapshots:
-${SNAPSHOTS_YAML}
+platform_templates:
+${TEMPLATES_YAML}
 EOF
 chmod 644 "$ORRERY_CONFIG_DIR/config.yaml"
 echo "config.yaml: ${ORRERY_CONFIG_DIR}/config.yaml"
@@ -317,37 +318,37 @@ if [ "$code" != "401" ]; then
   exit 1
 fi
 
-# The default platform Snapshot is imported in the background at startup; wait
-# until it is ready so every Sandbox that omits `snapshot` can be created.
+# The default platform Template is imported in the background at startup; wait
+# until it is ready so every Sandbox that omits `template` can be created.
 ready=""
 for _ in $(seq 1 180); do
   ready="$("${COMPOSE[@]}" exec -T postgres psql -U orrery -d orrery -tAc \
-    "SELECT count(*) FROM snapshot_versions sv JOIN snapshots s ON s.id = sv.snapshot_id
-     WHERE s.owner_id IS NULL AND s.name = '${ORRERY_DEFAULT_SNAPSHOT}' AND sv.state = 'ready'" \
+    "SELECT count(*) FROM template_versions tv JOIN templates t ON t.id = tv.template_id
+     WHERE t.owner_id IS NULL AND t.name = '${ORRERY_DEFAULT_TEMPLATE}' AND tv.state = 'ready'" \
     2>/dev/null | tr -d '[:space:]')"
   [ "$ready" = "1" ] && break
   sleep 1
 done
 if [ "$ready" != "1" ]; then
-  echo "platform Snapshot ${ORRERY_DEFAULT_SNAPSHOT} did not become ready" >&2
+  echo "platform Template ${ORRERY_DEFAULT_TEMPLATE} did not become ready" >&2
   "${COMPOSE[@]}" logs --no-color server registry >&2 || true
   exit 1
 fi
 
-# The GPU scenario names its own platform Snapshot (gpu_test.go).
+# The GPU scenario names its own platform Template (gpu_test.go).
 if [ -n "${ORRERY_E2E_CUDA_IMAGE:-}" ]; then
-  gpu_snapshot="${ORRERY_E2E_GPU_SNAPSHOT:-cuda}"
+  gpu_template="${ORRERY_E2E_GPU_TEMPLATE}"
   ready=""
   for _ in $(seq 1 180); do
     ready="$("${COMPOSE[@]}" exec -T postgres psql -U orrery -d orrery -tAc \
-      "SELECT count(*) FROM snapshot_versions sv JOIN snapshots s ON s.id = sv.snapshot_id
-       WHERE s.owner_id IS NULL AND s.name = '${gpu_snapshot}' AND sv.state = 'ready'" \
+      "SELECT count(*) FROM template_versions tv JOIN templates t ON t.id = tv.template_id
+       WHERE t.owner_id IS NULL AND t.name = '${gpu_template}' AND tv.state = 'ready'" \
       2>/dev/null | tr -d '[:space:]')"
     [ "$ready" = "1" ] && break
     sleep 1
   done
   if [ "$ready" != "1" ]; then
-    echo "platform Snapshot ${gpu_snapshot} did not become ready" >&2
+    echo "platform Template ${gpu_template} did not become ready" >&2
     "${COMPOSE[@]}" logs --no-color server registry >&2 || true
     exit 1
   fi
@@ -473,5 +474,6 @@ ORRERY_E2E_S3_SECRET_KEY="$ORRERY_S3_SECRET_KEY" \
 ORRERY_E2E_REGISTRY_ADDR="$ORRERY_REGISTRY_ADDR" \
 ORRERY_E2E_REGISTRY_CREDENTIAL="$ORRERY_REGISTRY_CREDENTIAL" \
 ORRERY_E2E_ALPINE_REF="$ORRERY_E2E_ALPINE_REF" \
-ORRERY_E2E_PLATFORM_SNAPSHOT="$ORRERY_DEFAULT_SNAPSHOT" \
+ORRERY_E2E_PLATFORM_TEMPLATE="$ORRERY_DEFAULT_TEMPLATE" \
+ORRERY_E2E_GPU_TEMPLATE="$ORRERY_E2E_GPU_TEMPLATE" \
 "$GO" test -tags e2e -count=1 "$@" ./e2e/...

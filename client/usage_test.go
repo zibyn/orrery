@@ -13,7 +13,7 @@ import (
 func sandboxJSON(extra map[string]any) map[string]any {
 	body := map[string]any{
 		"id": "sb-1", "name": "one", "runtime": "container", "state": "ready",
-		"labels": map[string]string{}, "snapshot": "", "cpu": 0.5,
+		"labels": map[string]string{}, "template": "", "cpu": 0.5,
 		"memory": 1 << 20, "idle_stop": 0, "conditions": []string{},
 		"created_at": "2026-01-01T00:00:00Z",
 	}

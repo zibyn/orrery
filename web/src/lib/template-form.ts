@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { CreateSnapshotVersionRequest } from '@/api'
+import type { CreateTemplateVersionRequest } from '@/api'
 import { m } from '@/paraglide/messages'
 
 // The new-version form covers build and import from api.md §2; build contexts
@@ -8,12 +8,12 @@ import { m } from '@/paraglide/messages'
 // version. Validation messages resolve in the current language.
 const secretRow = z
   .object({ id: z.string().trim(), name: z.string().trim() })
-  .refine((row) => !row.id === !row.name, { error: () => m.snapshot_form_secret_incomplete() })
+  .refine((row) => !row.id === !row.name, { error: () => m.template_form_secret_incomplete() })
 
 const buildSchema = z.object({
   source: z.literal('build'),
   dockerfile: z.string().refine((text) => text.trim() !== '', {
-    error: () => m.snapshot_form_dockerfile_required(),
+    error: () => m.template_form_dockerfile_required(),
   }),
   base: z.string(),
   contexts: z.record(z.string(), z.string()),
@@ -22,7 +22,7 @@ const buildSchema = z.object({
     const seen = new Set<string>()
     rows.forEach((row, index) => {
       if (row.id && seen.has(row.id)) {
-        ctx.addIssue({ code: 'custom', path: [index, 'id'], message: m.snapshot_form_secret_duplicate() })
+        ctx.addIssue({ code: 'custom', path: [index, 'id'], message: m.template_form_secret_duplicate() })
       }
       seen.add(row.id)
     })
@@ -32,16 +32,16 @@ const buildSchema = z.object({
 // The server's `invalid` stays authoritative; it resolves a tag to its digest.
 const importSchema = z.object({
   source: z.literal('import'),
-  ref: z.string().trim().min(1, { error: () => m.snapshot_form_ref_required() }),
+  ref: z.string().trim().min(1, { error: () => m.template_form_ref_required() }),
   authSecret: z.string(),
 })
 
-export const snapshotVersionSchema = z.discriminatedUnion('source', [buildSchema, importSchema])
+export const templateVersionSchema = z.discriminatedUnion('source', [buildSchema, importSchema])
 
-export type SnapshotVersionFormValues = z.infer<typeof snapshotVersionSchema>
+export type TemplateVersionFormValues = z.infer<typeof templateVersionSchema>
 
 // The form's fields hold both sources at once, so switching source keeps input.
-export type SnapshotVersionFormFields = {
+export type TemplateVersionFormFields = {
   source: 'build' | 'import'
   dockerfile: string
   base: string
@@ -54,9 +54,9 @@ export type SnapshotVersionFormFields = {
 // formFieldsFromRequest fills the form from the body an earlier version was
 // created from; no body gives an empty build form.
 export function formFieldsFromRequest(
-  request: CreateSnapshotVersionRequest | undefined,
-): SnapshotVersionFormFields {
-  const fields: SnapshotVersionFormFields = {
+  request: CreateTemplateVersionRequest | undefined,
+): TemplateVersionFormFields {
+  const fields: TemplateVersionFormFields = {
     source: 'build',
     dockerfile: '',
     base: '',
@@ -86,9 +86,9 @@ export function formFieldsFromRequest(
   return fields
 }
 
-export function buildSnapshotVersionBody(
-  values: SnapshotVersionFormValues,
-): CreateSnapshotVersionRequest {
+export function buildTemplateVersionBody(
+  values: TemplateVersionFormValues,
+): CreateTemplateVersionRequest {
   if (values.source === 'import') {
     return {
       import: { ref: values.ref, ...(values.authSecret ? { auth_secret: values.authSecret } : {}) },

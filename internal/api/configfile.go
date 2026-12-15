@@ -85,7 +85,7 @@ type fileConfig struct {
 		Username string `yaml:"username"`
 		Password string `yaml:"password"`
 	} `yaml:"registry"`
-	PlatformSnapshots []platformSnapshotFile `yaml:"platform_snapshots"`
+	PlatformTemplates []platformTemplateFile `yaml:"platform_templates"`
 	Egress            struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
@@ -97,11 +97,12 @@ type encryptionKeyFile struct {
 	Key string `yaml:"key"`
 }
 
-type platformSnapshotFile struct {
-	Name       string `yaml:"name"`
-	Ref        string `yaml:"ref"`
-	Default    bool   `yaml:"default"`
-	DefaultGPU bool   `yaml:"default_gpu"`
+type platformTemplateFile struct {
+	Name        string `yaml:"name"`
+	Ref         string `yaml:"ref"`
+	Description string `yaml:"description"`
+	Default     bool   `yaml:"default"`
+	DefaultGPU  bool   `yaml:"default_gpu"`
 }
 
 func defaultFileConfig() *fileConfig {
@@ -414,7 +415,7 @@ func (f *fileConfig) toConfig(logger *slog.Logger) (Config, error) {
 	if err := f.registryCredential(&cfg); err != nil {
 		return Config{}, err
 	}
-	if err := f.platformSnapshots(&cfg); err != nil {
+	if err := f.platformTemplates(&cfg); err != nil {
 		return Config{}, err
 	}
 	// Egress Rules: syntax only, no required entries (defaults.md "egress").
@@ -556,35 +557,37 @@ func (f *fileConfig) registryCredential(cfg *Config) error {
 	return nil
 }
 
-func (f *fileConfig) platformSnapshots(cfg *Config) error {
+func (f *fileConfig) platformTemplates(cfg *Config) error {
 	seen := map[string]bool{}
 	defaults, gpuDefaults := 0, 0
-	for n, s := range f.PlatformSnapshots {
+	for n, s := range f.PlatformTemplates {
 		if !registry.ValidPlatformName(s.Name) {
-			return fmt.Errorf("platform_snapshots[%d]: name %q must be lowercase alphanumeric with . _ - separators", n, s.Name)
+			return fmt.Errorf("platform_templates[%d]: name %q must be lowercase alphanumeric with . _ - separators", n, s.Name)
 		}
 		if seen[s.Name] {
-			return fmt.Errorf("platform_snapshots[%d]: name %q is listed twice", n, s.Name)
+			return fmt.Errorf("platform_templates[%d]: name %q is listed twice", n, s.Name)
 		}
 		seen[s.Name] = true
 		if _, err := registry.ParseSourceRef(s.Ref); err != nil {
-			return fmt.Errorf("platform_snapshots[%d] (%s): %w", n, s.Name, err)
+			return fmt.Errorf("platform_templates[%d] (%s): %w", n, s.Name, err)
 		}
 		if s.Default {
 			defaults++
-			cfg.DefaultSnapshot = s.Name
+			cfg.DefaultTemplate = s.Name
 		}
 		if s.DefaultGPU {
 			gpuDefaults++
-			cfg.DefaultGPUSnapshot = s.Name
+			cfg.DefaultGPUTemplate = s.Name
 		}
-		cfg.PlatformSnapshots = append(cfg.PlatformSnapshots, PlatformSnapshot{Name: s.Name, Ref: s.Ref})
+		cfg.PlatformTemplates = append(cfg.PlatformTemplates, PlatformTemplate{
+			Name: s.Name, Ref: s.Ref, Description: s.Description,
+		})
 	}
 	if defaults > 1 {
-		return fmt.Errorf("platform_snapshots: at most one entry may set default: true")
+		return fmt.Errorf("platform_templates: at most one entry may set default: true")
 	}
 	if gpuDefaults > 1 {
-		return fmt.Errorf("platform_snapshots: at most one entry may set default_gpu: true")
+		return fmt.Errorf("platform_templates: at most one entry may set default_gpu: true")
 	}
 	return nil
 }

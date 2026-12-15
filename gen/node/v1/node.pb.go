@@ -806,7 +806,7 @@ type AgentMessage_ExecObserved struct {
 }
 
 type AgentMessage_BuildObserved struct {
-	// A Snapshot build reached a terminal state (node-protocol.md "构建").
+	// A Template build reached a terminal state (node-protocol.md "构建").
 	BuildObserved *BuildObserved `protobuf:"bytes,8,opt,name=build_observed,json=buildObserved,proto3,oneof"`
 }
 
@@ -1941,7 +1941,7 @@ func (x *ExecObserved) GetSandboxId() string {
 	return ""
 }
 
-// BuildObserved reports the terminal state of a Snapshot build. Success
+// BuildObserved reports the terminal state of a Template build. Success
 // carries the pushed manifest digest and the FROM digests BuildKit resolved;
 // failure carries one of timed_out, build_interrupted, node_lost or
 // build_failed (node-protocol.md "构建").
@@ -2024,7 +2024,7 @@ type ControlMessage struct {
 	//	*ControlMessage_StartExec
 	//	*ControlMessage_CancelExec
 	//	*ControlMessage_OpenTunnel
-	//	*ControlMessage_BuildSnapshot
+	//	*ControlMessage_BuildTemplate
 	//	*ControlMessage_MeshPeers
 	//	*ControlMessage_SandboxLinks
 	//	*ControlMessage_DropSandboxDisk
@@ -2127,10 +2127,10 @@ func (x *ControlMessage) GetOpenTunnel() *OpenTunnel {
 	return nil
 }
 
-func (x *ControlMessage) GetBuildSnapshot() *BuildSnapshot {
+func (x *ControlMessage) GetBuildTemplate() *BuildTemplate {
 	if x != nil {
-		if x, ok := x.Message.(*ControlMessage_BuildSnapshot); ok {
-			return x.BuildSnapshot
+		if x, ok := x.Message.(*ControlMessage_BuildTemplate); ok {
+			return x.BuildTemplate
 		}
 	}
 	return nil
@@ -2218,8 +2218,8 @@ type ControlMessage_OpenTunnel struct {
 	OpenTunnel *OpenTunnel `protobuf:"bytes,8,opt,name=open_tunnel,json=openTunnel,proto3,oneof"`
 }
 
-type ControlMessage_BuildSnapshot struct {
-	BuildSnapshot *BuildSnapshot `protobuf:"bytes,10,opt,name=build_snapshot,json=buildSnapshot,proto3,oneof"`
+type ControlMessage_BuildTemplate struct {
+	BuildTemplate *BuildTemplate `protobuf:"bytes,10,opt,name=build_template,json=buildTemplate,proto3,oneof"`
 }
 
 type ControlMessage_MeshPeers struct {
@@ -2258,7 +2258,7 @@ func (*ControlMessage_CancelExec) isControlMessage_Message() {}
 
 func (*ControlMessage_OpenTunnel) isControlMessage_Message() {}
 
-func (*ControlMessage_BuildSnapshot) isControlMessage_Message() {}
+func (*ControlMessage_BuildTemplate) isControlMessage_Message() {}
 
 func (*ControlMessage_MeshPeers) isControlMessage_Message() {}
 
@@ -2730,9 +2730,9 @@ func (x *MeshPeer) GetEndpoint() string {
 	return ""
 }
 
-// BuildSnapshot runs a Snapshot build on the Node's host build API
+// BuildTemplate runs a Template build on the Node's host build API
 // (node-protocol.md "构建", runtime.md §12).
-type BuildSnapshot struct {
+type BuildTemplate struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CommandId string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
 	VersionId string                 `protobuf:"bytes,2,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
@@ -2752,26 +2752,26 @@ type BuildSnapshot struct {
 	Limits         *Limits        `protobuf:"bytes,9,opt,name=limits,proto3" json:"limits,omitempty"`
 	TimeoutSeconds int64          `protobuf:"varint,10,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
 	// Registry repository the pushed manifest belongs to, e.g.
-	// `<registry>/snapshots/<snapshot_id>`.
+	// `<registry>/templates/<template_id>`.
 	PushRepository string `protobuf:"bytes,11,opt,name=push_repository,json=pushRepository,proto3" json:"push_repository,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
-func (x *BuildSnapshot) Reset() {
-	*x = BuildSnapshot{}
+func (x *BuildTemplate) Reset() {
+	*x = BuildTemplate{}
 	mi := &file_node_v1_node_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BuildSnapshot) String() string {
+func (x *BuildTemplate) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BuildSnapshot) ProtoMessage() {}
+func (*BuildTemplate) ProtoMessage() {}
 
-func (x *BuildSnapshot) ProtoReflect() protoreflect.Message {
+func (x *BuildTemplate) ProtoReflect() protoreflect.Message {
 	mi := &file_node_v1_node_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2783,82 +2783,82 @@ func (x *BuildSnapshot) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BuildSnapshot.ProtoReflect.Descriptor instead.
-func (*BuildSnapshot) Descriptor() ([]byte, []int) {
+// Deprecated: Use BuildTemplate.ProtoReflect.Descriptor instead.
+func (*BuildTemplate) Descriptor() ([]byte, []int) {
 	return file_node_v1_node_proto_rawDescGZIP(), []int{36}
 }
 
-func (x *BuildSnapshot) GetCommandId() string {
+func (x *BuildTemplate) GetCommandId() string {
 	if x != nil {
 		return x.CommandId
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetVersionId() string {
+func (x *BuildTemplate) GetVersionId() string {
 	if x != nil {
 		return x.VersionId
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetSandboxId() string {
+func (x *BuildTemplate) GetSandboxId() string {
 	if x != nil {
 		return x.SandboxId
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetExecId() string {
+func (x *BuildTemplate) GetExecId() string {
 	if x != nil {
 		return x.ExecId
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetDockerfile() string {
+func (x *BuildTemplate) GetDockerfile() string {
 	if x != nil {
 		return x.Dockerfile
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetBaseDigest() string {
+func (x *BuildTemplate) GetBaseDigest() string {
 	if x != nil {
 		return x.BaseDigest
 	}
 	return ""
 }
 
-func (x *BuildSnapshot) GetContexts() []*BuildContext {
+func (x *BuildTemplate) GetContexts() []*BuildContext {
 	if x != nil {
 		return x.Contexts
 	}
 	return nil
 }
 
-func (x *BuildSnapshot) GetSecrets() []*BuildSecret {
+func (x *BuildTemplate) GetSecrets() []*BuildSecret {
 	if x != nil {
 		return x.Secrets
 	}
 	return nil
 }
 
-func (x *BuildSnapshot) GetLimits() *Limits {
+func (x *BuildTemplate) GetLimits() *Limits {
 	if x != nil {
 		return x.Limits
 	}
 	return nil
 }
 
-func (x *BuildSnapshot) GetTimeoutSeconds() int64 {
+func (x *BuildTemplate) GetTimeoutSeconds() int64 {
 	if x != nil {
 		return x.TimeoutSeconds
 	}
 	return 0
 }
 
-func (x *BuildSnapshot) GetPushRepository() string {
+func (x *BuildTemplate) GetPushRepository() string {
 	if x != nil {
 		return x.PushRepository
 	}
@@ -4574,8 +4574,8 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"cancelExec\x12=\n" +
 	"\vopen_tunnel\x18\b \x01(\v2\x1a.orrery.node.v1.OpenTunnelH\x00R\n" +
 	"openTunnel\x12F\n" +
-	"\x0ebuild_snapshot\x18\n" +
-	" \x01(\v2\x1d.orrery.node.v1.BuildSnapshotH\x00R\rbuildSnapshot\x12:\n" +
+	"\x0ebuild_template\x18\n" +
+	" \x01(\v2\x1d.orrery.node.v1.BuildTemplateH\x00R\rbuildTemplate\x12:\n" +
 	"\n" +
 	"mesh_peers\x18\v \x01(\v2\x19.orrery.node.v1.MeshPeersH\x00R\tmeshPeers\x12C\n" +
 	"\rsandbox_links\x18\f \x01(\v2\x1c.orrery.node.v1.SandboxLinksH\x00R\fsandboxLinks\x12M\n" +
@@ -4614,7 +4614,7 @@ const file_node_v1_node_proto_rawDesc = "" +
 	"public_key\x18\x02 \x01(\tR\tpublicKey\x12%\n" +
 	"\x0esandbox_subnet\x18\x03 \x01(\tR\rsandboxSubnet\x12\x1a\n" +
 	"\bendpoint\x18\x04 \x01(\tR\bendpoint\"\xb9\x03\n" +
-	"\rBuildSnapshot\x12\x1d\n" +
+	"\rBuildTemplate\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x1d\n" +
 	"\n" +
@@ -4845,7 +4845,7 @@ var file_node_v1_node_proto_goTypes = []any{
 	(*SandboxLink)(nil),              // 34: orrery.node.v1.SandboxLink
 	(*MeshPeers)(nil),                // 35: orrery.node.v1.MeshPeers
 	(*MeshPeer)(nil),                 // 36: orrery.node.v1.MeshPeer
-	(*BuildSnapshot)(nil),            // 37: orrery.node.v1.BuildSnapshot
+	(*BuildTemplate)(nil),            // 37: orrery.node.v1.BuildTemplate
 	(*BuildContext)(nil),             // 38: orrery.node.v1.BuildContext
 	(*BuildSecret)(nil),              // 39: orrery.node.v1.BuildSecret
 	(*OpenTunnel)(nil),               // 40: orrery.node.v1.OpenTunnel
@@ -4897,7 +4897,7 @@ var file_node_v1_node_proto_depIdxs = []int32{
 	53, // 22: orrery.node.v1.ControlMessage.start_exec:type_name -> orrery.node.v1.StartExec
 	54, // 23: orrery.node.v1.ControlMessage.cancel_exec:type_name -> orrery.node.v1.CancelExec
 	40, // 24: orrery.node.v1.ControlMessage.open_tunnel:type_name -> orrery.node.v1.OpenTunnel
-	37, // 25: orrery.node.v1.ControlMessage.build_snapshot:type_name -> orrery.node.v1.BuildSnapshot
+	37, // 25: orrery.node.v1.ControlMessage.build_template:type_name -> orrery.node.v1.BuildTemplate
 	35, // 26: orrery.node.v1.ControlMessage.mesh_peers:type_name -> orrery.node.v1.MeshPeers
 	33, // 27: orrery.node.v1.ControlMessage.sandbox_links:type_name -> orrery.node.v1.SandboxLinks
 	52, // 28: orrery.node.v1.ControlMessage.drop_sandbox_disk:type_name -> orrery.node.v1.DropSandboxDisk
@@ -4908,9 +4908,9 @@ var file_node_v1_node_proto_depIdxs = []int32{
 	31, // 33: orrery.node.v1.SandboxService.endpoints:type_name -> orrery.node.v1.ServiceEndpoint
 	34, // 34: orrery.node.v1.SandboxLinks.links:type_name -> orrery.node.v1.SandboxLink
 	36, // 35: orrery.node.v1.MeshPeers.peers:type_name -> orrery.node.v1.MeshPeer
-	38, // 36: orrery.node.v1.BuildSnapshot.contexts:type_name -> orrery.node.v1.BuildContext
-	39, // 37: orrery.node.v1.BuildSnapshot.secrets:type_name -> orrery.node.v1.BuildSecret
-	49, // 38: orrery.node.v1.BuildSnapshot.limits:type_name -> orrery.node.v1.Limits
+	38, // 36: orrery.node.v1.BuildTemplate.contexts:type_name -> orrery.node.v1.BuildContext
+	39, // 37: orrery.node.v1.BuildTemplate.secrets:type_name -> orrery.node.v1.BuildSecret
+	49, // 38: orrery.node.v1.BuildTemplate.limits:type_name -> orrery.node.v1.Limits
 	41, // 39: orrery.node.v1.OpenTunnel.agent_http:type_name -> orrery.node.v1.AgentHTTP
 	42, // 40: orrery.node.v1.OpenTunnel.sandbox_port:type_name -> orrery.node.v1.SandboxPort
 	49, // 41: orrery.node.v1.CreateSandbox.limits:type_name -> orrery.node.v1.Limits
@@ -4969,7 +4969,7 @@ func file_node_v1_node_proto_init() {
 		(*ControlMessage_StartExec)(nil),
 		(*ControlMessage_CancelExec)(nil),
 		(*ControlMessage_OpenTunnel)(nil),
-		(*ControlMessage_BuildSnapshot)(nil),
+		(*ControlMessage_BuildTemplate)(nil),
 		(*ControlMessage_MeshPeers)(nil),
 		(*ControlMessage_SandboxLinks)(nil),
 		(*ControlMessage_DropSandboxDisk)(nil),

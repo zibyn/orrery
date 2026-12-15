@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { appsDomain, assertConsoleScope, origin, signIn, watchRequests } from './harness'
 
 // Sandboxes created by the current test; afterEach deletes them even when the
-// test fails, so later tests (the 4 CPU snapshot build) start on an idle Node.
+// test fails, so later tests (the 4 CPU template build) start on an idle Node.
 // Module-level state is safe only because this file runs serially (one worker).
 const createdSandboxes: string[] = []
 

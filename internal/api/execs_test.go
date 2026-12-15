@@ -92,7 +92,7 @@ func TestCreateExecSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, node_id, state, secret_env_ct)
+	if _, err := pool.Exec(ctx, `INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, node_id, state, secret_env_ct)
 		VALUES ($1, $2, 'sb', 'sha256:x', 1, 1, $3, 'ready', $4)`, sandboxID, ownerID, nodeID, sandboxCt); err != nil {
 		t.Fatalf("seed Sandbox: %v", err)
 	}

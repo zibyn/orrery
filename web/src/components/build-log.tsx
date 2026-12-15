@@ -13,7 +13,7 @@ import {
   frameText,
 } from '@/lib/exec-stream'
 import { notifyError } from '@/lib/notify'
-import { buildExecPollInterval, buildLogView } from '@/lib/snapshots'
+import { buildExecPollInterval, buildLogView } from '@/lib/templates'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 

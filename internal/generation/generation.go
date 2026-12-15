@@ -2,7 +2,7 @@
 // state of a Sandbox's filesystem or of a Volume. It extends the
 // Resource manifest (internal/manifest) with full mode, owner,
 // mtime, extended attributes, hard links, FIFOs, and the overlay whiteouts and
-// opaque directories a diff uses to delete from its SnapshotVersion. Content
+// opaque directories a diff uses to delete from its TemplateVersion. Content
 // uses lazy Resources's layout: one CAS object up to 4 MiB, 4 MiB blocks beyond.
 package generation
 
@@ -18,7 +18,7 @@ import (
 
 // Kinds (schema.md generations.kind).
 const (
-	// KindDiff is a container Sandbox's upperdir against its SnapshotVersion.
+	// KindDiff is a container Sandbox's upperdir against its TemplateVersion.
 	KindDiff = "diff"
 	// KindTree is a whole tree: a Volume or a Local Sandbox's working directory.
 	KindTree = "tree"

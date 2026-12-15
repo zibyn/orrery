@@ -114,7 +114,7 @@ message AgentMessage {
     SandboxObserved sandbox_observed = 4;
     CommandResult command_result = 6;
     ExecObserved exec_observed = 7;
-    // A Snapshot build reached a terminal state (node-protocol.md "构建").
+    // A Template build reached a terminal state (node-protocol.md "构建").
     BuildObserved build_observed = 8;
     MeshReport mesh_report = 9;
     // Runtime usage of the Sandboxes this Node runs (node-protocol.md
@@ -285,7 +285,7 @@ message ExecObserved {
   string sandbox_id = 3;
 }
 
-// BuildObserved reports the terminal state of a Snapshot build. Success
+// BuildObserved reports the terminal state of a Template build. Success
 // carries the pushed manifest digest and the FROM digests BuildKit resolved;
 // failure carries one of timed_out, build_interrupted, node_lost or
 // build_failed (node-protocol.md "构建").
@@ -307,7 +307,7 @@ message ControlMessage {
     StartExec start_exec = 6;
     CancelExec cancel_exec = 7;
     OpenTunnel open_tunnel = 8;
-    BuildSnapshot build_snapshot = 10;
+    BuildTemplate build_template = 10;
     MeshPeers mesh_peers = 11;
     SandboxLinks sandbox_links = 12;
     DropSandboxDisk drop_sandbox_disk = 14;
@@ -387,9 +387,9 @@ message MeshPeer {
   string endpoint = 4;
 }
 
-// BuildSnapshot runs a Snapshot build on the Node's host build API
+// BuildTemplate runs a Template build on the Node's host build API
 // (node-protocol.md "构建", runtime.md §12).
-message BuildSnapshot {
+message BuildTemplate {
   string command_id = 1;
   string version_id = 2;
   // The kind=build Sandbox carrying the Allocation.
@@ -408,7 +408,7 @@ message BuildSnapshot {
   Limits limits = 9;
   int64 timeout_seconds = 10;
   // Registry repository the pushed manifest belongs to, e.g.
-  // `<registry>/snapshots/<snapshot_id>`.
+  // `<registry>/templates/<template_id>`.
   string push_repository = 11;
 }
 

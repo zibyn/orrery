@@ -19,15 +19,15 @@ import (
 	"github.com/zibyn/orrery/internal/store"
 )
 
-// Snapshot builds (api.md §3 "build", node-protocol.md "构建", runtime.md §12,
+// Template builds (api.md §3 "build", node-protocol.md "构建", runtime.md §12,
 // the CAS model). A build is an asynchronous job on a Node: this file validates the
 // request, creates the internal kind=build Sandbox row, derives the
-// BuildSnapshot command, and applies the Agent's BuildObserved.
+// BuildTemplate command, and applies the Agent's BuildObserved.
 
-// snapshotBuildRequest is stored as given in snapshot_versions.request. The
+// templateBuildRequest is stored as given in template_versions.request. The
 // Reconciler sends the Dockerfile on every tick until the build ends, so it
 // must be durable; Secrets hold names only, never values.
-type snapshotBuildRequest struct {
+type templateBuildRequest struct {
 	Dockerfile string            `json:"dockerfile"`
 	Base       *string           `json:"base,omitempty"`
 	Contexts   map[string]string `json:"contexts,omitempty"`
@@ -66,7 +66,7 @@ func buildContexts(mounts []store.ListSandboxVolumeMountsRow) []buildContext {
 	return contexts
 }
 
-// buildProvenance is snapshot_versions.provenance for a finished build:
+// buildProvenance is template_versions.provenance for a finished build:
 // BuildKit's resolved FROM digests plus the Volume Generation of every context.
 type buildProvenance struct {
 	FromDigests []string       `json:"from_digests"`
@@ -81,7 +81,7 @@ var (
 )
 
 // validBuildName is the Dockerfile name grammar shared by context names and
-// Secret ids. `base` is reserved for the injected Snapshot context.
+// Secret ids. `base` is reserved for the injected Template context.
 func validBuildName(name string) bool {
 	return name != "base" && buildNamePattern.MatchString(name)
 }
@@ -208,10 +208,10 @@ func isStageIndex(value string) bool {
 	return true
 }
 
-// createBuild validates a POST /snapshots/{id}/versions build request and
+// createBuild validates a POST /templates/{id}/versions build request and
 // creates the building version, the kind=build Sandbox row, its Exec and the
 // admission request in one transaction.
-func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principal, snap store.Snapshot, body createSnapshotVersionRequest, key *string) {
+func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principal, snap store.Template, body createTemplateVersionRequest, key *string) {
 	ctx := r.Context()
 	req := *body.Build
 	if strings.TrimSpace(req.Dockerfile) == "" {
@@ -252,7 +252,7 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 
 	versionID, err := uuid.NewV7()
 	if err != nil {
-		s.internal(w, "generate SnapshotVersion id", err)
+		s.internal(w, "generate TemplateVersion id", err)
 		return
 	}
 	sandboxID, err := uuid.NewV7()
@@ -277,7 +277,7 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 	var baseDigest string
 	if hasBase {
 		var code, detail string
-		baseDigest, code, detail = resolveSnapshotPin(ctx, q, s.cfg, p.user.ID, req.Base, 0) // a build has no GPUs
+		baseDigest, code, detail = resolveTemplatePin(ctx, q, s.cfg, p.user.ID, req.Base, 0) // a build has no GPUs
 		if code != "" {
 			writeProblem(w, code, detail)
 			return
@@ -305,7 +305,7 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 	}
 	if _, err := q.CreateBuildSandbox(ctx, store.CreateBuildSandboxParams{
 		ID: sandboxID, OwnerID: p.user.ID, Name: "build-" + versionID.String(),
-		SnapshotDigest: baseDigest, Cpu: s.cfg.BuildCPU, Memory: s.cfg.BuildMemory,
+		TemplateDigest: baseDigest, Cpu: s.cfg.BuildCPU, Memory: s.cfg.BuildMemory,
 		SecretEnvCt: secretEnvCt,
 	}); err != nil {
 		s.internal(w, "create build Sandbox", err)
@@ -337,25 +337,25 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		s.internal(w, "encode build request", err)
 		return
 	}
-	lookup := func() (store.SnapshotVersion, error) {
-		return s.q.GetSnapshotVersionByIdempotencyKey(ctx, store.GetSnapshotVersionByIdempotencyKeyParams{
-			SnapshotID: snap.ID, IdempotencyKey: key,
+	lookup := func() (store.TemplateVersion, error) {
+		return s.q.GetTemplateVersionByIdempotencyKey(ctx, store.GetTemplateVersionByIdempotencyKeyParams{
+			TemplateID: snap.ID, IdempotencyKey: key,
 		})
 	}
 	version, replayed, err := createIdempotent(key, lookup,
-		func() (store.SnapshotVersion, error) {
-			return q.CreateSnapshotVersion(ctx, store.CreateSnapshotVersionParams{
-				ID: versionID, SnapshotID: snap.ID, State: string(SnapshotVersionBuilding),
+		func() (store.TemplateVersion, error) {
+			return q.CreateTemplateVersion(ctx, store.CreateTemplateVersionParams{
+				ID: versionID, TemplateID: snap.ID, State: string(TemplateVersionBuilding),
 				Source: "build", BuildSandboxID: &sandboxID, BuildExecID: &execID,
 				IdempotencyKey: key, Request: data,
 			})
 		})
 	if err != nil {
-		s.internal(w, "create build SnapshotVersion", err)
+		s.internal(w, "create build TemplateVersion", err)
 		return
 	}
 	if replayed {
-		writeJSON(w, http.StatusOK, snapshotVersionToDTO(version))
+		writeJSON(w, http.StatusOK, templateVersionToDTO(version))
 		return
 	}
 	deadline := time.Now().Add(s.cfg.BuildTimeout)
@@ -393,7 +393,7 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 	if names := referencedSecretNames(secretEnv); len(names) > 0 {
 		detail["secrets"] = names
 	}
-	s.audit(ctx, p, "snapshot.version.create", "snapshot", snap.ID.String(), detail)
+	s.audit(ctx, p, "template.version.create", "template", snap.ID.String(), detail)
 	s.changed(ctx)
-	writeJSON(w, http.StatusCreated, snapshotVersionToDTO(version))
+	writeJSON(w, http.StatusCreated, templateVersionToDTO(version))
 }

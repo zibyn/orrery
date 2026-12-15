@@ -84,7 +84,7 @@ func (f *placementFixture) sandbox(state string, node *uuid.UUID) store.Sandbox 
 	if state == "stopped" || state == "stopping" {
 		desired = "stopped"
 	}
-	f.exec(`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, state, desired_state, node_id)
+	f.exec(`INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, state, desired_state, node_id)
 		VALUES ($1, $2, $3, 'sha256:x', 1, 1073741824, $4, $5, $6)`, id, f.user, "sb-"+id.String(), state, desired, node)
 	return f.get(id)
 }

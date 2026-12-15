@@ -106,7 +106,7 @@ func run(ctx context.Context, args []string) error {
 	fs.StringVar(&opts.Isolation, "isolation", "", "Isolation Runtime: runc (default) or runsc (--runtime containerd)")
 	fs.StringVar(&opts.SandboxSubnet, "sandbox-subnet", agent.DefaultSandboxSubnet, "this Node's Sandbox subnet, not overlapping other Nodes' (--runtime containerd)")
 	fs.StringVar(&opts.LocalUser, "local-user", "", "unprivileged user every Local Runtime Exec runs as (required with --runtime local)")
-	fs.StringVar(&opts.Buildkit, "buildkit", agent.DefaultBuildkitAddr, "BuildKit endpoint, a standalone buildkitd; empty turns snapshot builds off")
+	fs.StringVar(&opts.Buildkit, "buildkit", agent.DefaultBuildkitAddr, "BuildKit endpoint, a standalone buildkitd; empty turns Template builds off")
 	fs.StringVar(&opts.DataRoot, "data-root", agent.DefaultDataRoot, "Sandbox and Supervisor data directory")
 	fs.Float64Var(&opts.ReserveCPU, "reserve-cpu", agent.DefaultReserveCPU, "CPU cores kept free for the host")
 	fs.Int64Var(&opts.ReserveMemory, "reserve-memory", agent.DefaultReserveBytes, "memory bytes kept free for the host")

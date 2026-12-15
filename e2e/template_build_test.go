@@ -14,18 +14,18 @@ import (
 	"time"
 )
 
-// TestSnapshotBuildRun is the "snapshot-build-run" acceptance scenario (#89):
-// a Snapshot builds on the Node's host build API from a platform base, a
+// TestTemplateBuildRun is the "template-build-run" acceptance scenario (#89):
+// a Template builds on the Node's host build API from a platform base, a
 // Volume-backed named context and a Secret; the build log is readable
 // through /execs/{id}/output, the build's RUN lands in a orrery-build-*.slice,
 // the result runs a Sandbox, and the build does not count toward User Quota.
 // A failing Dockerfile ends the version failed.
-func TestSnapshotBuildRun(t *testing.T) {
+func TestTemplateBuildRun(t *testing.T) {
 	admin := adminToken(t)
 	raiseSandboxQuota(t, admin, 100)
-	platformName := os.Getenv("ORRERY_E2E_PLATFORM_SNAPSHOT")
+	platformName := os.Getenv("ORRERY_E2E_PLATFORM_TEMPLATE")
 	if platformName == "" {
-		t.Fatal("ORRERY_E2E_PLATFORM_SNAPSHOT is not set; run ./scripts/e2e.sh")
+		t.Fatal("ORRERY_E2E_PLATFORM_TEMPLATE is not set; run ./scripts/e2e.sh")
 	}
 	suffix := time.Now().UnixNano()
 
@@ -65,7 +65,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 	}
 
 	quotaBefore := myQuota(t, admin)
-	snapshot := createTestSnapshot(t, admin, fmt.Sprintf("e2e-build-%d", suffix))
+	template := createTestTemplate(t, admin, fmt.Sprintf("e2e-build-%d", suffix))
 	dockerfile := "FROM ctx AS ctxstage\n" +
 		"FROM base\n" +
 		"COPY --from=ctxstage probe.txt /ctxfile\n" +
@@ -73,7 +73,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 		"RUN --mount=type=secret,id=token cat /ctxfile /runctx > /probe && " +
 		"cat /run/secrets/token >> /probe && echo >> /probe && " +
 		"cat /proc/self/cgroup >> /probe && sleep 10\n"
-	version := startBuild(t, admin, snapshot.ID, map[string]any{
+	version := startBuild(t, admin, template.ID, map[string]any{
 		"dockerfile": dockerfile,
 		"base":       platformName,
 		"contexts":   map[string]string{"ctx": volumeName},
@@ -88,7 +88,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 	// proof is the host cgroup tree while the RUN is alive.
 	if path, cpuMax, memoryMax, ok := waitForBuildCgroup(t, version.ID, 2*time.Minute); !ok {
 		node := findNode(t, admin, nodeName)
-		got := getSnapshotVersion(t, admin, snapshot.ID, version.ID)
+		got := getTemplateVersion(t, admin, template.ID, version.ID)
 		t.Fatalf("no live process under orrery-build-%s.slice; node=%+v version=%+v", version.ID, node, got)
 	} else {
 		t.Logf("build RUN observed in %s", path)
@@ -120,7 +120,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 		t.Logf("build log did not echo the context; log tail: %s", tail)
 	}
 
-	ready := waitForSnapshotVersion(t, admin, snapshot.ID, version.ID, "ready", 5*time.Minute)
+	ready := waitForTemplateVersion(t, admin, template.ID, version.ID, "ready", 5*time.Minute)
 	if ready.Digest == nil {
 		t.Fatal("ready build has no digest")
 	}
@@ -150,11 +150,11 @@ func TestSnapshotBuildRun(t *testing.T) {
 		t.Fatalf("build changed User Quota: before %+v, after %+v", quotaBefore, quotaAfter)
 	}
 
-	// Run the built Snapshot: the probe carries the context, the secret once,
+	// Run the built Template: the probe carries the context, the secret once,
 	// and the cgroup line.
 	created := createSandbox(t, admin, map[string]any{
 		"name": fmt.Sprintf("build-run-%d", suffix), "cpu": 0.5, "memory": 128 << 20,
-		"idle_stop": 0, "snapshot": snapshot.Name,
+		"idle_stop": 0, "template": template.Name,
 	})
 	sb := waitForSandboxState(t, admin, created.ID, "ready", 5*time.Minute)
 	probe, _, code := execInSandbox(t, admin, sb.ID, "cat", "/probe")
@@ -175,7 +175,7 @@ func TestSnapshotBuildRun(t *testing.T) {
 	// layer deliberately contains it; that is what the RUN wrote.) Read the
 	// config blob through the platform registry, independent of the local
 	// image store.
-	config := registryImageConfig(t, sb.Snapshot)
+	config := registryImageConfig(t, sb.Template)
 	if strings.Contains(config, secretValue) {
 		t.Fatal("the built image config or history leaks the Secret value")
 	}
@@ -186,14 +186,14 @@ func TestSnapshotBuildRun(t *testing.T) {
 
 	// A failing Dockerfile ends the version failed and leaves the current
 	// pointer on the successful build.
-	failing := startBuild(t, admin, snapshot.ID, map[string]any{
+	failing := startBuild(t, admin, template.ID, map[string]any{
 		"dockerfile": "FROM base\nRUN exit 1\n", "base": platformName,
 	})
-	failed := waitForSnapshotTerminal(t, admin, snapshot.ID, failing.ID, 5*time.Minute)
+	failed := waitForTemplateTerminal(t, admin, template.ID, failing.ID, 5*time.Minute)
 	if failed.State != "failed" || failed.Cause == nil || *failed.Cause != "build_failed" {
 		t.Fatalf("failing build = state %q cause %v, want failed/build_failed", failed.State, failed.Cause)
 	}
-	current := findSnapshot(t, admin, snapshot.Name)
+	current := findTemplate(t, admin, template.Name)
 	if current.CurrentVersionID == nil || *current.CurrentVersionID != version.ID {
 		t.Fatalf("current version = %v, want the successful build %s", current.CurrentVersionID, version.ID)
 	}
@@ -207,12 +207,12 @@ func TestSnapshotBuildRun(t *testing.T) {
 		t.Fatalf("stop second context writer: %d %s", status, data)
 	}
 	waitForSandboxState(t, admin, writer2, "stopped", 3*time.Minute)
-	second := startBuild(t, admin, snapshot.ID, map[string]any{
+	second := startBuild(t, admin, template.ID, map[string]any{
 		"dockerfile": "FROM base\nCOPY --from=ctx probe.txt /ctxfile\nRUN cat /ctxfile > /probe2\n",
 		"base":       platformName,
 		"contexts":   map[string]string{"ctx": volumeName},
 	})
-	secondReady := waitForSnapshotVersion(t, admin, snapshot.ID, second.ID, "ready", 5*time.Minute)
+	secondReady := waitForTemplateVersion(t, admin, template.ID, second.ID, "ready", 5*time.Minute)
 	var secondProvenance struct {
 		Contexts []struct {
 			GenerationID string `json:"generation_id"`
@@ -228,15 +228,15 @@ func TestSnapshotBuildRun(t *testing.T) {
 	}
 }
 
-// TestSnapshotBuildSurvivesSnapshotDelete: deleting a Snapshot only writes a
+// TestTemplateBuildSurvivesTemplateDelete: deleting a Template only writes a
 // tombstone (api.md §3), so a build still running under it must finish and
 // release its Exec instead of rolling back when the current pointer cannot
 // move.
-func TestSnapshotBuildSurvivesSnapshotDelete(t *testing.T) {
+func TestTemplateBuildSurvivesTemplateDelete(t *testing.T) {
 	admin := adminToken(t)
-	platformName := os.Getenv("ORRERY_E2E_PLATFORM_SNAPSHOT")
+	platformName := os.Getenv("ORRERY_E2E_PLATFORM_TEMPLATE")
 	if platformName == "" {
-		t.Fatal("ORRERY_E2E_PLATFORM_SNAPSHOT is not set; run ./scripts/e2e.sh")
+		t.Fatal("ORRERY_E2E_PLATFORM_TEMPLATE is not set; run ./scripts/e2e.sh")
 	}
 	suffix := time.Now().UnixNano()
 	nodeName := fmt.Sprintf("e2e-build-delete-node-%d", suffix)
@@ -244,8 +244,8 @@ func TestSnapshotBuildSurvivesSnapshotDelete(t *testing.T) {
 	startAgentWith(t, state, dataRoot, "--reserve-cpu", "0")
 	waitForNodeReady(t, admin, nodeName)
 
-	snapshot := createTestSnapshot(t, admin, fmt.Sprintf("e2e-build-delete-%d", suffix))
-	version := startBuild(t, admin, snapshot.ID, map[string]any{
+	template := createTestTemplate(t, admin, fmt.Sprintf("e2e-build-delete-%d", suffix))
+	version := startBuild(t, admin, template.ID, map[string]any{
 		"dockerfile": fmt.Sprintf("FROM base\nRUN echo %d > /probe && sleep 10\n", suffix),
 		"base":       platformName,
 	})
@@ -256,56 +256,56 @@ func TestSnapshotBuildSurvivesSnapshotDelete(t *testing.T) {
 		t.Fatalf("build RUN for %s never started", version.ID)
 	}
 
-	if status, data := call(t, http.MethodDelete, "/api/v1/snapshots/"+snapshot.ID, admin, nil); status != http.StatusAccepted {
-		t.Fatalf("delete Snapshot: %d %s", status, data)
+	if status, data := call(t, http.MethodDelete, "/api/v1/templates/"+template.ID, admin, nil); status != http.StatusAccepted {
+		t.Fatalf("delete Template: %d %s", status, data)
 	}
 
 	// A failed build also ends its Exec "exited", and the tombstoned version is
 	// 404, so the outcome is read from the audit trail.
 	stdout, stderr, _, result := followExec(t, admin, *version.BuildExecID, 3*time.Minute)
 	if result.Type != "result" {
-		t.Fatalf("build Exec result after Snapshot delete = %+v; log: %s%s", result, stdout, stderr)
+		t.Fatalf("build Exec result after Template delete = %+v; log: %s%s", result, stdout, stderr)
 	}
 	cli := newCLIRunner(t, admin)
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var built auditList
-		mustJSON(t, cli.run(t, "", "audit", "list", "--action", "snapshot.version.build", "--target", snapshot.ID), &built)
+		mustJSON(t, cli.run(t, "", "audit", "list", "--action", "template.version.build", "--target", template.ID), &built)
 		if len(built.Items) > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no snapshot.version.build record for %s after Snapshot delete; log: %s%s", snapshot.ID, stdout, stderr)
+			t.Fatalf("no template.version.build record for %s after Template delete; log: %s%s", template.ID, stdout, stderr)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 }
 
 // startBuild posts a build request and returns the created version.
-func startBuild(t *testing.T, admin, snapshotID string, build map[string]any) snapshotVersionView {
+func startBuild(t *testing.T, admin, templateID string, build map[string]any) templateVersionView {
 	t.Helper()
-	status, data := call(t, http.MethodPost, "/api/v1/snapshots/"+snapshotID+"/versions", admin,
+	status, data := call(t, http.MethodPost, "/api/v1/templates/"+templateID+"/versions", admin,
 		map[string]any{"build": build})
 	if status != http.StatusCreated {
 		t.Fatalf("start build: %d %s", status, data)
 	}
-	var version snapshotVersionView
+	var version templateVersionView
 	mustJSON(t, data, &version)
 	return version
 }
 
-// waitForSnapshotTerminal waits for a terminal state without insisting on
+// waitForTemplateTerminal waits for a terminal state without insisting on
 // ready (the build-failure assertion).
-func waitForSnapshotTerminal(t *testing.T, admin, snapshotID, versionID string, timeout time.Duration) snapshotVersionView {
+func waitForTemplateTerminal(t *testing.T, admin, templateID, versionID string, timeout time.Duration) templateVersionView {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
-		version := getSnapshotVersion(t, admin, snapshotID, versionID)
+		version := getTemplateVersion(t, admin, templateID, versionID)
 		if version.State != "building" {
 			return version
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("SnapshotVersion %s never reached a terminal state", versionID)
+			t.Fatalf("TemplateVersion %s never reached a terminal state", versionID)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -433,16 +433,16 @@ func registryGet(t *testing.T, host, path, auth, accept string) string {
 	return string(body)
 }
 
-// TestSnapshotBuildNeedsBuildkit: a containerd Node has no built-in BuildKit,
-// so without --buildkit it reports snapshot_build unsupported (runtime.md §12,
+// TestTemplateBuildNeedsBuildkit: a containerd Node has no built-in BuildKit,
+// so without --buildkit it reports template_build unsupported (runtime.md §12,
 // the containerd provider).
-func TestSnapshotBuildNeedsBuildkit(t *testing.T) {
+func TestTemplateBuildNeedsBuildkit(t *testing.T) {
 	admin := adminToken(t)
 	nodeName := fmt.Sprintf("e2e-no-buildkit-node-%d", time.Now().UnixNano())
 	state, dataRoot := enrollAgent(t, admin, nodeName)
 	startAgentWith(t, state, dataRoot, "--buildkit=")
 	waitForNodeReady(t, admin, nodeName)
-	if got := capabilityValues(findNode(t, admin, nodeName))["snapshot_build"]; got != "unsupported" {
-		t.Fatalf("snapshot_build = %q, want unsupported without --buildkit", got)
+	if got := capabilityValues(findNode(t, admin, nodeName))["template_build"]; got != "unsupported" {
+		t.Fatalf("template_build = %q, want unsupported without --buildkit", got)
 	}
 }

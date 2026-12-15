@@ -6,7 +6,7 @@ import { buildCreateSandboxBody, createSandboxSchema, volumeMountProblem } from 
 
 const valid = {
   name: '  demo  ',
-  snapshot: '',
+  template: '',
   cpu: '1',
   memoryMiB: '512',
   diskMiB: '',
@@ -50,11 +50,11 @@ describe('buildCreateSandboxBody', () => {
     })
   })
 
-  it('includes a snapshot, a GPU model and Volume mounts when chosen', () => {
+  it('includes a Template, a GPU model and Volume mounts when chosen', () => {
     expect(
       buildCreateSandboxBody(
         parse({
-          snapshot: 'default',
+          template: 'default',
           gpuCount: '2',
           gpuModel: 'A100',
           volumes: [
@@ -66,7 +66,7 @@ describe('buildCreateSandboxBody', () => {
       ),
     ).toEqual({
       name: 'demo',
-      snapshot: 'default',
+      template: 'default',
       cpu: 1,
       memory: 512 * 1024 * 1024,
       gpu: { count: 2, model: 'A100' },

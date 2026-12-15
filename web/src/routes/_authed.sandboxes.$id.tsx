@@ -10,7 +10,7 @@ import {
   type ListResponse,
   type Sandbox,
   type SandboxUsage,
-  type Snapshot,
+  type Template,
 } from '@/api'
 import { PageHeader } from '@/components/page-header'
 import { SandboxFiles } from '@/components/sandbox-files'
@@ -52,7 +52,7 @@ import {
   stageLabel,
 } from '@/lib/labels'
 import { sandboxPollInterval } from '@/lib/sandbox'
-import { snapshotForRef } from '@/lib/snapshots'
+import { templateForRef } from '@/lib/templates'
 import { formatTimestamp } from '@/lib/tokens'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
@@ -85,9 +85,9 @@ function SandboxDetailPage() {
 
   const current = sandbox.data
 
-  const snapshots = useQuery({
-    queryKey: ['snapshots'],
-    queryFn: () => listAll<Snapshot>('/snapshots'),
+  const templates = useQuery({
+    queryKey: ['templates'],
+    queryFn: () => listAll<Template>('/templates'),
   })
 
   // Live usage only exists for the current Node and generation (api.md §3).
@@ -308,7 +308,7 @@ function SandboxDetailPage() {
                   </span>
                 </Detail>
               )}
-              <SnapshotDetail refName={current.snapshot} snapshots={snapshots.data ?? []} />
+              <TemplateDetail refName={current.template} templates={templates.data ?? []} />
             </dl>
           </CardContent>
         </Card>
@@ -471,13 +471,13 @@ function UsageCard({
   )
 }
 
-function SnapshotDetail({ refName, snapshots }: { refName: string; snapshots: Snapshot[] }) {
-  const { snapshot, label, digest } = snapshotForRef(refName, snapshots)
+function TemplateDetail({ refName, templates }: { refName: string; templates: Template[] }) {
+  const { template, label, digest } = templateForRef(refName, templates)
   return (
-    <Detail label={m.label_snapshot()}>
+    <Detail label={m.label_template()}>
       <span title={refName}>
-        {snapshot ? (
-          <Link to="/snapshots/$id" params={{ id: snapshot.id }} className="hover:underline">
+        {template ? (
+          <Link to="/templates/$id" params={{ id: template.id }} className="hover:underline">
             {label}
           </Link>
         ) : (

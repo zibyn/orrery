@@ -125,8 +125,8 @@ func TestPurgeServices(t *testing.T) {
 	}
 }
 
-func TestSnapshotVersionCleanable(t *testing.T) {
-	// A Snapshot deleted mid-build keeps its building version so the build
+func TestTemplateVersionCleanable(t *testing.T) {
+	// A Template deleted mid-build keeps its building version so the build
 	// sweep can still release the Sandbox and Allocation; terminal
 	// versions are tombstone garbage.
 	cases := map[string]bool{
@@ -136,7 +136,7 @@ func TestSnapshotVersionCleanable(t *testing.T) {
 		"cancelled": true,
 	}
 	for state, want := range cases {
-		if got := snapshotVersionCleanable(state); got != want {
+		if got := templateVersionCleanable(state); got != want {
 			t.Fatalf("cleanable(%q) = %v, want %v", state, got, want)
 		}
 	}
