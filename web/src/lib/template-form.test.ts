@@ -34,6 +34,7 @@ describe('buildTemplateVersionBody', () => {
       buildTemplateVersionBody(
         parse({
           base: 'default',
+          dockerfile: 'RUN true\n',
           secrets: [
             { id: 'npm', name: 'npm-token' },
             { id: '', name: '' },
@@ -43,7 +44,7 @@ describe('buildTemplateVersionBody', () => {
       ),
     ).toEqual({
       build: {
-        dockerfile: 'FROM scratch\n',
+        dockerfile: 'RUN true\n',
         base: 'default',
         secrets: { npm: 'npm-token', pip: 'pip-conf' },
       },
@@ -64,6 +65,68 @@ describe('buildTemplateVersionBody', () => {
 describe('templateVersionSchema', () => {
   it('requires a Dockerfile for a build', () => {
     expect(templateVersionSchema.safeParse({ ...valid, dockerfile: '  ' }).success).toBe(false)
+  })
+
+  it('rejects FROM when a base is selected', () => {
+    const result = templateVersionSchema.safeParse({
+      ...valid,
+      base: 'py312',
+      dockerfile: 'FROM base\nRUN true\n',
+    })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.path).toEqual(['dockerfile'])
+  })
+
+  it('requires FROM when no base is selected', () => {
+    const result = templateVersionSchema.safeParse({ ...valid, dockerfile: 'RUN true\n' })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.path).toEqual(['dockerfile'])
+  })
+
+  it('accepts build steps alone when a base is selected', () => {
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        base: 'py312',
+        dockerfile: 'RUN true\nCOPY . /app\n',
+      }).success,
+    ).toBe(true)
+  })
+
+  it('ignores commented FROM and joins continuations when checking FROM', () => {
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        base: 'py312',
+        dockerfile: '# FROM base\nRUN true\n',
+      }).success,
+    ).toBe(true)
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        base: 'py312',
+        dockerfile: 'RUN true\nFROM \\\n  alpine:3.22\n',
+      }).success,
+    ).toBe(false)
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        base: 'py312',
+        dockerfile: 'RUN echo \\\n  FROM base\n',
+      }).success,
+    ).toBe(true)
+  })
+
+  it('accepts a multi-stage Dockerfile without a base', () => {
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile: 'FROM alpine:3.22 AS build\nRUN true\nFROM build\n',
+      }).success,
+    ).toBe(true)
+    expect(
+      templateVersionSchema.safeParse({ ...valid, dockerfile: '# FROM scratch\n' }).success,
+    ).toBe(false)
   })
 
   it('requires an import ref, by tag or digest', () => {
@@ -113,7 +176,7 @@ describe('formFieldsFromRequest', () => {
     { import: { ref: 'python:3.12' } },
     {
       build: {
-        dockerfile: 'FROM base\n',
+        dockerfile: 'RUN true\n',
         base: 'py312',
         contexts: { assets: 'weights@018f0000-0000-7000-8000-000000000001' },
         secrets: { npm: 'npm-token' },

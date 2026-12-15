@@ -153,12 +153,16 @@ func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRo
 	}
 	pushRepository := strings.TrimSuffix(r.s.cfg.RegistryAddr, "/") + "/" +
 		registry.Repo(template.ID, platformName(template))
+	dockerfile := request.Build.Dockerfile
+	if request.Build.Base != nil && *request.Build.Base != "" {
+		dockerfile = "FROM base\n" + dockerfile
+	}
 	return &nodev1.BuildTemplate{
 		CommandId:      commandID("build-template", version.ID, row.ExecGeneration),
 		VersionId:      version.ID.String(),
 		SandboxId:      sb.ID.String(),
 		ExecId:         row.ExecID.String(),
-		Dockerfile:     request.Build.Dockerfile,
+		Dockerfile:     dockerfile,
 		BaseDigest:     sb.TemplateDigest,
 		Contexts:       contexts,
 		Secrets:        secrets,

@@ -773,8 +773,8 @@ func schemas() map[string]any {
 			"description": "Build a Template on a Node. The build runs with system priority, holds an Allocation, does not count toward User Quota, and is bounded by the deployment build CPU/memory/timeout limits.",
 			"required":    []string{"dockerfile"},
 			"properties": map[string]any{
-				"dockerfile": map[string]any{"type": "string", "description": "Dockerfile text. There is no default build context."},
-				"base":       map[string]any{"type": "string", "description": "TemplateVersion id or Template name (own first, then platform), injected as the named context base."},
+				"dockerfile": map[string]any{"type": "string", "description": "Dockerfile text. With base, write only the build steps (no FROM); without base, the Dockerfile must contain its own FROM. There is no default build context."},
+				"base":       map[string]any{"type": "string", "description": "TemplateVersion id or Template name (own first, then platform), resolved to the Template's current version digest. When set, the build is single-stage, the Dockerfile must not contain any FROM, and the platform prepends FROM base using the injected named context base. Omit to write a complete Dockerfile with its own FROM."},
 				"contexts": map[string]any{
 					"type":                 "object",
 					"additionalProperties": map[string]any{"type": "string"},
@@ -783,7 +783,7 @@ func schemas() map[string]any {
 				"secrets": map[string]any{
 					"type":                 "object",
 					"additionalProperties": map[string]any{"type": "string"},
-					"description":          "Docker secret id to Secret name. A build with Secrets runs without the build cache.",
+					"description":          "Docker secret id to Secret name. Every RUN --mount=type=secret,id=<id> in the Dockerfile must map to a Secret, and every id must be referenced by the Dockerfile. A build with Secrets runs without the build cache.",
 				},
 			},
 		},

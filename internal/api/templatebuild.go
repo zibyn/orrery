@@ -125,17 +125,22 @@ func (s *Server) resolveBuildContextVolume(w http.ResponseWriter, ctx context.Co
 // resolved as BuildKit would.
 func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool) error {
 	stages := map[string]bool{}
+	sawFrom := false
 	for _, line := range dockerfile.LogicalLines(text) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
 		if strings.EqualFold(fields[0], "FROM") {
+			if hasBase {
+				return errors.New("dockerfile must not contain FROM when base is set; write only build steps or omit base")
+			}
+			sawFrom = true
 			image, alias, err := dockerfileFrom(fields[1:])
 			if err != nil {
 				return err
 			}
-			if err := validBuildBase(image, contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(image, contexts, stages); err != nil {
 				return err
 			}
 			if alias != "" {
@@ -144,15 +149,18 @@ func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool
 			continue
 		}
 		for _, ref := range dockerfileFromFlag.FindAllStringSubmatch(line, -1) {
-			if err := validBuildBase(ref[1], contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(ref[1], contexts, stages); err != nil {
 				return err
 			}
 		}
 		for _, ref := range dockerfileMountFrom.FindAllStringSubmatch(line, -1) {
-			if err := validBuildBase(ref[1], contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(ref[1], contexts, stages); err != nil {
 				return err
 			}
 		}
+	}
+	if !hasBase && !sawFrom {
+		return errors.New("dockerfile must contain at least one FROM when base is not set")
 	}
 	return nil
 }
@@ -172,7 +180,7 @@ func dockerfileFrom(tokens []string) (image, alias string, err error) {
 	return image, alias, nil
 }
 
-func validBuildBase(image string, contexts, stages map[string]bool, hasBase bool) error {
+func validBuildBase(image string, contexts, stages map[string]bool) error {
 	if image == "" {
 		return errors.New("FROM needs an image or a named context")
 	}
@@ -182,10 +190,7 @@ func validBuildBase(image string, contexts, stages map[string]bool, hasBase bool
 	}
 	switch lower {
 	case "base":
-		if hasBase {
-			return nil
-		}
-		return errors.New("FROM base requires the base field")
+		return errors.New(`"base" is reserved and cannot be used as an image or named context`)
 	case "scratch":
 		return nil
 	}

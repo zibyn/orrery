@@ -141,15 +141,23 @@ export function TemplateVersionForm({
                               />
                             </label>
                           </div>
-                          <Textarea
-                            id={field.name}
-                            rows={14}
-                            spellCheck={false}
-                            className="min-h-40 font-mono"
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                            placeholder={'FROM base\nRUN …'}
-                          />
+                          <form.Subscribe selector={(state) => state.values.base}>
+                            {(base) => (
+                              <Textarea
+                                id={field.name}
+                                rows={14}
+                                spellCheck={false}
+                                className="min-h-40 font-mono"
+                                value={field.state.value}
+                                onChange={(e) => field.handleChange(e.target.value)}
+                                placeholder={
+                                  base
+                                    ? m.version_new_dockerfile_placeholder_with_base()
+                                    : m.version_new_dockerfile_placeholder_without_base()
+                                }
+                              />
+                            )}
+                          </form.Subscribe>
                           <FieldDescription>{m.version_new_contexts_hint()}</FieldDescription>
                           <form.Subscribe selector={(state) => state.values.contexts}>
                             {(contexts) =>
@@ -169,7 +177,11 @@ export function TemplateVersionForm({
                     <form.Field name="base">
                       {(field) => (
                         <Field>
-                          <FieldLabel htmlFor={field.name}>{m.version_new_base()}</FieldLabel>
+                          <FieldLabel htmlFor={field.name}>
+                            {field.state.value
+                              ? m.version_new_base_label_with_base()
+                              : m.version_new_base_label_without_base()}
+                          </FieldLabel>
                           <NativeSelect
                             id={field.name}
                             value={field.state.value}
@@ -190,7 +202,11 @@ export function TemplateVersionForm({
                               </NativeSelectOption>
                             ))}
                           </NativeSelect>
-                          <FieldDescription>{m.version_new_base_hint()}</FieldDescription>
+                          <FieldDescription>
+                            {field.state.value
+                              ? m.version_new_base_hint_with_base()
+                              : m.version_new_base_hint_without_base()}
+                          </FieldDescription>
                         </Field>
                       )}
                     </form.Field>
