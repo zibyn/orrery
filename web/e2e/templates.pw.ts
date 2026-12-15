@@ -4,6 +4,14 @@ import { assertConsoleScope, origin, signIn, watchRequests } from './harness'
 
 type CapabilityEntry = { name: string; value: string }
 type NodeList = { items: { capabilities?: { entries?: CapabilityEntry[] } }[] }
+type ListedTemplate = {
+  id: string
+  name: string
+  description: string
+  owner_id: string | null
+  default: boolean
+  default_gpu: boolean
+}
 
 // The local e2e Agent reports template_build=enforced only when its BuildKit
 // self-check succeeds (runtime.md §12). Without it a build cannot run.
@@ -104,10 +112,12 @@ test('console: create a Template with its first version, reject a duplicate name
   // The import itself may fail without registry access; the console owns
   // creating the Template and its version in one submit.
   const templateName = `pw-console-template-${Date.now()}`
+  const description = 'Playwright template description'
   const ref = `docker.io/library/busybox@sha256:${'a'.repeat(64)}`
   await page.getByRole('link', { name: 'New Template' }).click()
   await expect(page).toHaveURL(/\/templates\/new$/)
   await page.getByLabel('Name').fill(templateName)
+  await page.getByLabel('Description').fill(description)
   await page.getByLabel('Source').selectOption('import')
   await page.getByLabel('Image ref').fill(ref)
   await page.getByRole('button', { name: 'Create version' }).click()
@@ -115,7 +125,9 @@ test('console: create a Template with its first version, reject a duplicate name
   // Creating lands on the new Template's detail page, its version selected.
   await expect(page).toHaveURL(/\/templates\/[^/?]+\?version=/)
   await expect(page.getByRole('heading', { name: templateName })).toBeVisible()
+  await expect(page.getByTestId('template-description')).toHaveText(description)
   const detailUrl = page.url().split('?')[0]
+  const templateId = detailUrl.split('/').pop()!
 
   // A duplicate name shows the server's problem detail and stays on the form.
   await page.goto('/templates/new')
@@ -125,6 +137,10 @@ test('console: create a Template with its first version, reject a duplicate name
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.locator('[data-sonner-toast]')).not.toBeEmpty()
   await expect(page).toHaveURL(/\/templates\/new$/)
+
+  // The list shows the Template's description as well.
+  await page.goto('/templates')
+  await expect(page.getByTestId(`template-description-${templateId}`)).toHaveText(description)
 
   // Deleting after confirming returns to the list, without the Template.
   await page.goto(detailUrl)
@@ -156,6 +172,103 @@ test('console: a Platform Template shows no Delete action', async ({ page }) => 
   await expect(page.locator('[data-testid^="version-cancel-"]')).toHaveCount(0)
   await expect(page.locator('[data-testid^="version-set-current-"]')).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'New TemplateVersion' })).toHaveCount(0)
+})
+
+test('console: Platform Templates show default badges and descriptions in the list', async ({
+  page,
+}) => {
+  const requests = watchRequests(page)
+
+  await signIn(page, { returnTo: '/templates' })
+  await expect(page).toHaveURL(/\/templates$/)
+
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
+  expect(listed.status()).toBe(200)
+  const platformTemplates = ((await listed.json()) as { items: ListedTemplate[] }).items.filter(
+    (item) => item.owner_id === null,
+  )
+  const cpuDefault = platformTemplates.find((item) => item.default)
+  const gpuDefault = platformTemplates.find((item) => item.default_gpu)
+  test.skip(!cpuDefault, 'no default Platform Template is configured in this deployment')
+  if (!cpuDefault) return
+  expect(
+    cpuDefault.description,
+    'the deployment default Platform Template carries a description',
+  ).not.toBe('')
+
+  await expect(page.getByTestId(`template-default-${cpuDefault.id}`)).toHaveText('CPU default')
+  await expect(page.getByTestId(`template-description-${cpuDefault.id}`)).toHaveText(
+    cpuDefault.description,
+  )
+  if (gpuDefault) {
+    await expect(page.getByTestId(`template-default-gpu-${gpuDefault.id}`)).toHaveText(
+      'GPU default',
+    )
+    if (gpuDefault.description) {
+      await expect(page.getByTestId(`template-description-${gpuDefault.id}`)).toHaveText(
+        gpuDefault.description,
+      )
+    }
+  }
+
+  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: '中文' }).click()
+  await expect(page.getByTestId(`template-default-${cpuDefault.id}`)).toHaveText('CPU 默认')
+  if (gpuDefault) {
+    await expect(page.getByTestId(`template-default-gpu-${gpuDefault.id}`)).toHaveText('GPU 默认')
+  }
+
+  assertConsoleScope(requests)
+})
+
+test('console: the Sandbox create form Deployment default names the resolved Platform Template', async ({
+  page,
+}) => {
+  const requests = watchRequests(page)
+
+  await signIn(page, { returnTo: '/sandboxes/new' })
+  await expect(page).toHaveURL(/\/sandboxes\/new$/)
+
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
+  expect(listed.status()).toBe(200)
+  const platformTemplates = ((await listed.json()) as { items: ListedTemplate[] }).items.filter(
+    (item) => item.owner_id === null,
+  )
+  const cpuDefault = platformTemplates.find((item) => item.default)
+  const gpuDefault = platformTemplates.find((item) => item.default_gpu)
+  test.skip(!cpuDefault, 'no default Platform Template is configured in this deployment')
+  if (!cpuDefault) return
+  expect(
+    cpuDefault.description,
+    'the deployment default Platform Template carries a description',
+  ).not.toBe('')
+
+  const cpuLabel = `${cpuDefault.name} — ${cpuDefault.description}`
+  await expect(
+    page.getByLabel('Template').locator('option[value=""]'),
+  ).toHaveText(`Deployment default: ${cpuLabel}`)
+
+  // A GPU request resolves the GPU default when the deployment configures one.
+  if (gpuDefault) {
+    await page.getByLabel('GPUs').fill('1')
+    const gpuLabel = gpuDefault.description
+      ? `${gpuDefault.name} — ${gpuDefault.description}`
+      : gpuDefault.name
+    await expect(
+      page.getByLabel('Template').locator('option[value=""]'),
+    ).toHaveText(`Deployment default: ${gpuLabel}`)
+    await page.getByLabel('GPUs').fill('0')
+    await expect(
+      page.getByLabel('Template').locator('option[value=""]'),
+    ).toHaveText(`Deployment default: ${cpuLabel}`)
+  }
+
+  // The resolved option is localized too.
+  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: '中文' }).click()
+  await expect(
+    page.getByLabel('模板').locator('option[value=""]'),
+  ).toHaveText(`部署默认：${cpuLabel}`)
+
+  assertConsoleScope(requests)
 })
 
 // Creates an owned Template and starts one build per Dockerfile through the
