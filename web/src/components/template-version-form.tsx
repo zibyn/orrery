@@ -1,6 +1,6 @@
 import { useForm } from '@tanstack/react-form'
 import { useQuery } from '@tanstack/react-query'
-import { Plus, Upload, X } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
 import { api, listAll, type ListResponse, type Secret, type Template } from '@/api'
@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  dockerfileSecretIds,
   templateVersionSchema,
   type TemplateVersionFormFields,
   type TemplateVersionFormValues,
@@ -42,8 +43,8 @@ export function TemplateVersionForm({
   onCancel: () => void
 }) {
   const [error, setError] = useState<string>()
-  // Secret row index to its message, so a bad row shows its error in place.
-  const [rowErrors, setRowErrors] = useState<Record<number, string>>({})
+  // Secret id to its message, so an unchosen row shows its error in place.
+  const [secretErrors, setSecretErrors] = useState<Record<string, string>>({})
   const templates = useQuery({
     queryKey: ['templates'],
     queryFn: () => listAll<Template>('/templates'),
@@ -57,16 +58,16 @@ export function TemplateVersionForm({
     defaultValues: initial,
     onSubmit: async ({ value }) => {
       setError(undefined)
-      setRowErrors({})
+      setSecretErrors({})
       const parsed = templateVersionSchema.safeParse(value)
       if (!parsed.success) {
-        const rows: Record<number, string> = {}
+        const secrets: Record<string, string> = {}
         for (const issue of parsed.error.issues) {
-          if (issue.path[0] === 'secrets' && typeof issue.path[1] === 'number') {
-            rows[issue.path[1]] ??= issue.message
+          if (issue.path[0] === 'secrets' && typeof issue.path[1] === 'string') {
+            secrets[issue.path[1]] ??= issue.message
           }
         }
-        setRowErrors(rows)
+        setSecretErrors(secrets)
         setError(parsed.error.issues[0]?.message ?? m.common_invalid_input())
         return
       }
@@ -211,71 +212,60 @@ export function TemplateVersionForm({
                       )}
                     </form.Field>
 
-                    <form.Field name="secrets" mode="array">
-                      {(rows) => (
-                        <FieldSet>
-                          <FieldLegend variant="label">{m.version_new_secrets()}</FieldLegend>
-                          {rows.state.value.map((_, index) => (
-                            <Field key={index} data-invalid={rowErrors[index] ? true : undefined}>
-                              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-                                <form.Field name={`secrets[${index}].id`}>
-                                  {(field) => (
-                                    <Input
-                                      aria-label={m.version_new_secret_id()}
-                                      placeholder={m.version_new_secret_id()}
-                                      className="font-mono"
-                                      aria-invalid={rowErrors[index] ? true : undefined}
-                                      value={field.state.value}
-                                      onChange={(e) => field.handleChange(e.target.value)}
-                                    />
-                                  )}
-                                </form.Field>
-                                <form.Field name={`secrets[${index}].name`}>
-                                  {(field) => (
-                                    <NativeSelect
-                                      aria-label={m.version_new_secret()}
-                                      className="w-full"
-                                      value={field.state.value}
-                                      onChange={(e) => field.handleChange(e.target.value)}
+                    <form.Subscribe selector={(state) => state.values.dockerfile}>
+                      {(dockerfile) => {
+                        const ids = dockerfileSecretIds(dockerfile)
+                        if (ids.length === 0) return null
+                        return (
+                          <FieldSet>
+                            <FieldLegend variant="label">{m.version_new_secrets()}</FieldLegend>
+                            <form.Field name="secrets">
+                              {(field) => (
+                                <>
+                                  {ids.map((id) => (
+                                    <Field
+                                      key={id}
+                                      data-invalid={secretErrors[id] ? true : undefined}
                                     >
-                                      <NativeSelectOption value="">
-                                        {m.version_new_secret_choose()}
-                                      </NativeSelectOption>
-                                      {secretOptions}
-                                    </NativeSelect>
-                                  )}
-                                </form.Field>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label={m.version_new_remove_secret()}
-                                  onClick={() => {
-                                    rows.removeValue(index)
-                                    setRowErrors({})
-                                  }}
-                                >
-                                  <X />
-                                </Button>
-                              </div>
-                              {rowErrors[index] && <FieldError>{rowErrors[index]}</FieldError>}
-                            </Field>
-                          ))}
-                          <div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => rows.pushValue({ id: '', name: '' })}
-                            >
-                              <Plus data-icon="inline-start" />
-                              {m.version_new_add_secret()}
-                            </Button>
-                          </div>
-                          <FieldDescription>{m.version_new_secrets_hint()}</FieldDescription>
-                        </FieldSet>
-                      )}
-                    </form.Field>
+                                      <FieldLabel htmlFor={`secret-${id}`} className="font-mono">
+                                        {id}
+                                      </FieldLabel>
+                                      <NativeSelect
+                                        id={`secret-${id}`}
+                                        className="w-full"
+                                        aria-invalid={secretErrors[id] ? true : undefined}
+                                        value={field.state.value[id] ?? ''}
+                                        onChange={(e) => {
+                                          field.handleChange({
+                                            ...field.state.value,
+                                            [id]: e.target.value,
+                                          })
+                                          setSecretErrors((previous) => {
+                                            if (!(id in previous)) return previous
+                                            const next = { ...previous }
+                                            delete next[id]
+                                            return next
+                                          })
+                                        }}
+                                      >
+                                        <NativeSelectOption value="">
+                                          {m.version_new_secret_choose()}
+                                        </NativeSelectOption>
+                                        {secretOptions}
+                                      </NativeSelect>
+                                      {secretErrors[id] && (
+                                        <FieldError>{secretErrors[id]}</FieldError>
+                                      )}
+                                    </Field>
+                                  ))}
+                                </>
+                              )}
+                            </form.Field>
+                            <FieldDescription>{m.version_new_secrets_hint()}</FieldDescription>
+                          </FieldSet>
+                        )
+                      }}
+                    </form.Subscribe>
                   </>
                 ) : (
                   <>

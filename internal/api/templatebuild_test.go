@@ -61,6 +61,42 @@ func TestValidateBuildDockerfile(t *testing.T) {
 	}
 }
 
+func TestValidateBuildSecrets(t *testing.T) {
+	one := "FROM alpine:3.22\nRUN --mount=type=secret,id=token cat /run/secrets/token\n"
+	two := "FROM alpine:3.22\nRUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n"
+	tests := []struct {
+		name    string
+		text    string
+		secrets map[string]string
+		ok      bool
+	}{
+		{"missing mapping", one, nil, false},
+		{"empty mapping value", one, map[string]string{"token": ""}, false},
+		{"whitespace mapping value", one, map[string]string{"token": " \t"}, false},
+		{"matching single", one, map[string]string{"token": "npm-token"}, true},
+		{"matching multiple", two, map[string]string{"npm": "npm-token", "pip": "pip-conf"}, true},
+		{"partial mapping", two, map[string]string{"npm": "npm-token"}, false},
+		{"unreferenced mapping", one, map[string]string{"token": "a", "extra": "b"}, false},
+		{"no references and no mapping", "FROM alpine:3.22\nRUN true\n", nil, true},
+		{"empty secret id", "FROM alpine:3.22\nRUN --mount=type=secret,id= true\n", map[string]string{"": "x"}, false},
+		{"reserved base id", "FROM alpine:3.22\nRUN --mount=type=secret,id=base true\n", map[string]string{"base": "x"}, false},
+		{"invalid referenced id", "FROM alpine:3.22\nRUN --mount=type=secret,id=a/b true\n", map[string]string{"a/b": "x"}, false},
+		{"invalid mapping key", one, map[string]string{"token": "a", "a/b": "b"}, false},
+		{"unreferenced base id", one, map[string]string{"token": "a", "base": "b"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateBuildSecrets(tc.text, tc.secrets)
+			if tc.ok && err != nil {
+				t.Fatalf("validateBuildSecrets = %v, want nil", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("validateBuildSecrets = nil, want an error")
+			}
+		})
+	}
+}
+
 func TestBuildCauseMapping(t *testing.T) {
 	for cause, want := range map[string]string{
 		"admission_timeout": "timed_out",

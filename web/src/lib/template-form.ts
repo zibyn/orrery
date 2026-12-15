@@ -6,10 +6,6 @@ import { m } from '@/paraglide/messages'
 // The new-version form covers build and import from api.md §2; build contexts
 // are set with the CLI (api.md §8) and only carried over from an earlier
 // version. Validation messages resolve in the current language.
-const secretRow = z
-  .object({ id: z.string().trim(), name: z.string().trim() })
-  .refine((row) => !row.id === !row.name, { error: () => m.template_form_secret_incomplete() })
-
 // Mirrors internal/dockerfile.LogicalLines: joins continuations and drops
 // full-line comments so base/FROM validation sees the same instructions.
 function logicalLines(text: string): string[] {
@@ -37,6 +33,36 @@ function logicalLines(text: string): string[] {
   return lines
 }
 
+// Mirrors internal/dockerfile.SecretIDs: the RUN --mount=type=secret ids in
+// first-seen order, deduplicated.
+export function dockerfileSecretIds(text: string): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const line of logicalLines(text)) {
+    const words = line.trim().split(/\s+/)
+    if (words[0]?.toLowerCase() !== 'run') continue
+    for (const word of words.slice(1)) {
+      if (!word.startsWith('--')) break
+      if (!word.startsWith('--mount=')) continue
+      let type = ''
+      let id = ''
+      for (const part of word.slice('--mount='.length).split(',')) {
+        const eq = part.indexOf('=')
+        if (eq < 0) continue
+        const key = part.slice(0, eq)
+        const value = part.slice(eq + 1)
+        if (key === 'type') type = value
+        else if (key === 'id') id = value
+      }
+      if (type === 'secret' && id && !seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+  }
+  return ids
+}
+
 function hasFromInstruction(text: string): boolean {
   return logicalLines(text).some((line) => {
     const first = line.trim().split(/\s+/)[0]
@@ -52,16 +78,7 @@ const buildSchema = z
     }),
     base: z.string(),
     contexts: z.record(z.string(), z.string()),
-    // The request body maps id to Secret, so a repeated id would drop a row.
-    secrets: z.array(secretRow).superRefine((rows, ctx) => {
-      const seen = new Set<string>()
-      rows.forEach((row, index) => {
-        if (row.id && seen.has(row.id)) {
-          ctx.addIssue({ code: 'custom', path: [index, 'id'], message: m.template_form_secret_duplicate() })
-        }
-        seen.add(row.id)
-      })
-    }),
+    secrets: z.record(z.string(), z.string()),
   })
   .superRefine((value, ctx) => {
     if (value.dockerfile.trim() === '') return
@@ -78,6 +95,15 @@ const buildSchema = z
         path: ['dockerfile'],
         message: m.template_form_dockerfile_from_required(),
       })
+    }
+    for (const id of dockerfileSecretIds(value.dockerfile)) {
+      if (!value.secrets[id]?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', id],
+          message: m.template_form_secret_required({ id }),
+        })
+      }
     }
   })
 
@@ -98,7 +124,7 @@ export type TemplateVersionFormFields = {
   dockerfile: string
   base: string
   contexts: Record<string, string>
-  secrets: { id: string; name: string }[]
+  secrets: Record<string, string>
   ref: string
   authSecret: string
 }
@@ -113,7 +139,7 @@ export function formFieldsFromRequest(
     dockerfile: '',
     base: '',
     contexts: {},
-    secrets: [],
+    secrets: {},
     ref: '',
     authSecret: '',
   }
@@ -132,7 +158,7 @@ export function formFieldsFromRequest(
       dockerfile,
       base: base ?? '',
       contexts: contexts ?? {},
-      secrets: Object.entries(secrets ?? {}).map(([id, name]) => ({ id, name })),
+      secrets: { ...(secrets ?? {}) },
     }
   }
   return fields
@@ -146,9 +172,11 @@ export function buildTemplateVersionBody(
       import: { ref: values.ref, ...(values.authSecret ? { auth_secret: values.authSecret } : {}) },
     }
   }
-  const secrets = Object.fromEntries(
-    values.secrets.filter((row) => row.id).map((row) => [row.id, row.name]),
-  )
+  const secrets: Record<string, string> = {}
+  for (const id of dockerfileSecretIds(values.dockerfile)) {
+    const name = values.secrets[id]?.trim()
+    if (name) secrets[id] = name
+  }
   return {
     build: {
       dockerfile: values.dockerfile,

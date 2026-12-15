@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -217,6 +219,78 @@ func TestBuildWithoutBaseSendsDockerfileUnchanged(t *testing.T) {
 	}
 	if got := cmd.GetBaseDigest(); got != "" {
 		t.Fatalf("BuildTemplate.BaseDigest = %q, want empty", got)
+	}
+}
+
+// Every RUN --mount=type=secret id must be mapped and every mapping must be
+// referenced; mismatches fail before Secret resolution.
+func TestBuildRejectsSecretMappingMismatch(t *testing.T) {
+	a := newBuildAPI(t)
+	snap := a.createTemplateFor(t)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusOK)
+	withSecret := "FROM scratch\nRUN --mount=type=secret,id=token cat /run/secrets/token\n"
+	tests := []struct {
+		name  string
+		build map[string]any
+	}{
+		{"missing mapping", map[string]any{"dockerfile": withSecret}},
+		{"empty mapping value", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": ""}}},
+		{"unreferenced mapping", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": "token", "extra": "token"}}},
+		{"mapping without reference", map[string]any{"dockerfile": "FROM scratch\n", "secrets": map[string]string{"token": "token"}}},
+		{"invalid referenced id", map[string]any{"dockerfile": "FROM scratch\nRUN --mount=type=secret,id=base true\n", "secrets": map[string]string{"base": "token"}}},
+		{"nonexistent Secret", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": "missing"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{"build": tc.build})
+			r.want(t, http.StatusBadRequest)
+			if code := problemCode(r.body); code != "invalid_request" {
+				t.Fatalf("problem code = %q, want invalid_request: %s", code, r.body)
+			}
+		})
+	}
+}
+
+// BuildTemplate.Secrets carries only the referenced mappings, decrypted by the
+// Control Plane; the Audit Record keeps the distinct Secret names.
+func TestBuildSendsReferencedSecretsAndAuditsNames(t *testing.T) {
+	a := newBuildAPI(t)
+	snap := a.createTemplateFor(t)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusOK)
+	a.do(http.MethodPut, "/secrets/npm-token", map[string]string{"value": "npm-val"}).want(t, http.StatusOK)
+	dockerfile := "FROM scratch\nRUN --mount=type=secret,id=token --mount=type=secret,target=/root/.npmrc,id=npm cat /run/secrets/token\n"
+	version := want[templateVersionDTO](t, a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{
+		"build": map[string]any{
+			"dockerfile": dockerfile,
+			"secrets":    map[string]string{"token": "token", "npm": "npm-token"},
+		},
+	}), http.StatusCreated)
+
+	cmd := a.buildTemplate(t, uuid.MustParse(version.ID))
+	got := map[string]string{}
+	for _, secret := range cmd.GetSecrets() {
+		got[secret.GetId()] = secret.GetValue()
+	}
+	wantSecrets := map[string]string{"token": "s3cret", "npm": "npm-val"}
+	if !maps.Equal(got, wantSecrets) {
+		t.Fatalf("BuildTemplate.Secrets = %v, want %v", got, wantSecrets)
+	}
+
+	var raw []byte
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT detail FROM audit_records WHERE target_type = 'template' AND target_id = $1 AND action = 'template.version.create' ORDER BY id DESC LIMIT 1`,
+		snap.ID.String(),
+	).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var detail struct {
+		Secrets []string `json:"secrets"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(detail.Secrets, ",") != "npm-token,token" {
+		t.Fatalf("audit secrets = %v, want [npm-token token]", detail.Secrets)
 	}
 }
 

@@ -4,16 +4,36 @@ import type { CreateTemplateVersionRequest } from '@/api'
 
 import {
   buildTemplateVersionBody,
+  dockerfileSecretIds,
   formFieldsFromRequest,
   templateVersionSchema,
 } from './template-form'
+
+describe('dockerfileSecretIds', () => {
+  it('derives ids in first-seen order', () => {
+    const text = 'FROM scratch\nRUN --mount=type=secret,id=token cat /run/secrets/token\n'
+    expect(dockerfileSecretIds(text)).toEqual(['token'])
+  })
+
+  it('handles options, continuations, multiple mounts, comments and duplicates', () => {
+    const text =
+      'FROM alpine:3.22\n' +
+      '# RUN --mount=type=secret,id=commented\n' +
+      'RUN --mount=type=secret,target=/root/.npmrc,id=first,required=true,env=NPM_TOKEN \\\n' +
+      '    --mount=type=bind,id=bound,target=/ctx \\\n' +
+      '    --mount=type=secret,id=second --mount=type=secret,id=first npm ci\n' +
+      'run --mount=type=secret,id=third echo --mount=type=secret,id=notaflag\n' +
+      'RUN --mount=type=bind,id=ignored cat /x\n'
+    expect(dockerfileSecretIds(text)).toEqual(['first', 'second', 'third'])
+  })
+})
 
 const valid = {
   source: 'build',
   dockerfile: 'FROM scratch\n',
   base: '',
   contexts: {},
-  secrets: [] as { id: string; name: string }[],
+  secrets: {} as Record<string, string>,
   ref: '',
   authSecret: '',
 }
@@ -29,26 +49,29 @@ describe('buildTemplateVersionBody', () => {
     expect(buildTemplateVersionBody(parse())).toEqual({ build: { dockerfile: 'FROM scratch\n' } })
   })
 
-  it('includes a base and the filled secret rows, dropping empty ones', () => {
+  it('includes a base and only referenced, selected secret mappings', () => {
+    const dockerfile =
+      'FROM scratch\nRUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n'
     expect(
       buildTemplateVersionBody(
         parse({
           base: 'default',
-          dockerfile: 'RUN true\n',
-          secrets: [
-            { id: 'npm', name: 'npm-token' },
-            { id: '', name: '' },
-            { id: ' pip ', name: 'pip-conf' },
-          ],
+          dockerfile: 'RUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n',
+          secrets: { npm: 'npm-token', pip: 'pip-conf', extra: 'old-token' },
         }),
       ),
     ).toEqual({
       build: {
-        dockerfile: 'RUN true\n',
+        dockerfile: 'RUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n',
         base: 'default',
         secrets: { npm: 'npm-token', pip: 'pip-conf' },
       },
     })
+    const parsed = parse({ dockerfile, secrets: { npm: 'a', pip: 'b' } })
+    if (parsed.source !== 'build') throw new Error('expected a build')
+    expect(
+      buildTemplateVersionBody({ ...parsed, secrets: { npm: '', pip: '' } }),
+    ).toEqual({ build: { dockerfile } })
   })
 
   it('sends an import ref, with the auth Secret only when chosen', () => {
@@ -137,37 +160,63 @@ describe('templateVersionSchema', () => {
     expect(templateVersionSchema.safeParse({ ...imp, ref: 'alpine@sha256:abc' }).success).toBe(true)
   })
 
-  it('rejects a secret row with only one side filled', () => {
-    expect(
-      templateVersionSchema.safeParse({ ...valid, secrets: [{ id: 'npm', name: '' }] }).success,
-    ).toBe(false)
-  })
-
-  it('rejects two rows with the same secret id, on the later row', () => {
+  it('requires a Secret for every id referenced by the Dockerfile', () => {
     const result = templateVersionSchema.safeParse({
       ...valid,
-      secrets: [
-        { id: 'npm', name: 'a' },
-        { id: 'pip', name: 'b' },
-        { id: ' npm ', name: 'c' },
-      ],
+      dockerfile: 'FROM scratch\nRUN --mount=type=secret,id=npm npm ci\n',
+      secrets: {},
     })
     expect(result.success).toBe(false)
-    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['secrets', 2, 'id']])
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['secrets', 'npm']])
   })
 
-  it('accepts distinct secret ids', () => {
-    const secrets = [
-      { id: 'npm', name: 'a' },
-      { id: 'pip', name: 'a' },
-    ]
-    expect(templateVersionSchema.safeParse({ ...valid, secrets }).success).toBe(true)
+  it('reports every unchosen referenced secret and accepts chosen ones', () => {
+    const dockerfile =
+      'FROM scratch\nRUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n'
+    const missing = templateVersionSchema.safeParse({
+      ...valid,
+      dockerfile,
+      secrets: { npm: 'npm-token' },
+    })
+    expect(missing.success).toBe(false)
+    expect(missing.error?.issues.map((issue) => issue.path)).toEqual([['secrets', 'pip']])
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile,
+        secrets: { npm: 'npm-token', pip: 'pip-conf' },
+      }).success,
+    ).toBe(true)
+  })
+
+  it('accepts no secret selection when the Dockerfile has no secret mount', () => {
+    expect(
+      templateVersionSchema.safeParse({
+        ...valid,
+        dockerfile: 'FROM scratch\nRUN true\n',
+        secrets: {},
+      }).success,
+    ).toBe(true)
   })
 })
 
 describe('formFieldsFromRequest', () => {
   it('starts an empty build without an earlier body', () => {
-    expect(formFieldsFromRequest(undefined)).toMatchObject({ source: 'build', dockerfile: '' })
+    expect(formFieldsFromRequest(undefined)).toMatchObject({
+      source: 'build',
+      dockerfile: '',
+      secrets: {},
+    })
+  })
+
+  it('prefills build Secret selections by id from an earlier request', () => {
+    const fields = formFieldsFromRequest({
+      build: {
+        dockerfile: 'FROM scratch\nRUN --mount=type=secret,id=npm npm ci\n',
+        secrets: { npm: 'npm-token' },
+      },
+    })
+    expect(fields.secrets).toEqual({ npm: 'npm-token' })
   })
 
   // Resubmitting the filled form must send the earlier body back unchanged.
@@ -176,7 +225,7 @@ describe('formFieldsFromRequest', () => {
     { import: { ref: 'python:3.12' } },
     {
       build: {
-        dockerfile: 'RUN true\n',
+        dockerfile: 'RUN --mount=type=secret,id=npm npm ci\n',
         base: 'py312',
         contexts: { assets: 'weights@018f0000-0000-7000-8000-000000000001' },
         secrets: { npm: 'npm-token' },

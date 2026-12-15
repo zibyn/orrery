@@ -165,6 +165,35 @@ func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool
 	return nil
 }
 
+// validateBuildSecrets requires every RUN --mount=type=secret id in the
+// Dockerfile to map to a Secret and rejects unreferenced mappings.
+func validateBuildSecrets(text string, secrets map[string]string) error {
+	referenced := map[string]bool{}
+	for _, id := range dockerfile.SecretIDs(text) {
+		if !validBuildName(id) {
+			return fmt.Errorf("secret ids must match %s and may not be base", buildNamePattern)
+		}
+		referenced[id] = true
+		if strings.TrimSpace(secrets[id]) == "" {
+			return fmt.Errorf("Dockerfile secret %q must map to a Secret in secrets", id)
+		}
+	}
+	ids := make([]string, 0, len(secrets))
+	for id := range secrets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if !validBuildName(id) {
+			return fmt.Errorf("secret ids must match %s and may not be base", buildNamePattern)
+		}
+		if !referenced[id] {
+			return fmt.Errorf("secret %q is not referenced by the Dockerfile", id)
+		}
+	}
+	return nil
+}
+
 func dockerfileFrom(tokens []string) (image, alias string, err error) {
 	i := 0
 	for i < len(tokens) && strings.HasPrefix(tokens[i], "--") {
@@ -231,14 +260,12 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		}
 		contextNames[strings.ToLower(name)] = true
 	}
-	for id := range req.Secrets {
-		if !validBuildName(id) {
-			writeProblem(w, "invalid_request", fmt.Sprintf("secret ids must match %s and may not be base", buildNamePattern))
-			return
-		}
-	}
 	hasBase := req.Base != nil && *req.Base != ""
 	if err := validateBuildDockerfile(req.Dockerfile, contextNames, hasBase); err != nil {
+		writeProblem(w, "invalid_request", err.Error())
+		return
+	}
+	if err := validateBuildSecrets(req.Dockerfile, req.Secrets); err != nil {
 		writeProblem(w, "invalid_request", err.Error())
 		return
 	}
