@@ -223,26 +223,29 @@ type SandboxVolume struct {
 	Mode   string `json:"mode,omitempty"`
 }
 
-// Snapshot is a named image with versions.
-type Snapshot struct {
+// Template is a named image with versions.
+type Template struct {
 	ID               string     `json:"id"`
 	OwnerID          *string    `json:"owner_id"`
 	Name             string     `json:"name"`
+	Description      string     `json:"description"`
+	Default          bool       `json:"default"`
+	DefaultGPU       bool       `json:"default_gpu"`
 	CurrentVersionID *string    `json:"current_version_id"`
 	CreatedAt        *time.Time `json:"created_at"`
 	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
 }
 
-// SnapshotList is one page of Snapshots.
-type SnapshotList struct {
-	Items      []Snapshot `json:"items"`
+// TemplateList is one page of Templates.
+type TemplateList struct {
+	Items      []Template `json:"items"`
 	NextCursor *string    `json:"next_cursor"`
 }
 
-// SnapshotVersion is one image version, built or imported.
-type SnapshotVersion struct {
+// TemplateVersion is one image version, built or imported.
+type TemplateVersion struct {
 	ID             string          `json:"id"`
-	SnapshotID     string          `json:"snapshot_id"`
+	TemplateID     string          `json:"template_id"`
 	Digest         *string         `json:"digest"`
 	State          string          `json:"state"`
 	Cause          *string         `json:"cause"`
@@ -254,30 +257,30 @@ type SnapshotVersion struct {
 	CreatedAt      *time.Time      `json:"created_at"`
 }
 
-// SnapshotVersionList is one page of Snapshot Versions.
-type SnapshotVersionList struct {
-	Items      []SnapshotVersion `json:"items"`
+// TemplateVersionList is one page of Template Versions.
+type TemplateVersionList struct {
+	Items      []TemplateVersion `json:"items"`
 	NextCursor *string           `json:"next_cursor"`
 }
 
-// SnapshotImport imports an image from a registry.
-type SnapshotImport struct {
+// TemplateImport imports an image from a registry.
+type TemplateImport struct {
 	Ref        string  `json:"ref"`
 	AuthSecret *string `json:"auth_secret,omitempty"`
 }
 
-// SnapshotBuild builds an image from a Dockerfile.
-type SnapshotBuild struct {
+// TemplateBuild builds an image from a Dockerfile.
+type TemplateBuild struct {
 	Dockerfile string            `json:"dockerfile"`
 	Base       *string           `json:"base,omitempty"`
 	Contexts   map[string]string `json:"contexts,omitempty"`
 	Secrets    map[string]string `json:"secrets,omitempty"`
 }
 
-// SnapshotVersionRequest creates a Snapshot Version by import or build.
-type SnapshotVersionRequest struct {
-	Import *SnapshotImport `json:"import,omitempty"`
-	Build  *SnapshotBuild  `json:"build,omitempty"`
+// TemplateVersionRequest creates a Template Version by import or build.
+type TemplateVersionRequest struct {
+	Import *TemplateImport `json:"import,omitempty"`
+	Build  *TemplateBuild  `json:"build,omitempty"`
 }
 
 // Service is a stable owner-scoped service name and port set. It owns no
@@ -347,7 +350,7 @@ type CreateSandboxRequest struct {
 	Labels   map[string]string `json:"labels,omitempty"`
 	Runtime  *string           `json:"runtime,omitempty"`
 	Volumes  []SandboxVolume   `json:"volumes,omitempty"`
-	Snapshot *string           `json:"snapshot,omitempty"`
+	Template *string           `json:"template,omitempty"`
 	Secrets  map[string]string `json:"secrets,omitempty"`
 	CPU      *float64          `json:"cpu,omitempty"`
 	Memory   *int64            `json:"memory,omitempty"`
@@ -375,7 +378,7 @@ type Sandbox struct {
 	Stage    *string `json:"stage,omitempty"`
 	Reason   *string `json:"reason,omitempty"`
 	NodeID   *string `json:"node_id"`
-	Snapshot string  `json:"snapshot"`
+	Template string  `json:"template"`
 	CPU      float64 `json:"cpu"`
 	Memory   int64   `json:"memory"`
 	// Disk is the effective immutable hard ceiling in bytes; 0 is unlimited.

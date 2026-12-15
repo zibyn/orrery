@@ -101,7 +101,7 @@ class Sandbox:
     stage: str | None = None
     reason: str | None = None
     node_id: str | None = None
-    snapshot: str = ""
+    template: str = ""
     cpu: float | None = None
     memory: int | None = None
     # Effective immutable local hard ceiling in bytes; 0 is unlimited. None

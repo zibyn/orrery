@@ -161,7 +161,7 @@ func TestSandboxListPassesFilters(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"items": []any{map[string]any{
 				"id": "sb-1", "name": "one", "runtime": "container", "state": "ready",
-				"labels": map[string]string{}, "snapshot": "default", "cpu": 0.5,
+				"labels": map[string]string{}, "template": "default", "cpu": 0.5,
 				"memory": 1024, "idle_stop": 0, "conditions": []string{}, "created_at": "2026-01-01T00:00:00Z",
 			}},
 			"next_cursor": nil,
@@ -179,11 +179,13 @@ func TestSandboxListPassesFilters(t *testing.T) {
 func TestSandboxCreateWaitsForReady(t *testing.T) {
 	api := fakeAPI(t)
 	var calls int
+	var sent map[string]any
 	var mu sync.Mutex
 	api.handle("POST", "/api/v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body["name"] != "one" || body["memory"] != float64(1<<20) {
+		sent = body
+		if body["name"] != "one" || body["memory"] != float64(1<<20) || body["template"] != "tv-1" {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_request", "detail": "bad body"})
 			return
 		}
@@ -200,13 +202,32 @@ func TestSandboxCreateWaitsForReady(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"id": "sb-1", "name": "one", "runtime": "container", "state": "ready"})
 	})
 	cs := connect(t, clientAPI(api))
-	result := callTool(t, cs, "sandbox_create", map[string]any{"name": "one", "memory": 1 << 20})
+	result := callTool(t, cs, "sandbox_create", map[string]any{"name": "one", "memory": 1 << 20, "template": "tv-1"})
 	if state := structured(t, result)["state"]; state != "ready" {
 		t.Fatalf("state = %v, want ready", state)
 	}
 	if calls == 0 {
 		t.Fatal("sandbox_create did not wait for ready")
 	}
+	if sent["template"] != "tv-1" {
+		t.Fatalf("sent body = %v", sent)
+	}
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "sandbox_create" {
+			continue
+		}
+		schema, _ := tool.InputSchema.(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if _, ok := props["template"]; !ok {
+			t.Fatalf("sandbox_create inputSchema has no template property: %v", props)
+		}
+		return
+	}
+	t.Fatal("sandbox_create tool not found")
 }
 
 func TestSandboxCreatePassesDisk(t *testing.T) {
