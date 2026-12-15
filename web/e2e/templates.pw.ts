@@ -54,7 +54,7 @@ test('console-parity: list Templates, watch a build change state and read its lo
   // A slow RUN keeps the building state observable in the console. Without a
   // platform base, FROM scratch needs no pull and still exercises BuildKit.
   const build = platformTemplates[0]
-    ? { dockerfile: 'FROM base\nRUN sleep 15\n', base: platformTemplates[0].name }
+    ? { dockerfile: 'RUN sleep 15\n', base: platformTemplates[0].name }
     : { dockerfile: 'FROM scratch\n' }
   const createdVersion = await page
     .context()
@@ -308,7 +308,7 @@ test('console: cancel a building version', async ({ page }) => {
   if (!platform) return
 
   const { templateId, versionIds } = await templateWithBuilds(page, [
-    { dockerfile: 'FROM base\nRUN sleep 120\n', base: platform.name },
+    { dockerfile: 'RUN sleep 120\n', base: platform.name },
   ])
   const [version] = versionIds
   await page.goto(`/templates/${templateId}`)
@@ -424,7 +424,7 @@ test('console: build a new version and land on its build log, one Idempotency-Ke
     await route.fulfill({ response })
   })
 
-  await page.getByLabel('Dockerfile').fill('FROM scratch\n')
+  await page.getByLabel('Dockerfile', { exact: true }).fill('FROM scratch\n')
   await page.getByRole('button', { name: 'Create version' }).click()
   await expect(page.locator('[data-sonner-toast]')).not.toBeEmpty()
   await page.getByRole('button', { name: 'Create version' }).click()
@@ -435,6 +435,83 @@ test('console: build a new version and land on its build log, one Idempotency-Ke
   expect(keys[1]).toBe(keys[0])
   await expect(page.getByTestId(`version-state-${firstVersionId}`)).toBeVisible()
   await expect(buildLogShown(page)).toBeVisible({ timeout: 30_000 })
+
+  assertConsoleScope(requests)
+})
+
+test('console: the build form validates base/FROM and derives build Secrets from Dockerfile references', async ({
+  page,
+}) => {
+  const requests = watchRequests(page)
+  await signIn(page, { returnTo: '/templates' })
+
+  const listed = await page.context().request.get(`${origin}/api/v1/templates?limit=200`)
+  expect(listed.status()).toBe(200)
+  const platform = (
+    (await listed.json()) as { items: { name: string; owner_id: string | null }[] }
+  ).items.find((item) => item.owner_id === null)
+  test.skip(!platform, 'no Platform Template is configured in this deployment')
+  if (!platform) return
+
+  const secretName = `pw-build-secret-${Date.now()}`
+  const secretCreated = await page
+    .context()
+    .request.put(`${origin}/api/v1/secrets/${secretName}`, { data: { value: 'pw-build-secret-value' } })
+  expect(secretCreated.status()).toBe(201)
+
+  const templateId = await createTemplateViaApi(page, 'pw-console-base')
+  await page.goto(`/templates/${templateId}/versions/new`)
+  await expect(page.getByLabel('Dockerfile', { exact: true })).toBeVisible()
+
+  await page.getByLabel('Base (Dockerfile writes FROM)').selectOption(platform.name)
+  await expect(
+    page.getByText('The platform prepends FROM base to the Dockerfile; write only build steps.'),
+  ).toBeVisible()
+
+  // A base is prepended as FROM, so a Dockerfile FROM is rejected before submit.
+  await page.getByLabel('Dockerfile', { exact: true }).fill('FROM scratch\nRUN true\n')
+  await page.getByRole('button', { name: 'Create version' }).click()
+  await expect(page.getByRole('alert')).toContainText(
+    'A Dockerfile with a base must not contain FROM; write only build steps',
+  )
+  await expect(page).toHaveURL(new RegExp(`/templates/${templateId}/versions/new$`))
+
+  // Build Secrets appear only for Dockerfile secret references and select a Secret by id.
+  await page.getByLabel('Dockerfile', { exact: true }).fill('RUN true\n')
+  await expect(page.getByText('Build Secrets', { exact: true })).toHaveCount(0)
+  await page
+    .getByLabel('Dockerfile', { exact: true })
+    .fill('RUN --mount=type=secret,id=token cat /run/secrets/token > /dev/null\n')
+  await expect(page.getByText('Build Secrets', { exact: true })).toBeVisible()
+  const secretSelect = page.getByLabel('token', { exact: true })
+  await secretSelect.selectOption(secretName)
+  await expect(secretSelect).toHaveValue(secretName)
+
+  // Removing the reference removes the section again.
+  await page.getByLabel('Dockerfile', { exact: true }).fill('RUN true\n')
+  await expect(page.getByText('Build Secrets', { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('token', { exact: true })).toHaveCount(0)
+
+  // Pure steps with a base submit under the new contract.
+  const dockerfile =
+    'RUN true\nRUN --mount=type=secret,id=token cat /run/secrets/token > /dev/null\n'
+  await page.getByLabel('Dockerfile', { exact: true }).fill(dockerfile)
+  await page.getByLabel('token', { exact: true }).selectOption(secretName)
+  const submitted = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      request.url().endsWith(`/api/v1/templates/${templateId}/versions`),
+  )
+  await page.getByRole('button', { name: 'Create version' }).click()
+  const body = (await submitted).postDataJSON() as {
+    build: { dockerfile: string; base?: string; secrets?: Record<string, string> }
+  }
+  expect(body.build).toEqual({
+    dockerfile,
+    base: platform.name,
+    secrets: { token: secretName },
+  })
+  await expect(page).toHaveURL(new RegExp(`/templates/${templateId}\\?version=`))
 
   assertConsoleScope(requests)
 })

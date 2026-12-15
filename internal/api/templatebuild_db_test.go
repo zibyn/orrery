@@ -1,12 +1,16 @@
 package api
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	nodev1 "github.com/zibyn/orrery/gen/node/v1"
 	"github.com/zibyn/orrery/internal/store"
 )
 
@@ -40,12 +44,8 @@ func (a *volumeAPI) startBuildContexts(templateID string, contexts map[string]st
 	})
 }
 
-// buildCommand derives the BuildTemplate the Reconciler would send for version.
-func (a *volumeAPI) buildCommand(t *testing.T, versionID uuid.UUID) (contexts []struct {
-	Name         string
-	VolumeID     string
-	GenerationID string
-}) {
+// buildTemplate derives the BuildTemplate the Reconciler would send for version.
+func (a *volumeAPI) buildTemplate(t *testing.T, versionID uuid.UUID) *nodev1.BuildTemplate {
 	t.Helper()
 	rows, err := a.s.q.ListBuildRuns(a.ctx)
 	if err != nil {
@@ -59,17 +59,28 @@ func (a *volumeAPI) buildCommand(t *testing.T, versionID uuid.UUID) (contexts []
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range cmd.GetContexts() {
-			contexts = append(contexts, struct {
-				Name         string
-				VolumeID     string
-				GenerationID string
-			}{c.GetName(), c.GetVolumeId(), c.GetGenerationId()})
-		}
-		return contexts
+		return cmd
 	}
 	t.Fatalf("no build run for version %s", versionID)
 	return nil
+}
+
+// buildCommand derives the BuildTemplate contexts the Reconciler would send for version.
+func (a *volumeAPI) buildCommand(t *testing.T, versionID uuid.UUID) (contexts []struct {
+	Name         string
+	VolumeID     string
+	GenerationID string
+}) {
+	t.Helper()
+	cmd := a.buildTemplate(t, versionID)
+	for _, c := range cmd.GetContexts() {
+		contexts = append(contexts, struct {
+			Name         string
+			VolumeID     string
+			GenerationID string
+		}{c.GetName(), c.GetVolumeId(), c.GetGenerationId()})
+	}
+	return contexts
 }
 
 // A build context names a Volume: the build pins that Volume's head Generation
@@ -162,4 +173,152 @@ func TestBuildContextRejectsVersionSuffix(t *testing.T) {
 	snap := a.createTemplateFor(t)
 	r := a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "assets@" + uuid.NewString()})
 	r.want(t, http.StatusNotFound)
+}
+
+// A build with a base receives the effective Dockerfile as FROM base followed
+// by the user's steps; the base digest still pins the resolved Template.
+func TestBuildComposesBaseFromBeforeSteps(t *testing.T) {
+	a := newBuildAPI(t)
+	baseVersionID := a.readyTemplateVersion(a.user)
+	snap := a.createTemplateFor(t)
+	steps := "RUN true\nCOPY . /app\n"
+	version := want[templateVersionDTO](t, a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{
+		"build": map[string]any{"dockerfile": steps, "base": baseVersionID},
+	}), http.StatusCreated)
+
+	cmd := a.buildTemplate(t, uuid.MustParse(version.ID))
+	if got := cmd.GetDockerfile(); got != "FROM base\n"+steps {
+		t.Fatalf("BuildTemplate.Dockerfile = %q, want FROM base + steps", got)
+	}
+	baseVersion, err := a.s.q.GetTemplateVersionByID(a.ctx, uuid.MustParse(baseVersionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseTemplate, err := a.s.q.GetTemplate(a.ctx, baseVersion.TemplateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := "registry.test/templates/" + baseTemplate.ID.String() + "@sha256:" + strings.Repeat("a", 64)
+	if got := cmd.GetBaseDigest(); got != wantDigest {
+		t.Fatalf("BuildTemplate.BaseDigest = %q, want %q", got, wantDigest)
+	}
+}
+
+// Without a base the user's Dockerfile is sent unchanged and no base digest is set.
+func TestBuildWithoutBaseSendsDockerfileUnchanged(t *testing.T) {
+	a := newBuildAPI(t)
+	snap := a.createTemplateFor(t)
+	dockerfile := "FROM scratch\nRUN true\n"
+	version := want[templateVersionDTO](t, a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{
+		"build": map[string]any{"dockerfile": dockerfile},
+	}), http.StatusCreated)
+
+	cmd := a.buildTemplate(t, uuid.MustParse(version.ID))
+	if got := cmd.GetDockerfile(); got != dockerfile {
+		t.Fatalf("BuildTemplate.Dockerfile = %q, want %q", got, dockerfile)
+	}
+	if got := cmd.GetBaseDigest(); got != "" {
+		t.Fatalf("BuildTemplate.BaseDigest = %q, want empty", got)
+	}
+}
+
+// Every RUN --mount=type=secret id must be mapped and every mapping must be
+// referenced; mismatches fail before Secret resolution.
+func TestBuildRejectsSecretMappingMismatch(t *testing.T) {
+	a := newBuildAPI(t)
+	snap := a.createTemplateFor(t)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusCreated)
+	withSecret := "FROM scratch\nRUN --mount=type=secret,id=token cat /run/secrets/token\n"
+	tests := []struct {
+		name  string
+		build map[string]any
+	}{
+		{"missing mapping", map[string]any{"dockerfile": withSecret}},
+		{"empty mapping value", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": ""}}},
+		{"unreferenced mapping", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": "token", "extra": "token"}}},
+		{"mapping without reference", map[string]any{"dockerfile": "FROM scratch\n", "secrets": map[string]string{"token": "token"}}},
+		{"invalid referenced id", map[string]any{"dockerfile": "FROM scratch\nRUN --mount=type=secret,id=base true\n", "secrets": map[string]string{"base": "token"}}},
+		{"nonexistent Secret", map[string]any{"dockerfile": withSecret, "secrets": map[string]string{"token": "missing"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{"build": tc.build})
+			r.want(t, http.StatusBadRequest)
+			if code := problemCode(r.body); code != "invalid_request" {
+				t.Fatalf("problem code = %q, want invalid_request: %s", code, r.body)
+			}
+		})
+	}
+}
+
+// BuildTemplate.Secrets carries only the referenced mappings, decrypted by the
+// Control Plane; the Audit Record keeps the distinct Secret names.
+func TestBuildSendsReferencedSecretsAndAuditsNames(t *testing.T) {
+	a := newBuildAPI(t)
+	snap := a.createTemplateFor(t)
+	a.do(http.MethodPut, "/secrets/token", map[string]string{"value": "s3cret"}).want(t, http.StatusCreated)
+	a.do(http.MethodPut, "/secrets/npm-token", map[string]string{"value": "npm-val"}).want(t, http.StatusCreated)
+	dockerfile := "FROM scratch\nRUN --mount=type=secret,id=token --mount=type=secret,target=/root/.npmrc,id=npm cat /run/secrets/token\n"
+	version := want[templateVersionDTO](t, a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{
+		"build": map[string]any{
+			"dockerfile": dockerfile,
+			"secrets":    map[string]string{"token": "token", "npm": "npm-token"},
+		},
+	}), http.StatusCreated)
+
+	cmd := a.buildTemplate(t, uuid.MustParse(version.ID))
+	got := map[string]string{}
+	for _, secret := range cmd.GetSecrets() {
+		got[secret.GetId()] = secret.GetValue()
+	}
+	wantSecrets := map[string]string{"token": "s3cret", "npm": "npm-val"}
+	if !maps.Equal(got, wantSecrets) {
+		t.Fatalf("BuildTemplate.Secrets = %v, want %v", got, wantSecrets)
+	}
+
+	var raw []byte
+	if err := a.s.pool.QueryRow(a.ctx,
+		`SELECT detail FROM audit_records WHERE target_type = 'template' AND target_id = $1 AND action = 'template.version.create' ORDER BY id DESC LIMIT 1`,
+		snap.ID.String(),
+	).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var detail struct {
+		Secrets []string `json:"secrets"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(detail.Secrets, ",") != "npm-token,token" {
+		t.Fatalf("audit secrets = %v, want [npm-token token]", detail.Secrets)
+	}
+}
+
+// base and FROM must not both appear, one of them must, and the detail names
+// the violated rule.
+func TestBuildRejectsBaseFromMismatch(t *testing.T) {
+	a := newBuildAPI(t)
+	baseVersionID := a.readyTemplateVersion(a.user)
+	snap := a.createTemplateFor(t)
+	tests := []struct {
+		name   string
+		build  map[string]any
+		detail string
+	}{
+		{"base with FROM", map[string]any{"dockerfile": "FROM base\nRUN true\n", "base": baseVersionID}, "must not contain FROM"},
+		{"no base with no FROM", map[string]any{"dockerfile": "RUN true\n"}, "must contain at least one FROM"},
+		{"blank dockerfile", map[string]any{"dockerfile": " \n"}, "dockerfile is required"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := a.do(http.MethodPost, "/templates/"+snap.ID.String()+"/versions", map[string]any{"build": tc.build})
+			r.want(t, http.StatusBadRequest)
+			if code := problemCode(r.body); code != "invalid_request" {
+				t.Fatalf("problem code = %q, want invalid_request: %s", code, r.body)
+			}
+			if detail := problemDetail(r.body); !strings.Contains(detail, tc.detail) {
+				t.Fatalf("problem detail = %q, want containing %q", detail, tc.detail)
+			}
+		})
+	}
 }

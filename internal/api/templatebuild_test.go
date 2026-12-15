@@ -22,21 +22,31 @@ func TestValidateBuildDockerfile(t *testing.T) {
 		hasBase  bool
 		ok       bool
 	}{
-		{"base context", "FROM base\nRUN true\n", nil, true, true},
+		{"base with FROM", "FROM base\nRUN true\n", nil, true, false},
+		{"base with other FROM", "FROM alpine:3.22\nRUN true\n", nil, true, false},
+		{"base with multi-stage FROM", "FROM alpine:3.22 AS build\nRUN true\n", nil, true, false},
+		{"base without FROM", "RUN true\nCOPY . /app\n", nil, true, true},
 		{"base without field", "FROM base\n", nil, false, false},
+		{"missing FROM without base", "RUN true\nCOPY . /app\n", nil, false, false},
+		{"comment only without base", "# FROM scratch\n", nil, false, false},
 		{"named context", "FROM ctx\nCOPY --from=ctx /x /x\n", map[string]bool{"ctx": true}, false, true},
-		{"stage alias", "FROM base AS build\nRUN true\nFROM build\n", nil, true, true},
-		{"numeric stage", "FROM base AS build\nFROM 0\n", nil, true, true},
+		{"stage alias", "FROM alpine:3.22 AS build\nRUN true\nFROM build\n", nil, false, true},
+		{"numeric stage", "FROM alpine:3.22 AS build\nFROM 0\n", nil, false, true},
 		{"digest pinned", "FROM alpine@" + digest + "\n", nil, false, true},
 		{"tag", "FROM alpine:3.22\n", nil, false, true},
 		{"bad digest", "FROM alpine@sha256:short\n", nil, false, false},
-		{"tag in copy from", "FROM base\nCOPY --from=alpine:3.22 /x /x\n", nil, true, true},
-		{"context in mount from", "FROM base\nRUN --mount=type=bind,from=ctx,target=/c cat /c/x\n", map[string]bool{"ctx": true}, true, true},
-		{"tag in mount from", "FROM base\nRUN --mount=type=bind,from=alpine:3.22,target=/c cat /c/x\n", nil, true, true},
-		{"unresolved arg", "FROM ${BASE}\n", nil, true, false},
+		{"tag in copy from", "FROM alpine:3.22\nCOPY --from=alpine:3.22 /x /x\n", nil, false, true},
+		{"context in copy from with base", "COPY --from=ctx /x /x\n", map[string]bool{"ctx": true}, true, true},
+		{"context in mount from", "RUN --mount=type=bind,from=ctx,target=/c cat /c/x\n", map[string]bool{"ctx": true}, true, true},
+		{"tag in mount from", "RUN --mount=type=bind,from=alpine:3.22,target=/c cat /c/x\n", nil, true, true},
+		{"base in copy from", "COPY --from=base /x /x\n", nil, true, false},
+		{"unresolved arg", "FROM ${BASE}\n", nil, false, false},
 		{"scratch", "FROM scratch\n", nil, false, true},
-		{"continuation", "FROM \\\n  base\nRUN true\n", nil, true, true},
-		{"comment", "# comment\nFROM base\n", nil, true, true},
+		{"continuation with base", "RUN true\nFROM \\\n  alpine:3.22\n", nil, true, false},
+		{"continuation without base", "FROM \\\n  alpine:3.22\nRUN true\n", nil, false, true},
+		{"comment with base", "# FROM base\nRUN true\n", nil, true, true},
+		{"comment before FROM with base", "# comment\nFROM base\n", nil, true, false},
+		{"comment before FROM without base", "# comment\nFROM scratch\n", nil, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,6 +56,48 @@ func TestValidateBuildDockerfile(t *testing.T) {
 			}
 			if !tc.ok && err == nil {
 				t.Fatal("validateBuildDockerfile = nil, want an error")
+			}
+		})
+	}
+}
+
+func TestValidateBuildSecrets(t *testing.T) {
+	one := "FROM alpine:3.22\nRUN --mount=type=secret,id=token cat /run/secrets/token\n"
+	two := "FROM alpine:3.22\nRUN --mount=type=secret,id=npm --mount=type=secret,id=pip true\n"
+	tests := []struct {
+		name    string
+		text    string
+		secrets map[string]string
+		ok      bool
+	}{
+		{"missing mapping", one, nil, false},
+		{"empty mapping value", one, map[string]string{"token": ""}, false},
+		{"whitespace mapping value", one, map[string]string{"token": " \t"}, false},
+		{"matching single", one, map[string]string{"token": "npm-token"}, true},
+		{"id derived from target", "FROM alpine:3.22\nRUN --mount=type=secret,target=/run/secrets/token true\n", map[string]string{"token": "npm-token"}, true},
+		{"id derived from source", "FROM alpine:3.22\nRUN --mount=type=secret,source=token true\n", map[string]string{"token": "npm-token"}, true},
+		{"mixed-case option keys and type", "FROM alpine:3.22\nRUN --mount=Type=SECRET,ID=token true\n", map[string]string{"token": "npm-token"}, true},
+		{"matching multiple", two, map[string]string{"npm": "npm-token", "pip": "pip-conf"}, true},
+		{"partial mapping", two, map[string]string{"npm": "npm-token"}, false},
+		{"unreferenced mapping", one, map[string]string{"token": "a", "extra": "b"}, false},
+		{"no references and no mapping", "FROM alpine:3.22\nRUN true\n", nil, true},
+		{"empty secret id", "FROM alpine:3.22\nRUN --mount=type=secret,id= true\n", map[string]string{"": "x"}, false},
+		{"empty secret id without mapping", "FROM alpine:3.22\nRUN --mount=type=secret,id= true\n", nil, false},
+		{"secret mount without id source or target", "FROM alpine:3.22\nRUN --mount=type=secret true\n", nil, false},
+		{"reserved base id", "FROM alpine:3.22\nRUN --mount=type=secret,id=base true\n", map[string]string{"base": "x"}, false},
+		{"reserved base id uppercase", "FROM alpine:3.22\nRUN --mount=type=secret,id=BASE true\n", map[string]string{"BASE": "x"}, false},
+		{"invalid referenced id", "FROM alpine:3.22\nRUN --mount=type=secret,id=a/b true\n", map[string]string{"a/b": "x"}, false},
+		{"invalid mapping key", one, map[string]string{"token": "a", "a/b": "b"}, false},
+		{"unreferenced base id", one, map[string]string{"token": "a", "base": "b"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateBuildSecrets(tc.text, tc.secrets)
+			if tc.ok && err != nil {
+				t.Fatalf("validateBuildSecrets = %v, want nil", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("validateBuildSecrets = nil, want an error")
 			}
 		})
 	}
@@ -106,7 +158,7 @@ func TestValidBuildName(t *testing.T) {
 			t.Errorf("validBuildName(%q) = false", name)
 		}
 	}
-	for _, name := range []string{"", "base", "a/b", "../x", "a b", "-x", strings.Repeat("x", 65)} {
+	for _, name := range []string{"", "base", "BASE", "Base", "a/b", "../x", "a b", "-x", strings.Repeat("x", 65)} {
 		if validBuildName(name) {
 			t.Errorf("validBuildName(%q) = true", name)
 		}

@@ -83,7 +83,7 @@ var (
 // validBuildName is the Dockerfile name grammar shared by context names and
 // Secret ids. `base` is reserved for the injected Template context.
 func validBuildName(name string) bool {
-	return name != "base" && buildNamePattern.MatchString(name)
+	return !strings.EqualFold(name, "base") && buildNamePattern.MatchString(name)
 }
 
 // resolveBuildContextVolume resolves one `contexts` value to the Volume it
@@ -125,17 +125,22 @@ func (s *Server) resolveBuildContextVolume(w http.ResponseWriter, ctx context.Co
 // resolved as BuildKit would.
 func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool) error {
 	stages := map[string]bool{}
+	sawFrom := false
 	for _, line := range dockerfile.LogicalLines(text) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
 		if strings.EqualFold(fields[0], "FROM") {
+			if hasBase {
+				return errors.New("dockerfile must not contain FROM when base is set; write only build steps or omit base")
+			}
+			sawFrom = true
 			image, alias, err := dockerfileFrom(fields[1:])
 			if err != nil {
 				return err
 			}
-			if err := validBuildBase(image, contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(image, contexts, stages); err != nil {
 				return err
 			}
 			if alias != "" {
@@ -144,14 +149,46 @@ func validateBuildDockerfile(text string, contexts map[string]bool, hasBase bool
 			continue
 		}
 		for _, ref := range dockerfileFromFlag.FindAllStringSubmatch(line, -1) {
-			if err := validBuildBase(ref[1], contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(ref[1], contexts, stages); err != nil {
 				return err
 			}
 		}
 		for _, ref := range dockerfileMountFrom.FindAllStringSubmatch(line, -1) {
-			if err := validBuildBase(ref[1], contexts, stages, hasBase); err != nil {
+			if err := validBuildBase(ref[1], contexts, stages); err != nil {
 				return err
 			}
+		}
+	}
+	if !hasBase && !sawFrom {
+		return errors.New("dockerfile must contain at least one FROM when base is not set")
+	}
+	return nil
+}
+
+// validateBuildSecrets requires every RUN --mount=type=secret id in the
+// Dockerfile to map to a Secret and rejects unreferenced mappings.
+func validateBuildSecrets(text string, secrets map[string]string) error {
+	referenced := map[string]bool{}
+	for _, id := range dockerfile.SecretIDs(text) {
+		if !validBuildName(id) {
+			return fmt.Errorf("secret ids must match %s and may not be base", buildNamePattern)
+		}
+		referenced[id] = true
+		if strings.TrimSpace(secrets[id]) == "" {
+			return fmt.Errorf("Dockerfile secret %q must map to a Secret in secrets", id)
+		}
+	}
+	ids := make([]string, 0, len(secrets))
+	for id := range secrets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if !validBuildName(id) {
+			return fmt.Errorf("secret ids must match %s and may not be base", buildNamePattern)
+		}
+		if !referenced[id] {
+			return fmt.Errorf("secret %q is not referenced by the Dockerfile", id)
 		}
 	}
 	return nil
@@ -172,7 +209,7 @@ func dockerfileFrom(tokens []string) (image, alias string, err error) {
 	return image, alias, nil
 }
 
-func validBuildBase(image string, contexts, stages map[string]bool, hasBase bool) error {
+func validBuildBase(image string, contexts, stages map[string]bool) error {
 	if image == "" {
 		return errors.New("FROM needs an image or a named context")
 	}
@@ -182,10 +219,7 @@ func validBuildBase(image string, contexts, stages map[string]bool, hasBase bool
 	}
 	switch lower {
 	case "base":
-		if hasBase {
-			return nil
-		}
-		return errors.New("FROM base requires the base field")
+		return errors.New(`"base" is reserved and cannot be used as an image or named context`)
 	case "scratch":
 		return nil
 	}
@@ -226,14 +260,12 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		}
 		contextNames[strings.ToLower(name)] = true
 	}
-	for id := range req.Secrets {
-		if !validBuildName(id) {
-			writeProblem(w, "invalid_request", fmt.Sprintf("secret ids must match %s and may not be base", buildNamePattern))
-			return
-		}
-	}
 	hasBase := req.Base != nil && *req.Base != ""
 	if err := validateBuildDockerfile(req.Dockerfile, contextNames, hasBase); err != nil {
+		writeProblem(w, "invalid_request", err.Error())
+		return
+	}
+	if err := validateBuildSecrets(req.Dockerfile, req.Secrets); err != nil {
 		writeProblem(w, "invalid_request", err.Error())
 		return
 	}

@@ -66,9 +66,30 @@ func TestTemplateBuildRun(t *testing.T) {
 
 	quotaBefore := myQuota(t, admin)
 	template := createTestTemplate(t, admin, fmt.Sprintf("e2e-build-%d", suffix))
-	dockerfile := "FROM ctx AS ctxstage\n" +
-		"FROM base\n" +
-		"COPY --from=ctxstage probe.txt /ctxfile\n" +
+
+	// Base and FROM are mutually exclusive, and Secrets must match the
+	// Dockerfile references exactly; each mismatch is rejected before a build
+	// starts.
+	for _, tc := range []struct {
+		name  string
+		build map[string]any
+	}{
+		{"base with FROM", map[string]any{"dockerfile": "FROM base\nRUN true\n", "base": platformName}},
+		{"secret id not mapped", map[string]any{"dockerfile": "FROM scratch\nRUN --mount=type=secret,id=token true\n"}},
+		{"secret mapping not referenced", map[string]any{
+			"dockerfile": "FROM scratch\nRUN true\n",
+			"secrets":    map[string]string{"token": secretName},
+		}},
+	} {
+		status, data := call(t, http.MethodPost, "/api/v1/templates/"+template.ID+"/versions", admin,
+			map[string]any{"build": tc.build})
+		if status != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400: %s", tc.name, status, data)
+		}
+		requireProblemCode(t, data, "invalid_request")
+	}
+
+	dockerfile := "COPY --from=ctx probe.txt /ctxfile\n" +
 		"RUN --mount=type=bind,from=ctx,target=/c cat /c/probe.txt > /runctx\n" +
 		"RUN --mount=type=secret,id=token cat /ctxfile /runctx > /probe && " +
 		"cat /run/secrets/token >> /probe && echo >> /probe && " +
@@ -187,7 +208,7 @@ func TestTemplateBuildRun(t *testing.T) {
 	// A failing Dockerfile ends the version failed and leaves the current
 	// pointer on the successful build.
 	failing := startBuild(t, admin, template.ID, map[string]any{
-		"dockerfile": "FROM base\nRUN exit 1\n", "base": platformName,
+		"dockerfile": "RUN exit 1\n", "base": platformName,
 	})
 	failed := waitForTemplateTerminal(t, admin, template.ID, failing.ID, 5*time.Minute)
 	if failed.State != "failed" || failed.Cause == nil || *failed.Cause != "build_failed" {
@@ -208,7 +229,7 @@ func TestTemplateBuildRun(t *testing.T) {
 	}
 	waitForSandboxState(t, admin, writer2, "stopped", 3*time.Minute)
 	second := startBuild(t, admin, template.ID, map[string]any{
-		"dockerfile": "FROM base\nCOPY --from=ctx probe.txt /ctxfile\nRUN cat /ctxfile > /probe2\n",
+		"dockerfile": "COPY --from=ctx probe.txt /ctxfile\nRUN cat /ctxfile > /probe2\n",
 		"base":       platformName,
 		"contexts":   map[string]string{"ctx": volumeName},
 	})
@@ -246,7 +267,7 @@ func TestTemplateBuildSurvivesTemplateDelete(t *testing.T) {
 
 	template := createTestTemplate(t, admin, fmt.Sprintf("e2e-build-delete-%d", suffix))
 	version := startBuild(t, admin, template.ID, map[string]any{
-		"dockerfile": fmt.Sprintf("FROM base\nRUN echo %d > /probe && sleep 10\n", suffix),
+		"dockerfile": fmt.Sprintf("RUN echo %d > /probe && sleep 10\n", suffix),
 		"base":       platformName,
 	})
 	if version.BuildExecID == nil {

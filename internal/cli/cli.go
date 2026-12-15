@@ -131,7 +131,8 @@ commands:
                                     import an image and follow it to a terminal state
   template build <name> -f Dockerfile [--base TEMPLATE]
                    [--context name=volume ...] [--secret id=secret ...]
-                                    build a Template and follow its log
+                                    build a Template and follow its log; with --base,
+                                    -f holds only the build steps (no FROM)
   template ls
   template rm <name-or-id>
   template versions <name-or-id>

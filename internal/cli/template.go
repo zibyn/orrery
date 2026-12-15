@@ -155,7 +155,7 @@ func runTemplateBuild(c *client, args []string, stderr io.Writer) error {
 		}
 	}
 	if len(positional) != 1 || file == "" {
-		return fmt.Errorf("usage: orrery template build <name> -f Dockerfile [--base TEMPLATE] [--context name=volume ...] [--secret id=secret ...]")
+		return fmt.Errorf("usage: orrery template build <name> -f Dockerfile [--base TEMPLATE] [--context name=volume ...] [--secret id=secret ...] (with --base, -f holds only the build steps, no FROM)")
 	}
 	dockerfile := []byte(nil)
 	if file == "-" {

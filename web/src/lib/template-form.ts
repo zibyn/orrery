@@ -6,28 +6,147 @@ import { m } from '@/paraglide/messages'
 // The new-version form covers build and import from api.md §2; build contexts
 // are set with the CLI (api.md §8) and only carried over from an earlier
 // version. Validation messages resolve in the current language.
-const secretRow = z
-  .object({ id: z.string().trim(), name: z.string().trim() })
-  .refine((row) => !row.id === !row.name, { error: () => m.template_form_secret_incomplete() })
+// Mirrors internal/dockerfile.LogicalLines: joins continuations and drops
+// full-line comments so base/FROM validation sees the same instructions.
+function logicalLines(text: string): string[] {
+  const lines: string[] = []
+  let current = ''
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (current === '') {
+      const trimmed = line.trim()
+      if (trimmed === '' || trimmed.startsWith('#')) continue
+    }
+    let trimmed = line.replace(/[ \t]+$/, '')
+    const continuation = trimmed.endsWith('\\')
+    if (continuation) {
+      trimmed = trimmed.slice(0, -1).replace(/[ \t]+$/, '')
+    }
+    if (current !== '') current += ' '
+    current += trimmed.trim()
+    if (!continuation) {
+      lines.push(current)
+      current = ''
+    }
+  }
+  if (current !== '') lines.push(current)
+  return lines
+}
 
-const buildSchema = z.object({
-  source: z.literal('build'),
-  dockerfile: z.string().refine((text) => text.trim() !== '', {
-    error: () => m.template_form_dockerfile_required(),
-  }),
-  base: z.string(),
-  contexts: z.record(z.string(), z.string()),
-  // The request body maps id to Secret, so a repeated id would drop a row.
-  secrets: z.array(secretRow).superRefine((rows, ctx) => {
-    const seen = new Set<string>()
-    rows.forEach((row, index) => {
-      if (row.id && seen.has(row.id)) {
-        ctx.addIssue({ code: 'custom', path: [index, 'id'], message: m.template_form_secret_duplicate() })
+// Mirrors internal/dockerfile.SecretIDs: the RUN --mount=type=secret ids in
+// first-seen order, deduplicated; a mount with no resolvable id is flagged.
+function parseDockerfileSecrets(text: string): { ids: string[]; missingId: boolean } {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  let missingId = false
+  for (const line of logicalLines(text)) {
+    const words = line.trim().split(/\s+/)
+    if (words[0]?.toLowerCase() !== 'run') continue
+    for (const word of words.slice(1)) {
+      if (!word.startsWith('--')) break
+      if (!word.startsWith('--mount=')) continue
+      let type = ''
+      let id = ''
+      let source = ''
+      let target = ''
+      for (const part of word.slice('--mount='.length).split(',')) {
+        const eq = part.indexOf('=')
+        if (eq < 0) continue
+        const key = part.slice(0, eq).toLowerCase()
+        const value = part.slice(eq + 1)
+        if (key === 'type') type = value
+        else if (key === 'id') id = value
+        else if (key === 'source') source = value
+        else if (key === 'target') target = value
       }
-      seen.add(row.id)
-    })
-  }),
-})
+      if (type.toLowerCase() !== 'secret') continue
+      if (!id) id = source
+      if (!id && target) {
+        const trimmed = target.replace(/\/+$/, '')
+        id = trimmed === '' ? '/' : trimmed.slice(trimmed.lastIndexOf('/') + 1)
+      }
+      if (!id) {
+        missingId = true
+        continue
+      }
+      if (!seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+  }
+  return { ids, missingId }
+}
+
+export function dockerfileSecretIds(text: string): string[] {
+  return parseDockerfileSecrets(text).ids
+}
+
+// Mirrors internal/api validBuildName: the Dockerfile name grammar shared by
+// context names and Secret ids, with `base` reserved for the injected base.
+const buildNamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+
+function validBuildName(name: string): boolean {
+  return name.toLowerCase() !== 'base' && buildNamePattern.test(name)
+}
+
+function hasFromInstruction(text: string): boolean {
+  return logicalLines(text).some((line) => {
+    const first = line.trim().split(/\s+/)[0]
+    return first?.toUpperCase() === 'FROM'
+  })
+}
+
+const buildSchema = z
+  .object({
+    source: z.literal('build'),
+    dockerfile: z.string().refine((text) => text.trim() !== '', {
+      error: () => m.template_form_dockerfile_required(),
+    }),
+    base: z.string(),
+    contexts: z.record(z.string(), z.string()),
+    secrets: z.record(z.string(), z.string()),
+  })
+  .superRefine((value, ctx) => {
+    if (value.dockerfile.trim() === '') return
+    const from = hasFromInstruction(value.dockerfile)
+    if (value.base && from) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dockerfile'],
+        message: m.template_form_dockerfile_base_from_forbidden(),
+      })
+    } else if (!value.base && !from) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dockerfile'],
+        message: m.template_form_dockerfile_from_required(),
+      })
+    }
+    const { ids, missingId } = parseDockerfileSecrets(value.dockerfile)
+    if (missingId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dockerfile'],
+        message: m.template_form_dockerfile_secret_id_missing(),
+      })
+    }
+    for (const id of ids) {
+      if (!validBuildName(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', id],
+          message: m.template_form_secret_id_invalid(),
+        })
+      } else if (!value.secrets[id]?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['secrets', id],
+          message: m.template_form_secret_required({ id }),
+        })
+      }
+    }
+  })
 
 // The server's `invalid` stays authoritative; it resolves a tag to its digest.
 const importSchema = z.object({
@@ -46,7 +165,7 @@ export type TemplateVersionFormFields = {
   dockerfile: string
   base: string
   contexts: Record<string, string>
-  secrets: { id: string; name: string }[]
+  secrets: Record<string, string>
   ref: string
   authSecret: string
 }
@@ -61,7 +180,7 @@ export function formFieldsFromRequest(
     dockerfile: '',
     base: '',
     contexts: {},
-    secrets: [],
+    secrets: {},
     ref: '',
     authSecret: '',
   }
@@ -80,7 +199,7 @@ export function formFieldsFromRequest(
       dockerfile,
       base: base ?? '',
       contexts: contexts ?? {},
-      secrets: Object.entries(secrets ?? {}).map(([id, name]) => ({ id, name })),
+      secrets: { ...(secrets ?? {}) },
     }
   }
   return fields
@@ -94,9 +213,11 @@ export function buildTemplateVersionBody(
       import: { ref: values.ref, ...(values.authSecret ? { auth_secret: values.authSecret } : {}) },
     }
   }
-  const secrets = Object.fromEntries(
-    values.secrets.filter((row) => row.id).map((row) => [row.id, row.name]),
-  )
+  const secrets: Record<string, string> = {}
+  for (const id of dockerfileSecretIds(values.dockerfile)) {
+    const name = values.secrets[id]?.trim()
+    if (name) secrets[id] = name
+  }
   return {
     build: {
       dockerfile: values.dockerfile,
