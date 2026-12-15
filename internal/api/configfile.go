@@ -580,7 +580,7 @@ func (f *fileConfig) platformTemplates(cfg *Config) error {
 			cfg.DefaultGPUTemplate = s.Name
 		}
 		cfg.PlatformTemplates = append(cfg.PlatformTemplates, PlatformTemplate{
-			Name: s.Name, Ref: s.Ref, Description: s.Description, Default: s.Default, DefaultGPU: s.DefaultGPU,
+			Name: s.Name, Ref: s.Ref, Description: s.Description,
 		})
 	}
 	if defaults > 1 {

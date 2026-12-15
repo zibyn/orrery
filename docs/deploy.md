@@ -80,6 +80,8 @@ curl -fsSL https://raw.githubusercontent.com/zibyn/orrery/main/deploy/install.sh
 
 `config/config.yaml` 的 `platform_templates` 写入本版本的两个沙箱镜像，按 digest 固定，并各带一段英文 `description` 简述镜像内容：`ubuntu-24.04`（默认，`default: true`）和 `cuda-12.8-ubuntu-24.04`（GPU Sandbox 的默认，`default_gpu: true`，`defaults.md`）。digest 在安装时向 ghcr.io 查询，主机连不上 ghcr.io 时安装直接失败，不会写出没有 Platform Template 的配置。升级不改这两项；要换成新版本的镜像，手动更新 `ref`。
 
+从旧版本升级时需要一次性修改 `config/config.yaml`：旧的 `platform_snapshots:` 配置键已改名为 `platform_templates:`，而配置解析会拒绝未知键，不改会导致 Control Plane 启动失败。把 `platform_snapshots:` 改名为 `platform_templates:`，并按需给每个条目补上 `description` 字段（或直接用新版本重新生成这一段）。
+
 - **`--tls self-signed`（默认）**：生成 CA 和一张证书，SAN 同时覆盖公开入口和对象存储域名。Node 安装时带 `--ca`，并用 `--trust-registry` 把 CA 放进 Node 的系统信任库；Control Plane 和 registry 也信任它。证书有效期十年，没有自动轮换。
 - **`--tls cert`**：用 `--tls-cert FILE --tls-key FILE` 提供证书；私有 CA 再加 `--ca FILE`。同一张证书必须覆盖两个域名，脚本会检查并警告。
 

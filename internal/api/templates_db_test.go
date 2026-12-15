@@ -330,6 +330,27 @@ func TestTemplateDescriptionValidation(t *testing.T) {
 	}
 }
 
+// Postgres text rejects zero bytes, so a NUL in the name or description is a
+// request error, not a server failure (api.md §3).
+func TestTemplateRejectsNULCharacters(t *testing.T) {
+	a := newVolumeAPI(t)
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"description", map[string]any{"name": "nul-" + uuid.NewString()[:8], "description": "bad\x00description"}},
+		{"name", map[string]any{"name": "nul\x00-" + uuid.NewString()[:8]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := a.do(http.MethodPost, "/templates", tc.body)
+			resp.want(t, http.StatusBadRequest)
+			if code := problemCode(resp.body); code != "invalid_request" {
+				t.Fatalf("NUL %s problem = %q, want invalid_request", tc.name, code)
+			}
+		})
+	}
+}
+
 // Only a platform Template whose name matches the configured default or
 // default_gpu role is marked true; user Templates are always false (api.md §3).
 func TestTemplateDefaultRoles(t *testing.T) {

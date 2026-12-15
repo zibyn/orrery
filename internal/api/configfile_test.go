@@ -281,8 +281,8 @@ platform_templates:
 	if len(cfg.PlatformTemplates) != 2 || cfg.DefaultTemplate != "ubuntu-24.04" || cfg.DefaultGPUTemplate != "cuda-12.8-ubuntu-24.04" {
 		t.Fatalf("platform templates = %+v, default %q, GPU default %q", cfg.PlatformTemplates, cfg.DefaultTemplate, cfg.DefaultGPUTemplate)
 	}
-	if cfg.PlatformTemplates[0].Description != "Ubuntu base" || !cfg.PlatformTemplates[0].Default ||
-		cfg.PlatformTemplates[1].Description != "" || !cfg.PlatformTemplates[1].DefaultGPU {
+	if cfg.PlatformTemplates[0].Description != "Ubuntu base" ||
+		cfg.PlatformTemplates[1].Description != "" {
 		t.Fatalf("platform template metadata = %+v", cfg.PlatformTemplates)
 	}
 }

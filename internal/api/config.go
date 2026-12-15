@@ -117,8 +117,6 @@ type PlatformTemplate struct {
 	Name        string
 	Ref         string // ref@sha256:…
 	Description string // empty in environment mode
-	Default     bool
-	DefaultGPU  bool
 }
 
 // S3Config is the S3-compatible object store configuration (defaults.md).
@@ -283,11 +281,6 @@ func ConfigFromEnv() (Config, error) {
 		if name != "" && !slices.ContainsFunc(cfg.PlatformTemplates, func(p PlatformTemplate) bool { return p.Name == name }) {
 			return Config{}, fmt.Errorf("%s must name an entry of ORRERY_PLATFORM_TEMPLATES", env)
 		}
-	}
-	for i := range cfg.PlatformTemplates {
-		entry := &cfg.PlatformTemplates[i]
-		entry.Default = entry.Name == cfg.DefaultTemplate
-		entry.DefaultGPU = entry.Name == cfg.DefaultGPUTemplate
 	}
 	return cfg, nil
 }

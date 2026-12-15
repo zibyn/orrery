@@ -20,11 +20,11 @@ func TestConfigParsesPlatformTemplates(t *testing.T) {
 		t.Fatalf("PlatformTemplates = %+v", cfg.PlatformTemplates)
 	}
 	if cfg.PlatformTemplates[0].Name != "default" || cfg.PlatformTemplates[0].Ref != "alpine@"+configTestDigest ||
-		cfg.PlatformTemplates[0].Description != "" || !cfg.PlatformTemplates[0].Default || cfg.PlatformTemplates[0].DefaultGPU {
+		cfg.PlatformTemplates[0].Description != "" {
 		t.Fatalf("first platform Template = %+v", cfg.PlatformTemplates[0])
 	}
-	if !cfg.PlatformTemplates[1].DefaultGPU || cfg.PlatformTemplates[1].Default {
-		t.Fatalf("second platform Template roles = %+v", cfg.PlatformTemplates[1])
+	if cfg.PlatformTemplates[1].Name != "tools" || cfg.PlatformTemplates[1].Ref != "ghcr.io/acme/tools@"+configTestDigest {
+		t.Fatalf("second platform Template = %+v", cfg.PlatformTemplates[1])
 	}
 	if cfg.DefaultTemplate != "default" {
 		t.Fatalf("DefaultTemplate = %q", cfg.DefaultTemplate)

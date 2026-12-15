@@ -178,10 +178,14 @@ func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	if !validDisplayName(req.Name) {
-		writeProblem(w, "invalid_request", "name must be non-empty, trimmed, and at most 255 characters")
+		writeProblem(w, "invalid_request", "name must be non-empty, trimmed, without NUL characters, and at most 255 characters")
 		return
 	}
 	description := strings.TrimSpace(req.Description)
+	if strings.ContainsRune(description, '\x00') {
+		writeProblem(w, "invalid_request", "description must not contain NUL characters")
+		return
+	}
 	if utf8.RuneCountInString(description) > maxTemplateDescriptionLen {
 		writeProblem(w, "invalid_request", "description must be at most 1024 characters")
 		return
