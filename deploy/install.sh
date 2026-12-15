@@ -77,7 +77,7 @@ oidc_block() {
 }
 
 # sandbox_ref IMAGE VERSION prints ghcr.io/OWNER/IMAGE@sha256:… for the
-# release's tag (CI tags vX.Y.Z, as compose pulls). platform_snapshots is
+# release's tag (CI tags vX.Y.Z, as compose pulls). platform_templates is
 # digest-only, so the tag is resolved now, never at Sandbox create.
 sandbox_ref() {
   local repo="${REPO%%/*}/$1" tag="$2" token digest
@@ -91,15 +91,17 @@ sandbox_ref() {
   printf 'ghcr.io/%s@%s' "$repo" "$digest"
 }
 
-# platform_snapshots_block prints the config.yaml platform_snapshots section:
+# platform_templates_block prints the config.yaml platform_templates section:
 # Orrery's sandbox images for VERSION, the CPU and the GPU default (#235).
-platform_snapshots_block() {
+platform_templates_block() {
   local base cuda
   base="$(sandbox_ref orrery-sandbox "$1")" || exit 1
   cuda="$(sandbox_ref orrery-sandbox-cuda "$1")" || exit 1
-  printf 'platform_snapshots:\n'
-  printf '  - {name: ubuntu-24.04, ref: %s, default: true}\n' "$base"
-  printf '  - {name: cuda-12.8-ubuntu-24.04, ref: %s, default_gpu: true}\n' "$cuda"
+  printf 'platform_templates:\n'
+  printf '  - {name: ubuntu-24.04, ref: %s, description: %s, default: true}\n' "$base" \
+    "$(yaml_str 'Ubuntu 24.04 with bash, git, curl, jq, ripgrep, build-essential, Python 3, uv, and Node.js.')"
+  printf '  - {name: cuda-12.8-ubuntu-24.04, ref: %s, description: %s, default_gpu: true}\n' "$cuda" \
+    "$(yaml_str 'CUDA 12.8 runtime on Ubuntu 24.04 with the same base tools (amd64 only).')"
 }
 
 check_version() {
@@ -228,11 +230,11 @@ server() {
     [ -n "$oidc_audience" ] || die "--oidc-audience must not be empty"
     [ -n "$oidc_webhook_secret" ] || die "--oidc-webhook-secret (or ORRERY_OIDC_WEBHOOK_SECRET) is required on first install"
     # Resolved before anything is written: a failed lookup leaves no install.
-    local snapshots
-    snapshots="$(platform_snapshots_block "$version")"
+    local templates
+    templates="$(platform_templates_block "$version")"
     first_install "$version" "$host" "$port" "$tls" "$cert" "$key" "$ca" "$access_url" "$registry_addr" "$s3_url" "$bind" \
       "$(oidc_block "$oidc_issuer" "$oidc_client_id" "$oidc_client_secret" "$oidc_audience" "$oidc_webhook_secret")" \
-      "$snapshots"
+      "$templates"
   else
     [ -f nginx/orrery.conf ] ||
       die "nginx/orrery.conf is missing; recreate it from deploy/release/nginx.conf at this release tag"
@@ -294,7 +296,7 @@ server() {
 # and .env. None of it is ever regenerated.
 first_install() {
   local version="$1" host="$2" port="$3" tls="$4" cert="$5" key="$6" ca="$7" \
-    access_url="$8" registry_addr="$9" s3_url="${10}" bind="${11}" oidc="${12}" snapshots="${13}"
+    access_url="$8" registry_addr="$9" s3_url="${10}" bind="${11}" oidc="${12}" templates="${13}"
   local pair s3_host s3_port listen public_bind resolve
 
   # The public URL is the source of truth; --public-host/--public-port fill it.
@@ -409,7 +411,7 @@ storage:
     rootdirectory: /registry
     forcepathstyle: true
     secure: true
-  # purge deletes the manifests of deleted SnapshotVersions (#151).
+  # purge deletes the manifests of deleted TemplateVersions (#151).
   delete:
     enabled: true
 http:
@@ -475,10 +477,10 @@ quotas:
 # Polaris, the only login (docs/deploy.md).
 $oidc
 
-# Platform Snapshots, by digest (defaults.md): Orrery's sandbox images for
-# this release. A create without snapshot pins default, or default_gpu when it
+# Platform Templates, by digest (defaults.md): Orrery's sandbox images for
+# this release. A create without template pins default, or default_gpu when it
 # asks for GPUs.
-$snapshots
+$templates
 EOF
   chown 10001:10001 tls/server.key config config/config.yaml
   chmod 700 config
@@ -737,7 +739,7 @@ EOF
 # drop_host_daemons WORD... prints the words, space-joined, without
 # --containerd and --buildkit and their values, and says on stderr what it
 # dropped: install.sh has no mode on the host daemons, but earlier
-# docs had operators pass their sockets. --buildkit= stays: it turns Snapshot
+# docs had operators pass their sockets. --buildkit= stays: it turns Template
 # builds off.
 drop_host_daemons() {
   local kept=() dropped=()

@@ -15,7 +15,7 @@ storage:
     rootdirectory: /registry
     forcepathstyle: true
     secure: false
-  # purge deletes the manifests of deleted SnapshotVersions (#151).
+  # purge deletes the manifests of deleted TemplateVersions (#151).
   delete:
     enabled: true
   # redirects stay enabled: Nodes fetch blobs from the store directly.
