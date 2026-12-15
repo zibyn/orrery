@@ -297,73 +297,77 @@ func (c *Client) CreateVolumeDownloads(ctx context.Context, volumeID string, sha
 	return &out, err
 }
 
-// Snapshots.
+// Templates.
 
-// CreateSnapshot creates a Snapshot by name.
-func (c *Client) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
-	var out Snapshot
-	err := c.do(ctx, http.MethodPost, "/api/v1/snapshots", nil, map[string]string{"name": name}, &out, "")
+// CreateTemplate creates a Template by name and optional description.
+func (c *Client) CreateTemplate(ctx context.Context, name, description string) (*Template, error) {
+	var out Template
+	body := map[string]string{"name": name}
+	if description != "" {
+		body["description"] = description
+	}
+	err := c.do(ctx, http.MethodPost, "/api/v1/templates", nil, body, &out, "")
 	return &out, err
 }
 
-// ListSnapshots returns one page of Snapshots.
-func (c *Client) ListSnapshots(ctx context.Context, limit int, cursor string) (*SnapshotList, error) {
-	var out SnapshotList
-	err := c.do(ctx, http.MethodGet, "/api/v1/snapshots", pageQuery(limit, cursor), nil, &out, "")
+// ListTemplates returns one page of Templates.
+func (c *Client) ListTemplates(ctx context.Context, limit int, cursor string) (*TemplateList, error) {
+	var out TemplateList
+	err := c.do(ctx, http.MethodGet, "/api/v1/templates", pageQuery(limit, cursor), nil, &out, "")
 	return &out, err
 }
 
-// GetSnapshot returns one Snapshot.
-func (c *Client) GetSnapshot(ctx context.Context, id string) (*Snapshot, error) {
-	var out Snapshot
-	err := c.do(ctx, http.MethodGet, "/api/v1/snapshots/"+url.PathEscape(id), nil, nil, &out, "")
+// GetTemplate returns one Template.
+func (c *Client) GetTemplate(ctx context.Context, id string) (*Template, error) {
+	var out Template
+	err := c.do(ctx, http.MethodGet, "/api/v1/templates/"+url.PathEscape(id), nil, nil, &out, "")
 	return &out, err
 }
 
-// DeleteSnapshot deletes one Snapshot.
-func (c *Client) DeleteSnapshot(ctx context.Context, id string) (*Snapshot, error) {
-	var out Snapshot
-	err := c.do(ctx, http.MethodDelete, "/api/v1/snapshots/"+url.PathEscape(id), nil, nil, &out, "")
+// DeleteTemplate deletes one Template.
+func (c *Client) DeleteTemplate(ctx context.Context, id string) (*Template, error) {
+	var out Template
+	err := c.do(ctx, http.MethodDelete, "/api/v1/templates/"+url.PathEscape(id), nil, nil, &out, "")
 	return &out, err
 }
 
-// CreateSnapshotVersion imports or builds a new Snapshot Version.
-func (c *Client) CreateSnapshotVersion(ctx context.Context, id string, req SnapshotVersionRequest, idempotencyKey string) (*SnapshotVersion, error) {
-	var out SnapshotVersion
-	err := c.do(ctx, http.MethodPost, "/api/v1/snapshots/"+url.PathEscape(id)+"/versions", nil,
+// CreateTemplateVersion imports or builds a new Template Version.
+func (c *Client) CreateTemplateVersion(ctx context.Context, id string, req TemplateVersionRequest, idempotencyKey string) (*TemplateVersion, error) {
+	var out TemplateVersion
+	err := c.do(ctx, http.MethodPost, "/api/v1/templates/"+url.PathEscape(id)+"/versions", nil,
 		req, &out, idempotencyKey)
 	return &out, err
 }
 
-// GetSnapshotVersion returns one Snapshot Version.
-func (c *Client) GetSnapshotVersion(ctx context.Context, id, version string) (*SnapshotVersion, error) {
-	var out SnapshotVersion
+// GetTemplateVersion returns one Template Version.
+func (c *Client) GetTemplateVersion(ctx context.Context, id, version string) (*TemplateVersion, error) {
+	var out TemplateVersion
 	err := c.do(ctx, http.MethodGet,
-		"/api/v1/snapshots/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version), nil, nil, &out, "")
+		"/api/v1/templates/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version), nil, nil, &out, "")
 	return &out, err
 }
 
-// ListSnapshotVersions returns one page of a Snapshot's Versions.
-func (c *Client) ListSnapshotVersions(ctx context.Context, id string, limit int, cursor string) (*SnapshotVersionList, error) {
-	var out SnapshotVersionList
+// ListTemplateVersions returns one page of a Template's Versions.
+func (c *Client) ListTemplateVersions(ctx context.Context, id string, limit int, cursor string) (*TemplateVersionList, error) {
+	var out TemplateVersionList
 	err := c.do(ctx, http.MethodGet,
-		"/api/v1/snapshots/"+url.PathEscape(id)+"/versions", pageQuery(limit, cursor), nil, &out, "")
+		"/api/v1/templates/"+url.PathEscape(id)+"/versions", pageQuery(limit, cursor), nil, &out, "")
 	return &out, err
 }
 
-// SetSnapshotCurrent points a Snapshot at a Version.
-func (c *Client) SetSnapshotCurrent(ctx context.Context, id, version string) (*Snapshot, error) {
-	var out Snapshot
-	err := c.do(ctx, http.MethodPut, "/api/v1/snapshots/"+url.PathEscape(id)+"/current", nil,
+// SetTemplateCurrent points a Template at a Version.
+func (c *Client) SetTemplateCurrent(ctx context.Context, id, version string) (*Template, error) {
+	var out Template
+	err := c.do(ctx, http.MethodPut, "/api/v1/templates/"+url.PathEscape(id)+"/current", nil,
 		map[string]string{"version": version}, &out, "")
 	return &out, err
 }
 
-// CancelSnapshotVersion cancels a pending Snapshot Version build or import.
-func (c *Client) CancelSnapshotVersion(ctx context.Context, id, version string) (*SnapshotVersion, error) {
-	var out SnapshotVersion
+// CancelTemplateVersion cancels a pending Template Version build or import.
+func (c *Client) CancelTemplateVersion(ctx context.Context, id, version string) (*TemplateVersion, error) {
+	var out TemplateVersion
 	err := c.do(ctx, http.MethodPost,
-		"/api/v1/snapshots/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version)+"/cancel", nil, nil, &out, "")
+		"/api/v1/templates/"+url.PathEscape(id)+"/versions/"+url.PathEscape(version)+"/cancel", nil, nil, &out, "")
 	return &out, err
 }
 

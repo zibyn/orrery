@@ -8,7 +8,7 @@
 Scenarios: exec-log-stream, files-api, usage-and-diagnostics, secrets and the
 Service/Binding flow (app first, add Service, connect by name, unbind, delete
 Service). On a GPU host, set ORRERY_PARITY_GPU=1 to also run gpu-sandbox-ready
-(#3); ORRERY_E2E_GPU_SNAPSHOT names the platform Snapshot (default `cuda`).
+(#3); ORRERY_E2E_GPU_TEMPLATE names the platform Template (default `cuda`).
 
 Plain script with checks; no test framework.
 """
@@ -327,13 +327,13 @@ def usage_and_diagnostics(client: Orrery) -> None:
 
 
 def gpu_sandbox_ready(client: Orrery) -> None:
-    snapshot = os.environ.get("ORRERY_E2E_GPU_SNAPSHOT", "cuda")
+    template = os.environ.get("ORRERY_E2E_GPU_TEMPLATE", "cuda")
     sandbox = create_ready(
         client,
         cpu=0.5,
         memory=64 << 20,
         idle_stop=0,
-        snapshot=snapshot,
+        template=template,
         gpu={"count": 1},
     )
     try:

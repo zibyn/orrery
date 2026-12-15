@@ -15,50 +15,50 @@ import (
 	orreryclient "github.com/zibyn/orrery/client"
 )
 
-// snapshot import|ls|rm|versions|current (api.md §3). Imports are
+// template import|ls|rm|versions|current (api.md §3). Imports are
 // asynchronous, so `import` follows the version to its terminal state.
-func runSnapshot(c *client, args []string, stderr io.Writer) error {
+func runTemplate(c *client, args []string, stderr io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: orrery snapshot build|import|ls|rm|versions|current")
+		return fmt.Errorf("usage: orrery template build|import|ls|rm|versions|current")
 	}
 	switch args[0] {
 	case "build":
-		return runSnapshotBuild(c, args[1:], stderr)
+		return runTemplateBuild(c, args[1:], stderr)
 	case "import":
-		return runSnapshotImport(c, args[1:])
+		return runTemplateImport(c, args[1:])
 	case "ls":
-		fs := flag.NewFlagSet("snapshot ls", flag.ContinueOnError)
+		fs := flag.NewFlagSet("template ls", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		page, err := c.ListSnapshots(ctx, *limit, *cursor)
+		page, err := c.ListTemplates(ctx, *limit, *cursor)
 		if err != nil {
 			return err
 		}
 		return c.print(page)
 	case "rm":
-		fs := flag.NewFlagSet("snapshot rm", flag.ContinueOnError)
+		fs := flag.NewFlagSet("template rm", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return fmt.Errorf("usage: orrery snapshot rm <name-or-id>")
+			return fmt.Errorf("usage: orrery template rm <name-or-id>")
 		}
-		id, err := resolveSnapshotID(c, fs.Arg(0))
+		id, err := resolveTemplateID(c, fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		snapshot, err := c.DeleteSnapshot(ctx, id)
+		template, err := c.DeleteTemplate(ctx, id)
 		if err != nil {
 			return err
 		}
-		return c.print(snapshot)
+		return c.print(template)
 	case "versions":
-		fs := flag.NewFlagSet("snapshot versions", flag.ContinueOnError)
+		fs := flag.NewFlagSet("template versions", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
@@ -66,47 +66,47 @@ func runSnapshot(c *client, args []string, stderr io.Writer) error {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return fmt.Errorf("usage: orrery snapshot versions <name-or-id>")
+			return fmt.Errorf("usage: orrery template versions <name-or-id>")
 		}
-		id, err := resolveSnapshotID(c, fs.Arg(0))
+		id, err := resolveTemplateID(c, fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		page, err := c.ListSnapshotVersions(ctx, id, *limit, *cursor)
+		page, err := c.ListTemplateVersions(ctx, id, *limit, *cursor)
 		if err != nil {
 			return err
 		}
 		return c.print(page)
 	case "current":
-		fs := flag.NewFlagSet("snapshot current", flag.ContinueOnError)
+		fs := flag.NewFlagSet("template current", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() < 1 || fs.NArg() > 2 {
-			return fmt.Errorf("usage: orrery snapshot current <name-or-id> [<version-id>]")
+			return fmt.Errorf("usage: orrery template current <name-or-id> [<version-id>]")
 		}
-		id, err := resolveSnapshotID(c, fs.Arg(0))
+		id, err := resolveTemplateID(c, fs.Arg(0))
 		if err != nil {
 			return err
 		}
 		if fs.NArg() == 2 {
-			snapshot, err := c.SetSnapshotCurrent(ctx, id, fs.Arg(1))
+			template, err := c.SetTemplateCurrent(ctx, id, fs.Arg(1))
 			if err != nil {
 				return err
 			}
-			return c.print(snapshot)
+			return c.print(template)
 		}
-		return showSnapshotCurrent(c, id)
+		return showTemplateCurrent(c, id)
 	default:
-		return fmt.Errorf("unknown snapshot command %q", args[0])
+		return fmt.Errorf("unknown template command %q", args[0])
 	}
 }
 
-func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
-	// The command takes the name first (`snapshot build <name> -f …`), so the
+func runTemplateBuild(c *client, args []string, stderr io.Writer) error {
+	// The command takes the name first (`template build <name> -f …`), so the
 	// standard flag package would stop at the first positional. Parse the
-	// small option set by hand, as `snapshot import` does.
+	// small option set by hand, as `template import` does.
 	var file, base, idem string
 	var noFollow bool
 	var contextFlags, secretFlags stringList
@@ -155,7 +155,7 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 		}
 	}
 	if len(positional) != 1 || file == "" {
-		return fmt.Errorf("usage: orrery snapshot build <name> -f Dockerfile [--base SNAPSHOT] [--context name=volume ...] [--secret id=secret ...]")
+		return fmt.Errorf("usage: orrery template build <name> -f Dockerfile [--base TEMPLATE] [--context name=volume ...] [--secret id=secret ...]")
 	}
 	dockerfile := []byte(nil)
 	if file == "-" {
@@ -171,7 +171,7 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 		}
 		dockerfile = data
 	}
-	build := &orreryclient.SnapshotBuild{Dockerfile: string(dockerfile)}
+	build := &orreryclient.TemplateBuild{Dockerfile: string(dockerfile)}
 	if base != "" {
 		build.Base = &base
 	}
@@ -197,12 +197,12 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 	if len(secrets) > 0 {
 		build.Secrets = secrets
 	}
-	snapshotID, err := ensureSnapshot(c, positional[0])
+	templateID, err := ensureTemplate(c, positional[0])
 	if err != nil {
 		return err
 	}
-	version, err := c.CreateSnapshotVersion(ctx, snapshotID,
-		orreryclient.SnapshotVersionRequest{Build: build}, idem)
+	version, err := c.CreateTemplateVersion(ctx, templateID,
+		orreryclient.TemplateVersionRequest{Build: build}, idem)
 	if err != nil {
 		return err
 	}
@@ -215,19 +215,19 @@ func runSnapshotBuild(c *client, args []string, stderr io.Writer) error {
 			return err
 		}
 	}
-	final, err := pollSnapshotVersion(c, snapshotID, version.ID)
+	final, err := pollTemplateVersion(c, templateID, version.ID)
 	if err != nil {
 		return err
 	}
-	return printSnapshotVersion(c, final)
+	return printTemplateVersion(c, final)
 }
 
-// pollSnapshotVersion waits for a terminal state and returns the final
+// pollTemplateVersion waits for a terminal state and returns the final
 // version.
-func pollSnapshotVersion(c *client, snapshotID, versionID string) (*orreryclient.SnapshotVersion, error) {
+func pollTemplateVersion(c *client, templateID, versionID string) (*orreryclient.TemplateVersion, error) {
 	deadline := time.Now().Add(time.Hour)
 	for {
-		version, err := c.GetSnapshotVersion(ctx, snapshotID, versionID)
+		version, err := c.GetTemplateVersion(ctx, templateID, versionID)
 		if err != nil {
 			return nil, err
 		}
@@ -235,13 +235,13 @@ func pollSnapshotVersion(c *client, snapshotID, versionID string) (*orreryclient
 			return version, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("SnapshotVersion %s is still building", versionID)
+			return nil, fmt.Errorf("TemplateVersion %s is still building", versionID)
 		}
 		time.Sleep(time.Second)
 	}
 }
 
-func runSnapshotImport(c *client, args []string) error {
+func runTemplateImport(c *client, args []string) error {
 	authSecret := ""
 	var positional []string
 	for i := 0; i < len(args); i++ {
@@ -259,101 +259,101 @@ func runSnapshotImport(c *client, args []string) error {
 		}
 	}
 	if len(positional) != 2 {
-		return fmt.Errorf("usage: orrery snapshot import <name> <ref:tag|ref@sha256:…> [--auth-secret NAME]")
+		return fmt.Errorf("usage: orrery template import <name> <ref:tag|ref@sha256:…> [--auth-secret NAME]")
 	}
 	name, ref := positional[0], positional[1]
-	snapshotID, err := ensureSnapshot(c, name)
+	templateID, err := ensureTemplate(c, name)
 	if err != nil {
 		return err
 	}
-	imp := &orreryclient.SnapshotImport{Ref: ref}
+	imp := &orreryclient.TemplateImport{Ref: ref}
 	if authSecret != "" {
 		imp.AuthSecret = &authSecret
 	}
-	version, err := c.CreateSnapshotVersion(ctx, snapshotID,
-		orreryclient.SnapshotVersionRequest{Import: imp}, "")
+	version, err := c.CreateTemplateVersion(ctx, templateID,
+		orreryclient.TemplateVersionRequest{Import: imp}, "")
 	if err != nil {
 		return err
 	}
-	final, err := pollSnapshotVersion(c, snapshotID, version.ID)
+	final, err := pollTemplateVersion(c, templateID, version.ID)
 	if err != nil {
 		return err
 	}
-	return printSnapshotVersion(c, final)
+	return printTemplateVersion(c, final)
 }
 
-// ensureSnapshot finds the caller's Snapshot by name or creates it.
-func ensureSnapshot(c *client, name string) (string, error) {
-	if id, err := findSnapshotByName(c, name, true); err == nil {
+// ensureTemplate finds the caller's Template by name or creates it.
+func ensureTemplate(c *client, name string) (string, error) {
+	if id, err := findTemplateByName(c, name, true); err == nil {
 		return id, nil
 	}
-	snapshot, err := c.CreateSnapshot(ctx, name)
+	template, err := c.CreateTemplate(ctx, name, "")
 	if err == nil {
-		return snapshot.ID, nil
+		return template.ID, nil
 	}
 	var problem *orreryclient.Error
 	if errors.As(err, &problem) && problem.Status == http.StatusConflict {
-		return findSnapshotByName(c, name, true)
+		return findTemplateByName(c, name, true)
 	}
 	return "", err
 }
 
-// resolveSnapshotID accepts an id or a name. A name prefers the caller's own
-// Snapshot, then falls back to a platform one.
-func resolveSnapshotID(c *client, ref string) (string, error) {
+// resolveTemplateID accepts an id or a name. A name prefers the caller's own
+// Template, then falls back to a platform one.
+func resolveTemplateID(c *client, ref string) (string, error) {
 	if _, err := uuid.Parse(ref); err == nil {
 		return ref, nil
 	}
-	if id, err := findSnapshotByName(c, ref, true); err == nil {
+	if id, err := findTemplateByName(c, ref, true); err == nil {
 		return id, nil
 	}
-	return findSnapshotByName(c, ref, false)
+	return findTemplateByName(c, ref, false)
 }
 
-func findSnapshotByName(c *client, name string, ownOnly bool) (string, error) {
+func findTemplateByName(c *client, name string, ownOnly bool) (string, error) {
 	cursor := ""
 	for {
-		page, err := c.ListSnapshots(ctx, 200, cursor)
+		page, err := c.ListTemplates(ctx, 200, cursor)
 		if err != nil {
 			return "", err
 		}
-		for _, snap := range page.Items {
-			if snap.Name != name {
+		for _, tpl := range page.Items {
+			if tpl.Name != name {
 				continue
 			}
-			if ownOnly && snap.OwnerID == nil {
+			if ownOnly && tpl.OwnerID == nil {
 				continue
 			}
-			if !ownOnly && snap.OwnerID != nil {
+			if !ownOnly && tpl.OwnerID != nil {
 				continue
 			}
-			return snap.ID, nil
+			return tpl.ID, nil
 		}
 		if page.NextCursor == nil {
-			return "", fmt.Errorf("no such Snapshot %q", name)
+			return "", fmt.Errorf("no such Template %q", name)
 		}
 		cursor = *page.NextCursor
 	}
 }
 
-func showSnapshotCurrent(c *client, snapshotID string) error {
-	snapshot, err := c.GetSnapshot(ctx, snapshotID)
+func showTemplateCurrent(c *client, templateID string) error {
+	template, err := c.GetTemplate(ctx, templateID)
 	if err != nil {
 		return err
 	}
-	if snapshot.CurrentVersionID == nil {
-		return c.print(snapshot)
+	if template.CurrentVersionID == nil {
+		return c.print(template)
 	}
-	version, err := c.GetSnapshotVersion(ctx, snapshotID, *snapshot.CurrentVersionID)
+	version, err := c.GetTemplateVersion(ctx, templateID, *template.CurrentVersionID)
 	if err != nil {
 		return err
 	}
 	return c.print(version)
 }
 
-// printSnapshotVersion prints the final version and fails when it did not
+// printTemplateVersion prints the final version and fails when it did not
 // become ready.
-func printSnapshotVersion(c *client, version *orreryclient.SnapshotVersion) error {
+func printTemplateVersion(c *client, version *orreryclient.TemplateVersion) error {
 	if err := c.print(version); err != nil {
 		return err
 	}
@@ -362,7 +362,7 @@ func printSnapshotVersion(c *client, version *orreryclient.SnapshotVersion) erro
 		if version.Cause != nil {
 			cause = ": " + *version.Cause
 		}
-		return fmt.Errorf("SnapshotVersion %s ended %s%s", version.ID, version.State, cause)
+		return fmt.Errorf("TemplateVersion %s ended %s%s", version.ID, version.State, cause)
 	}
 	return nil
 }
