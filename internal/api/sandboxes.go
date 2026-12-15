@@ -30,7 +30,7 @@ type createSandboxRequest struct {
 	// its replacement when a caller still sends it.
 	Removed  json.RawMessage    `json:"workspace"`
 	Volumes  []sandboxVolumeDTO `json:"volumes"`
-	Snapshot *string            `json:"snapshot"`
+	Template *string            `json:"template"`
 	Secrets  map[string]string  `json:"secrets"`
 	CPU      *float64           `json:"cpu"`
 	Memory   *int64             `json:"memory"`
@@ -88,7 +88,7 @@ func sandboxEgressMode(req createSandboxRequest, runtime string) (mode string, a
 }
 
 // sandboxRuntime resolves the requested Runtime. `container` is the
-// default and the only choice that accepts a Snapshot; `local` has none, so
+// default and the only choice that accepts a Template; `local` has none, so
 // naming one is `unsupported` (api.md §3).
 func sandboxRuntime(req createSandboxRequest) (runtime, code, detail string) {
 	runtime = "container"
@@ -99,8 +99,8 @@ func sandboxRuntime(req createSandboxRequest) (runtime, code, detail string) {
 	case "container":
 		return runtime, "", ""
 	case "local":
-		if req.Snapshot != nil && *req.Snapshot != "" {
-			return "", "unsupported", "runtime: local has no Snapshot"
+		if req.Template != nil && *req.Template != "" {
+			return "", "unsupported", "runtime: local has no template"
 		}
 		return runtime, "", ""
 	default:
@@ -157,7 +157,7 @@ type sandboxDTO struct {
 	Stage         *string            `json:"stage,omitempty"`
 	Reason        *string            `json:"reason,omitempty"`
 	NodeID        *string            `json:"node_id"`
-	Snapshot      string             `json:"snapshot"`
+	Template      string             `json:"template"`
 	CPU           float64            `json:"cpu"`
 	Memory        int64              `json:"memory"`
 	Disk          int64              `json:"disk"`
@@ -303,14 +303,14 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.q.WithTx(tx)
-	// Resolve the Snapshot inside the transaction: the pinned version cannot
+	// Resolve the Template inside the transaction: the pinned version cannot
 	// be deleted between the check and the row that references it. Local has
-	// no Snapshot at all, so the deployment default never applies to it
+	// no Template at all, so the deployment default never applies to it
 	//
-	snapshot := ""
+	template := ""
 	if runtime == "container" {
 		var pinCode, pinDetail string
-		snapshot, pinCode, pinDetail = resolveSnapshotPin(ctx, q, s.cfg, p.user.ID, req.Snapshot, gpuCount)
+		template, pinCode, pinDetail = resolveTemplatePin(ctx, q, s.cfg, p.user.ID, req.Template, gpuCount)
 		if pinCode != "" {
 			writeProblem(w, pinCode, pinDetail)
 			return
@@ -349,7 +349,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		func() (store.Sandbox, error) {
 			return q.CreateSandbox(ctx, store.CreateSandboxParams{
 				ID: id, OwnerID: p.user.ID, Name: name, Labels: labels, Runtime: runtime,
-				SnapshotDigest: snapshot, Cpu: *req.CPU, Memory: *req.Memory, Disk: disk,
+				TemplateDigest: template, Cpu: *req.CPU, Memory: *req.Memory, Disk: disk,
 				GpuCount: gpuCount, GpuModel: gpuModel,
 				IdleStopSeconds: idleStop, IdempotencyKey: key, SecretEnvCt: secretEnvCt,
 				EgressMode: egressMode, EgressAllow: egressAllow,
@@ -388,7 +388,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 	}
 	detail := map[string]any{
 		"name": name, "runtime": runtime, "cpu": *req.CPU, "memory": *req.Memory,
-		"gpu": gpuCount, "snapshot": snapshot,
+		"gpu": gpuCount, "template": template,
 	}
 	// The names a Sandbox was created with; never a value.
 	if names := referencedSecretNames(secretEnv); len(names) > 0 {
@@ -795,7 +795,7 @@ func (s *Server) sandboxToDTO(ctx context.Context, sb store.Sandbox) sandboxDTO 
 		Runtime: sandboxRuntimeValue(sb.Runtime),
 		Egress:  sandboxEgress{Mode: new(sandboxEgressValue(sb.EgressMode)), Allow: sb.EgressAllow},
 		State:   sb.State, Cause: sb.Cause, Stage: sb.Stage, Reason: sb.Reason, NodeID: uuidPtr(sb.NodeID),
-		Snapshot: sb.SnapshotDigest, CPU: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk,
+		Template: sb.TemplateDigest, CPU: sb.Cpu, Memory: sb.Memory, Disk: sb.Disk,
 		IdleStop: sb.IdleStopSeconds, CreatedAt: sb.CreatedAt.Time.UTC(),
 		Conditions:    parseSandboxConditions(sb.Conditions).names(),
 		CommitPending: sb.CommitDone < sb.CommitRequested,

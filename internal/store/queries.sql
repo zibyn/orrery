@@ -211,8 +211,8 @@ WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 UPDATE sandboxes SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
--- name: PurgeSnapshotIdempotencyKeys :exec
-UPDATE snapshots SET idempotency_key = NULL
+-- name: PurgeTemplateIdempotencyKeys :exec
+UPDATE templates SET idempotency_key = NULL
 WHERE idempotency_key IS NOT NULL AND created_at < now() - interval '24 hours';
 
 -- name: PurgeServiceIdempotencyKeys :exec
@@ -319,7 +319,7 @@ WHERE used_at IS NOT NULL OR expires_at < now();
 
 -- name: CreateSandbox :one
 INSERT INTO sandboxes (
-    id, owner_id, name, labels, runtime, desired_state, state, snapshot_digest,
+    id, owner_id, name, labels, runtime, desired_state, state, template_digest,
     cpu, memory, gpu_count, gpu_model, idle_stop_seconds, generation,
     idempotency_key, secret_env_ct, egress_mode, egress_allow, disk
 ) VALUES ($1, $2, $3, $4, $5, 'running', 'pending', $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15, $16)
@@ -382,12 +382,12 @@ SELECT id, node_id FROM sandboxes
 WHERE link_target AND state = 'ready' AND node_id IS NOT NULL AND deleted_at IS NULL
 ORDER BY id;
 
--- CreateBuildSandbox is the internal row that carries a Snapshot build's
+-- CreateBuildSandbox is the internal row that carries a Template build's
 -- Allocation and Exec (schema.md). It has no Volume and no
 -- Runtime; secret_env_ct holds the build's Secret snapshot.
 -- name: CreateBuildSandbox :one
 INSERT INTO sandboxes (
-    id, owner_id, kind, name, labels, desired_state, state, snapshot_digest,
+    id, owner_id, kind, name, labels, desired_state, state, template_digest,
     cpu, memory, gpu_count, idle_stop_seconds, generation, secret_env_ct
 ) VALUES ($1, $2, 'build', $3, '{}', 'running', 'pending', $4, $5, $6, 0, 0, 1, $7)
 RETURNING *;
@@ -883,122 +883,129 @@ DELETE FROM volume_uploads WHERE expires_at <= now();
 -- to this Node may be signed for GET. CAS keys are owner-scoped, so the
 -- caller needs the owner.
 
--- M4 ticket #88: Snapshots and SnapshotVersions (schema.md).
+-- M4 ticket #88: Templates and TemplateVersions (schema.md).
 
--- name: CreateSnapshot :one
-INSERT INTO snapshots (id, owner_id, name, idempotency_key)
-VALUES (sqlc.arg('id'), sqlc.narg('owner_id'), sqlc.arg('name'), sqlc.narg('idempotency_key'))
+-- name: CreateTemplate :one
+INSERT INTO templates (id, owner_id, name, description, idempotency_key)
+VALUES (sqlc.arg('id'), sqlc.narg('owner_id'), sqlc.arg('name'), sqlc.arg('description'), sqlc.narg('idempotency_key'))
 RETURNING *;
 
--- name: GetSnapshot :one
-SELECT * FROM snapshots WHERE id = $1 AND deleted_at IS NULL;
+-- SetPlatformTemplateDescription writes the deployment configuration's
+-- description onto an existing platform Template even when its digest did not
+-- change (defaults.md).
+-- name: SetPlatformTemplateDescription :exec
+UPDATE templates SET description = sqlc.arg('description')
+WHERE id = sqlc.arg('id') AND owner_id IS NULL AND deleted_at IS NULL;
 
--- GetSnapshotIncludingDeleted serves a build or import still running under a
--- tombstoned Snapshot: the version finishes, only the pointer stays put.
--- name: GetSnapshotIncludingDeleted :one
-SELECT * FROM snapshots WHERE id = $1;
+-- name: GetTemplate :one
+SELECT * FROM templates WHERE id = $1 AND deleted_at IS NULL;
 
--- name: GetSnapshotByIdempotencyKey :one
-SELECT * FROM snapshots
+-- GetTemplateIncludingDeleted serves a build or import still running under a
+-- tombstoned Template: the version finishes, only the pointer stays put.
+-- name: GetTemplateIncludingDeleted :one
+SELECT * FROM templates WHERE id = $1;
+
+-- name: GetTemplateByIdempotencyKey :one
+SELECT * FROM templates
 WHERE owner_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
 
--- name: GetSnapshotByName :one
-SELECT * FROM snapshots
+-- name: GetTemplateByName :one
+SELECT * FROM templates
 WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL;
 
--- name: GetPlatformSnapshotByName :one
-SELECT * FROM snapshots
+-- name: GetPlatformTemplateByName :one
+SELECT * FROM templates
 WHERE owner_id IS NULL AND name = $1 AND deleted_at IS NULL;
 
--- name: ListSnapshots :many
-SELECT * FROM snapshots
+-- name: ListTemplates :many
+SELECT * FROM templates
 WHERE deleted_at IS NULL
   AND (owner_id = sqlc.arg('owner_id') OR owner_id IS NULL)
   AND (sqlc.narg('after')::uuid IS NULL OR id > sqlc.narg('after'))
 ORDER BY id
 LIMIT sqlc.arg('limit');
 
--- name: DeleteSnapshot :one
-UPDATE snapshots SET deleted_at = now()
+-- name: DeleteTemplate :one
+UPDATE templates SET deleted_at = now()
 WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL
 RETURNING *;
 
--- LockSnapshot serializes moving the current pointer against deleting a
+-- LockTemplate serializes moving the current pointer against deleting a
 -- version: each takes this lock before reading the pointer or the tombstone.
--- name: LockSnapshot :one
-SELECT * FROM snapshots WHERE id = $1 FOR UPDATE;
+-- name: LockTemplate :one
+SELECT * FROM templates WHERE id = $1 FOR UPDATE;
 
--- name: SetSnapshotCurrentVersion :one
-UPDATE snapshots SET current_version_id = sqlc.arg('version_id')
+-- name: SetTemplateCurrentVersion :one
+UPDATE templates SET current_version_id = sqlc.arg('version_id')
 WHERE id = sqlc.arg('id') AND deleted_at IS NULL
 RETURNING *;
 
--- name: CreateSnapshotVersion :one
-INSERT INTO snapshot_versions (
-    id, snapshot_id, digest, state, cause, source,
+-- name: CreateTemplateVersion :one
+INSERT INTO template_versions (
+    id, template_id, digest, state, cause, source,
     build_sandbox_id, build_exec_id, provenance, idempotency_key, request
 ) VALUES (
-    sqlc.arg('id'), sqlc.arg('snapshot_id'), sqlc.narg('digest'), sqlc.arg('state'),
+    sqlc.arg('id'), sqlc.arg('template_id'), sqlc.narg('digest'), sqlc.arg('state'),
     sqlc.narg('cause'), sqlc.arg('source'), sqlc.narg('build_sandbox_id'),
     sqlc.narg('build_exec_id'), sqlc.narg('provenance'), sqlc.narg('idempotency_key'),
     sqlc.narg('request')
 )
 RETURNING *;
 
--- name: GetSnapshotVersion :one
-SELECT * FROM snapshot_versions WHERE id = $1 AND snapshot_id = $2 AND deleted_at IS NULL;
+-- name: GetTemplateVersion :one
+SELECT * FROM template_versions WHERE id = $1 AND template_id = $2 AND deleted_at IS NULL;
 
--- name: GetSnapshotVersionByIdempotencyKey :one
-SELECT * FROM snapshot_versions
-WHERE snapshot_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
+-- name: GetTemplateVersionByIdempotencyKey :one
+SELECT * FROM template_versions
+WHERE template_id = $1 AND idempotency_key = $2 AND deleted_at IS NULL;
 
--- name: ListSnapshotVersions :many
-SELECT * FROM snapshot_versions
-WHERE snapshot_id = sqlc.arg('snapshot_id') AND deleted_at IS NULL
+-- name: ListTemplateVersions :many
+SELECT * FROM template_versions
+WHERE template_id = sqlc.arg('template_id') AND deleted_at IS NULL
   AND (sqlc.narg('after')::uuid IS NULL OR id > sqlc.narg('after'))
 ORDER BY id
 LIMIT sqlc.arg('limit');
 
--- name: MarkSnapshotVersionReady :one
-UPDATE snapshot_versions
+-- name: MarkTemplateVersionReady :one
+UPDATE template_versions
 SET state = 'ready', digest = sqlc.arg('digest'), provenance = sqlc.narg('provenance')
 WHERE id = sqlc.arg('id') AND state = 'building'
 RETURNING *;
 
--- name: MarkSnapshotVersionFailed :one
-UPDATE snapshot_versions SET state = 'failed', cause = sqlc.arg('cause')
+-- name: MarkTemplateVersionFailed :one
+UPDATE template_versions SET state = 'failed', cause = sqlc.arg('cause')
 WHERE id = sqlc.arg('id') AND state = 'building'
 RETURNING *;
 
--- name: CancelSnapshotVersion :one
-UPDATE snapshot_versions SET state = 'cancelled'
+-- name: CancelTemplateVersion :one
+UPDATE template_versions SET state = 'cancelled'
 WHERE id = sqlc.arg('id') AND state = 'building'
 RETURNING *;
 
--- name: TombstoneSnapshotVersion :one
-UPDATE snapshot_versions SET deleted_at = now()
-WHERE id = $1 AND snapshot_id = $2 AND deleted_at IS NULL
+-- name: TombstoneTemplateVersion :one
+UPDATE template_versions SET deleted_at = now()
+WHERE id = $1 AND template_id = $2 AND deleted_at IS NULL
 RETURNING *;
 
--- name: DeleteSnapshotVersion :exec
-DELETE FROM snapshot_versions WHERE id = $1 AND snapshot_id = $2;
+-- name: DeleteTemplateVersion :exec
+DELETE FROM template_versions WHERE id = $1 AND template_id = $2;
 
 -- An import runs in the Control Plane process, so a restart leaves only a
 -- building row behind; mark it failed rather than letting it hang.
--- name: FailBuildingSnapshotImports :exec
-UPDATE snapshot_versions SET state = 'failed', cause = 'import_failed'
+-- name: FailBuildingTemplateImports :exec
+UPDATE template_versions SET state = 'failed', cause = 'import_failed'
 WHERE state = 'building' AND source = 'import';
 
 -- The suffix is "<repo>@<digest>"; matching the suffix avoids caring which
 -- registry address a Sandbox was created against.
 -- A build Sandbox pins its base until its build is done (#251).
--- name: CountSandboxSnapshotReferences :one
+-- name: CountSandboxTemplateReferences :one
 SELECT count(*)::bigint FROM sandboxes
 WHERE state <> 'deleted' AND (kind = 'user' OR state <> 'stopped')
-  AND right(snapshot_digest, length(sqlc.arg('ref')::text)) = sqlc.arg('ref')::text;
+  AND right(template_digest, length(sqlc.arg('ref')::text)) = sqlc.arg('ref')::text;
 
--- name: GetSnapshotVersionByID :one
-SELECT * FROM snapshot_versions WHERE id = $1 AND deleted_at IS NULL;
+-- name: GetTemplateVersionByID :one
+SELECT * FROM template_versions WHERE id = $1 AND deleted_at IS NULL;
 
 -- ListBuildRuns is the build sweep's queue: every build version still tied to
 -- a live build sandbox or Exec, terminal versions included, so cleanup is
@@ -1010,7 +1017,7 @@ SELECT sqlc.embed(v), sqlc.embed(s),
        e.cancel_requested_at AS exec_cancel_requested_at,
        e.finished_at AS exec_finished_at, e.timeout_seconds AS exec_timeout_seconds,
        e.generation AS exec_generation
-FROM snapshot_versions v
+FROM template_versions v
 JOIN sandboxes s ON s.id = v.build_sandbox_id
 JOIN execs e ON e.id = v.build_exec_id
 WHERE v.source = 'build' AND s.kind = 'build'
@@ -1036,51 +1043,51 @@ WHERE c.created_at < sqlc.arg('cutoff')
 ORDER BY c.created_at
 LIMIT sqlc.arg('limit');
 
--- Tombstoned Snapshots drop each version once the last Sandbox reference is
+-- Tombstoned Templates drop each version once the last Sandbox reference is
 -- gone (registry manifest first), then the row.
--- name: ListDeletedSnapshots :many
-SELECT * FROM snapshots
+-- name: ListDeletedTemplates :many
+SELECT * FROM templates
 WHERE deleted_at IS NOT NULL
 ORDER BY deleted_at
 LIMIT $1;
 
--- name: ClearSnapshotCurrent :exec
-UPDATE snapshots SET current_version_id = NULL
+-- name: ClearTemplateCurrent :exec
+UPDATE templates SET current_version_id = NULL
 WHERE id = $1 AND deleted_at IS NOT NULL;
 
--- A Snapshot deleted mid-build must keep its building version: the build row
+-- A Template deleted mid-build must keep its building version: the build row
 -- still owns the Sandbox and Exec that release its allocation. Only terminal
 -- versions are tombstone garbage.
--- name: ListSnapshotVersionsForCleanup :many
-SELECT * FROM snapshot_versions
-WHERE snapshot_id = $1
+-- name: ListTemplateVersionsForCleanup :many
+SELECT * FROM template_versions
+WHERE template_id = $1
   AND state <> 'building'
 ORDER BY id
 LIMIT $2;
 
--- name: CountSnapshotVersions :one
-SELECT count(*)::bigint FROM snapshot_versions WHERE snapshot_id = $1;
+-- name: CountTemplateVersions :one
+SELECT count(*)::bigint FROM template_versions WHERE template_id = $1;
 
--- name: DeleteDeletedSnapshot :exec
-DELETE FROM snapshots
+-- name: DeleteDeletedTemplate :exec
+DELETE FROM templates
 WHERE id = $1 AND deleted_at IS NOT NULL AND current_version_id IS NULL;
 
--- Snapshot digests are unique content too; deleting a version must not remove
--- a manifest another version of the same Snapshot still uses.
--- name: CountSnapshotVersionDigestReferences :one
-SELECT count(*)::bigint FROM snapshot_versions
-WHERE snapshot_id = $1 AND digest = $2 AND id <> $3 AND deleted_at IS NULL;
+-- Template digests are unique content too; deleting a version must not remove
+-- a manifest another version of the same Template still uses.
+-- name: CountTemplateVersionDigestReferences :one
+SELECT count(*)::bigint FROM template_versions
+WHERE template_id = $1 AND digest = $2 AND id <> $3 AND deleted_at IS NULL;
 
 -- An import has no digest until it is ready, so it may be copying any one
 -- (#251).
--- name: CountBuildingSnapshotImports :one
-SELECT count(*)::bigint FROM snapshot_versions
-WHERE snapshot_id = $1 AND state = 'building' AND source = 'import' AND deleted_at IS NULL;
+-- name: CountBuildingTemplateImports :one
+SELECT count(*)::bigint FROM template_versions
+WHERE template_id = $1 AND state = 'building' AND source = 'import' AND deleted_at IS NULL;
 
 -- A building version still belongs to its build or import; the sweep takes
 -- it once terminal.
--- name: ListDeletedSnapshotVersions :many
-SELECT * FROM snapshot_versions
+-- name: ListDeletedTemplateVersions :many
+SELECT * FROM template_versions
 WHERE deleted_at IS NOT NULL AND state <> 'building'
 ORDER BY deleted_at
 LIMIT $1;
@@ -1152,7 +1159,7 @@ WHERE finished_at IS NULL
   );
 
 -- name: FailBuildsOnNodeLost :execrows
-UPDATE snapshot_versions
+UPDATE template_versions
 SET state = 'failed', cause = 'node_lost'
 WHERE state = 'building'
   AND build_sandbox_id IN (SELECT id FROM sandboxes WHERE node_id = $1);

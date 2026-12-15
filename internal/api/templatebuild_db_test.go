@@ -21,10 +21,10 @@ func newBuildAPI(t *testing.T) *volumeAPI {
 	return a
 }
 
-// createSnapshotFor creates a Snapshot owned by the harness User.
-func (a *volumeAPI) createSnapshotFor(t *testing.T) store.Snapshot {
+// createTemplateFor creates a Template owned by the harness User.
+func (a *volumeAPI) createTemplateFor(t *testing.T) store.Template {
 	t.Helper()
-	snap, err := a.s.q.CreateSnapshot(a.ctx, store.CreateSnapshotParams{
+	snap, err := a.s.q.CreateTemplate(a.ctx, store.CreateTemplateParams{
 		ID: uuid.New(), OwnerID: &a.user, Name: "build-" + uuid.NewString()[:8],
 	})
 	if err != nil {
@@ -35,7 +35,7 @@ func (a *volumeAPI) createSnapshotFor(t *testing.T) store.Snapshot {
 
 // startBuildContexts posts a build whose named contexts are Volume references.
 func (a *volumeAPI) startBuildContexts(snapshotID string, contexts map[string]string) resp {
-	return a.do(http.MethodPost, "/snapshots/"+snapshotID+"/versions", map[string]any{
+	return a.do(http.MethodPost, "/templates/"+snapshotID+"/versions", map[string]any{
 		"build": map[string]any{"dockerfile": "FROM scratch\nRUN true\n", "contexts": contexts},
 	})
 }
@@ -52,7 +52,7 @@ func (a *volumeAPI) buildCommand(t *testing.T, versionID uuid.UUID) (contexts []
 		t.Fatal(err)
 	}
 	for _, row := range rows {
-		if row.SnapshotVersion.ID != versionID {
+		if row.TemplateVersion.ID != versionID {
 			continue
 		}
 		cmd, err := a.s.reconcile.buildCommand(a.ctx, row)
@@ -79,8 +79,8 @@ func TestBuildContextPinsVolumeGeneration(t *testing.T) {
 	volume := a.createVolumeMode("assets", VolumeModeReadOnly)
 	head := a.commitVolume(volume.ID, a.fixtureTree())
 
-	snap := a.createSnapshotFor(t)
-	version := want[snapshotVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "assets"}), http.StatusCreated)
+	snap := a.createTemplateFor(t)
+	version := want[templateVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "assets"}), http.StatusCreated)
 	if version.BuildSandboxID == nil {
 		t.Fatalf("build version = %+v, want build_sandbox_id", version)
 	}
@@ -113,7 +113,7 @@ func TestBuildContextPinsVolumeGeneration(t *testing.T) {
 // a write-only Volume only while no Sandbox holds it.
 func TestBuildContextAdmissionModes(t *testing.T) {
 	a := newBuildAPI(t)
-	snap := a.createSnapshotFor(t)
+	snap := a.createTemplateFor(t)
 
 	ro := a.createVolumeMode("shared", VolumeModeReadOnly)
 	a.commitVolume(ro.ID, a.fixtureTree())
@@ -140,15 +140,15 @@ func TestBuildContextPinsGenerationAgainstLaterWrites(t *testing.T) {
 	a := newBuildAPI(t)
 	volume := a.createVolumeMode("data", VolumeModeReadOnly)
 	head1 := a.commitVolume(volume.ID, a.fixtureTree())
-	snap := a.createSnapshotFor(t)
-	first := want[snapshotVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "data"}), http.StatusCreated)
+	snap := a.createTemplateFor(t)
+	first := want[templateVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "data"}), http.StatusCreated)
 
 	head2 := a.commitVolume(volume.ID, a.fixtureTree())
 	if contexts := a.buildCommand(t, uuid.MustParse(first.ID)); contexts[0].GenerationID != head1.String() {
 		t.Fatalf("running build reads Generation %s, want the pinned %s", contexts[0].GenerationID, head1)
 	}
 
-	second := want[snapshotVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "data"}), http.StatusCreated)
+	second := want[templateVersionDTO](t, a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "data"}), http.StatusCreated)
 	if contexts := a.buildCommand(t, uuid.MustParse(second.ID)); contexts[0].GenerationID != head2.String() {
 		t.Fatalf("next build reads Generation %s, want the new head %s", contexts[0].GenerationID, head2)
 	}
@@ -159,7 +159,7 @@ func TestBuildContextPinsGenerationAgainstLaterWrites(t *testing.T) {
 func TestBuildContextRejectsVersionSuffix(t *testing.T) {
 	a := newBuildAPI(t)
 	a.createVolumeMode("assets", VolumeModeReadOnly)
-	snap := a.createSnapshotFor(t)
+	snap := a.createTemplateFor(t)
 	r := a.startBuildContexts(snap.ID.String(), map[string]string{"ctx": "assets@" + uuid.NewString()})
 	r.want(t, http.StatusNotFound)
 }

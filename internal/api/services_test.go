@@ -123,29 +123,29 @@ func stringSlice(v any) []string {
 func (a *volumeAPI) containerSandbox() sandboxDTO {
 	a.t.Helper()
 	return want[sandboxDTO](a.t, a.do(http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(a.user),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(a.user),
 	}), http.StatusCreated)
 }
 
-// readySnapshotVersion makes a ready user SnapshotVersion for a container
+// readyTemplateVersion makes a ready user TemplateVersion for a container
 // Sandbox of owner to pin.
-func (a *volumeAPI) readySnapshotVersion(owner uuid.UUID) string {
+func (a *volumeAPI) readyTemplateVersion(owner uuid.UUID) string {
 	a.t.Helper()
 	a.s.cfg.RegistryAddr = "registry.test"
-	snap, err := a.s.q.CreateSnapshot(a.ctx, store.CreateSnapshotParams{
+	snap, err := a.s.q.CreateTemplate(a.ctx, store.CreateTemplateParams{
 		ID: uuid.New(), OwnerID: &owner, Name: "snap-" + uuid.NewString()[:8],
 	})
 	if err != nil {
 		a.t.Fatal(err)
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
-	version, err := a.s.q.CreateSnapshotVersion(a.ctx, store.CreateSnapshotVersionParams{
-		ID: uuid.New(), SnapshotID: snap.ID, Digest: &digest, State: "ready", Source: "import",
+	version, err := a.s.q.CreateTemplateVersion(a.ctx, store.CreateTemplateVersionParams{
+		ID: uuid.New(), TemplateID: snap.ID, Digest: &digest, State: "ready", Source: "import",
 	})
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	if _, err := a.s.q.SetSnapshotCurrentVersion(a.ctx, store.SetSnapshotCurrentVersionParams{
+	if _, err := a.s.q.SetTemplateCurrentVersion(a.ctx, store.SetTemplateCurrentVersionParams{
 		ID: snap.ID, VersionID: &version.ID,
 	}); err != nil {
 		a.t.Fatal(err)
@@ -324,7 +324,7 @@ func TestServiceEndpoints(t *testing.T) {
 	// Both sides must live in the same owner, and local is unsupported.
 	otherID, otherToken := a.newUser()
 	foreign := want[sandboxDTO](t, a.doAs(otherToken, http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(otherID),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(otherID),
 	}), http.StatusCreated)
 	a.do(http.MethodPost, "/services/"+svc.ID+"/endpoints", map[string]any{"sandbox_id": foreign.ID}).want(t, http.StatusNotFound)
 	local := want[sandboxDTO](t, a.do(http.MethodPost, "/sandboxes", map[string]any{
@@ -840,7 +840,7 @@ func TestServiceLimitsAndValidation(t *testing.T) {
 	}).want(t, http.StatusBadRequest)
 	otherID, otherToken := a.newUser()
 	foreign := want[sandboxDTO](t, a.doAs(otherToken, http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(otherID),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(otherID),
 	}), http.StatusCreated)
 	a.do(http.MethodPost, "/services", map[string]any{
 		"name": "foreign-consumer", "ports": []int{1}, "allowed_consumers": []string{foreign.ID},
@@ -872,7 +872,7 @@ func TestServiceLimitsAndValidation(t *testing.T) {
 	// owner keeps this below the Service quota.
 	bindingID, bindingToken := a.newUser()
 	consumer := want[sandboxDTO](t, a.doAs(bindingToken, http.MethodPost, "/sandboxes", map[string]any{
-		"cpu": 1, "memory": 1 << 20, "snapshot": a.readySnapshotVersion(bindingID),
+		"cpu": 1, "memory": 1 << 20, "template": a.readyTemplateVersion(bindingID),
 	}), http.StatusCreated)
 	for i := 0; i < maxSandboxBindings; i++ {
 		svc := want[serviceDTO](t, a.doAs(bindingToken, http.MethodPost, "/services", map[string]any{

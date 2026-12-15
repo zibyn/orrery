@@ -25,15 +25,15 @@ type Config struct {
 	DefaultSandboxQuota int32
 	// DefaultSandboxDisk is the creation default and request ceiling; 0 is unlimited.
 	DefaultSandboxDisk int64
-	// PlatformSnapshots are the deployment's platform images (defaults.md,
-	// ORRERY_PLATFORM_SNAPSHOTS). The Control Plane imports them at startup.
-	PlatformSnapshots []PlatformSnapshot
-	// DefaultSnapshot is the platform Snapshot name used when a Sandbox
-	// create omits snapshot (defaults.md, ORRERY_DEFAULT_SNAPSHOT).
-	DefaultSnapshot string
-	// DefaultGPUSnapshot is used instead when the create asks for GPUs;
-	// empty falls back to DefaultSnapshot (ORRERY_DEFAULT_GPU_SNAPSHOT).
-	DefaultGPUSnapshot string
+	// PlatformTemplates are the deployment's platform images (defaults.md,
+	// ORRERY_PLATFORM_TEMPLATES). The Control Plane imports them at startup.
+	PlatformTemplates []PlatformTemplate
+	// DefaultTemplate is the platform Template name used when a Sandbox
+	// create omits template (defaults.md, ORRERY_DEFAULT_TEMPLATE).
+	DefaultTemplate string
+	// DefaultGPUTemplate is used instead when the create asks for GPUs;
+	// empty falls back to DefaultTemplate (ORRERY_DEFAULT_GPU_TEMPLATE).
+	DefaultGPUTemplate string
 	// ExecLogCap bounds an Execution Log (defaults.md, 16 MiB).
 	ExecLogCap int64
 	// ExecLogRetention keeps an Execution Log this long after its Exec is
@@ -57,12 +57,12 @@ type Config struct {
 	// AdmissionTimeout is how long a queued Sandbox waits before it fails
 	// with admission_timeout (defaults.md, 1 hour).
 	AdmissionTimeout time.Duration
-	// BuildCPU and BuildMemory are a Snapshot build's resource ceiling
+	// BuildCPU and BuildMemory are a Template build's resource ceiling
 	// (defaults.md, deployment; 4 CPU + 8 GiB). Builds do not count toward
 	// User Quota.
 	BuildCPU    float64
 	BuildMemory int64
-	// BuildTimeout bounds a Snapshot build from admission to completion
+	// BuildTimeout bounds a Template build from admission to completion
 	// (defaults.md, deployment; 1 hour).
 	BuildTimeout time.Duration
 	// AppsDomain is the wildcard domain port forwarding serves (api.md §6).
@@ -103,19 +103,22 @@ type Config struct {
 	EgressDeny  []string
 }
 
-// defaultSnapshotFor names the platform Snapshot a create without
-// `snapshot` pins: the GPU default when it asks for GPUs and one is set.
-func (c Config) defaultSnapshotFor(gpuCount int32) string {
-	if gpuCount > 0 && c.DefaultGPUSnapshot != "" {
-		return c.DefaultGPUSnapshot
+// defaultTemplateFor names the platform Template a create without
+// `template` pins: the GPU default when it asks for GPUs and one is set.
+func (c Config) defaultTemplateFor(gpuCount int32) string {
+	if gpuCount > 0 && c.DefaultGPUTemplate != "" {
+		return c.DefaultGPUTemplate
 	}
-	return c.DefaultSnapshot
+	return c.DefaultTemplate
 }
 
-// PlatformSnapshot is one ORRERY_PLATFORM_SNAPSHOTS entry.
-type PlatformSnapshot struct {
-	Name string
-	Ref  string // ref@sha256:…
+// PlatformTemplate is one ORRERY_PLATFORM_TEMPLATES / platform_templates entry.
+type PlatformTemplate struct {
+	Name        string
+	Ref         string // ref@sha256:…
+	Description string // empty in environment mode
+	Default     bool
+	DefaultGPU  bool
 }
 
 // S3Config is the S3-compatible object store configuration (defaults.md).
@@ -267,32 +270,37 @@ func ConfigFromEnv() (Config, error) {
 	// the deployment lists only the Node-reachable host, let the push host
 	// reuse that entry instead of failing the platform import at startup.
 	cfg.RegistryCredentialDoc.Alias(cfg.RegistryPushAddr, cfg.RegistryAddr)
-	if cfg.PlatformSnapshots, err = parsePlatformSnapshots(os.Getenv("ORRERY_PLATFORM_SNAPSHOTS")); err != nil {
+	if cfg.PlatformTemplates, err = parsePlatformTemplates(os.Getenv("ORRERY_PLATFORM_TEMPLATES")); err != nil {
 		return Config{}, err
 	}
-	cfg.DefaultSnapshot = os.Getenv("ORRERY_DEFAULT_SNAPSHOT")
-	cfg.DefaultGPUSnapshot = os.Getenv("ORRERY_DEFAULT_GPU_SNAPSHOT")
+	cfg.DefaultTemplate = os.Getenv("ORRERY_DEFAULT_TEMPLATE")
+	cfg.DefaultGPUTemplate = os.Getenv("ORRERY_DEFAULT_GPU_TEMPLATE")
 	for _, d := range [][2]string{
-		{"ORRERY_DEFAULT_SNAPSHOT", cfg.DefaultSnapshot},
-		{"ORRERY_DEFAULT_GPU_SNAPSHOT", cfg.DefaultGPUSnapshot},
+		{"ORRERY_DEFAULT_TEMPLATE", cfg.DefaultTemplate},
+		{"ORRERY_DEFAULT_GPU_TEMPLATE", cfg.DefaultGPUTemplate},
 	} {
 		env, name := d[0], d[1]
-		if name != "" && !slices.ContainsFunc(cfg.PlatformSnapshots, func(p PlatformSnapshot) bool { return p.Name == name }) {
-			return Config{}, fmt.Errorf("%s must name an entry of ORRERY_PLATFORM_SNAPSHOTS", env)
+		if name != "" && !slices.ContainsFunc(cfg.PlatformTemplates, func(p PlatformTemplate) bool { return p.Name == name }) {
+			return Config{}, fmt.Errorf("%s must name an entry of ORRERY_PLATFORM_TEMPLATES", env)
 		}
+	}
+	for i := range cfg.PlatformTemplates {
+		entry := &cfg.PlatformTemplates[i]
+		entry.Default = entry.Name == cfg.DefaultTemplate
+		entry.DefaultGPU = entry.Name == cfg.DefaultGPUTemplate
 	}
 	return cfg, nil
 }
 
-// parsePlatformSnapshots reads `name=ref@sha256:…,…` (defaults.md). Names and
+// parsePlatformTemplates reads `name=ref@sha256:…,…` (defaults.md). Names and
 // refs are validated here so a broken deployment fails at startup rather than
-// at the first Sandbox create.
-func parsePlatformSnapshots(raw string) ([]PlatformSnapshot, error) {
+// at the first Sandbox create. The environment form has no description.
+func parsePlatformTemplates(raw string) ([]PlatformTemplate, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	seen := map[string]bool{}
-	var snapshots []PlatformSnapshot
+	var templates []PlatformTemplate
 	for _, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
@@ -300,21 +308,21 @@ func parsePlatformSnapshots(raw string) ([]PlatformSnapshot, error) {
 		}
 		name, ref, ok := strings.Cut(entry, "=")
 		if !ok || name == "" || ref == "" {
-			return nil, fmt.Errorf("ORRERY_PLATFORM_SNAPSHOTS entries are name=ref@sha256:…, got %q", entry)
+			return nil, fmt.Errorf("ORRERY_PLATFORM_TEMPLATES entries are name=ref@sha256:…, got %q", entry)
 		}
 		if !registry.ValidPlatformName(name) {
-			return nil, fmt.Errorf("platform Snapshot name %q must be lowercase alphanumeric with . _ - separators", name)
+			return nil, fmt.Errorf("platform Template name %q must be lowercase alphanumeric with . _ - separators", name)
 		}
 		if seen[name] {
-			return nil, fmt.Errorf("platform Snapshot name %q is listed twice", name)
+			return nil, fmt.Errorf("platform Template name %q is listed twice", name)
 		}
 		seen[name] = true
 		if _, err := registry.ParseSourceRef(ref); err != nil {
-			return nil, fmt.Errorf("platform Snapshot %q: %w", name, err)
+			return nil, fmt.Errorf("platform Template %q: %w", name, err)
 		}
-		snapshots = append(snapshots, PlatformSnapshot{Name: name, Ref: ref})
+		templates = append(templates, PlatformTemplate{Name: name, Ref: ref})
 	}
-	return snapshots, nil
+	return templates, nil
 }
 
 // loadOIDC reads Polaris, the deployment's only identity provider.

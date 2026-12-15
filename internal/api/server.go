@@ -38,10 +38,10 @@ type Server struct {
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
 	polaris      *polaris.Verifier // with oidcProvider, under oidcMu
-	// snapshotCancels ends in-flight imports (api.md §3). Imports do not
+	// templateCancels ends in-flight imports (api.md §3). Imports do not
 	// survive a restart, so an in-process map is the whole registry.
-	snapshotMu      sync.Mutex
-	snapshotCancels map[uuid.UUID]context.CancelFunc
+	templateMu      sync.Mutex
+	templateCancels map[uuid.UUID]context.CancelFunc
 }
 
 func New(cfg Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
@@ -53,7 +53,7 @@ func New(cfg Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
 	}
 	s := &Server{cfg: cfg, pool: pool, q: store.New(pool), log: log,
 		tunnels: newTunnelRegistry(), activity: newActivityTracker(), mesh: newMeshMatrix(),
-		snapshotCancels: map[uuid.UUID]context.CancelFunc{}}
+		templateCancels: map[uuid.UUID]context.CancelFunc{}}
 	if cfg.S3.Endpoint != "" {
 		objects, err := objectstore.New(context.Background(), objectstore.Config{
 			Endpoint:       cfg.S3.Endpoint,
@@ -85,10 +85,10 @@ func (s *Server) Serve(ctx context.Context) error {
 	go s.reconcile.run(ctx)
 	// An import runs inside this process; one left building by a previous
 	// instance is failed so a Sandbox create does not wait on it forever.
-	if err := s.q.FailBuildingSnapshotImports(ctx); err != nil {
-		s.log.Error("fail interrupted Snapshot imports", "error", err)
+	if err := s.q.FailBuildingTemplateImports(ctx); err != nil {
+		s.log.Error("fail interrupted Template imports", "error", err)
 	}
-	go s.importPlatformSnapshots(ctx)
+	go s.importPlatformTemplates(ctx)
 	httpServer := &http.Server{
 		Addr:              s.cfg.Addr,
 		Handler:           s.Handler(),

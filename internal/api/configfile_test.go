@@ -255,8 +255,8 @@ encryption_keys:
   - {id: k1, key: `+key+`}
 oidc: {issuer_url: https://idp.test, client_id: oidc-id, client_secret: oidc-secret, audience: api://orrery, webhook_secret: oidc-webhook}
 registry: {addr: cp.example.com:9443, username: orrery, password: registry-secret}
-platform_snapshots:
-  - {name: ubuntu-24.04, ref: alpine@`+configTestDigest+`, default: true}
+platform_templates:
+  - {name: ubuntu-24.04, ref: alpine@`+configTestDigest+`, description: "Ubuntu base", default: true}
   - {name: cuda-12.8-ubuntu-24.04, ref: ghcr.io/acme/cuda@`+configTestDigest+`, default_gpu: true}
 `)
 	cfg, err := LoadConfig(discardLogger())
@@ -278,8 +278,12 @@ platform_snapshots:
 	if cfg.RegistryCredentialDoc == nil || !cfg.RegistryCredentialDoc.Has("cp.example.com:9443") {
 		t.Fatal("registry credential does not resolve the registry address")
 	}
-	if len(cfg.PlatformSnapshots) != 2 || cfg.DefaultSnapshot != "ubuntu-24.04" || cfg.DefaultGPUSnapshot != "cuda-12.8-ubuntu-24.04" {
-		t.Fatalf("platform snapshots = %+v, default %q, GPU default %q", cfg.PlatformSnapshots, cfg.DefaultSnapshot, cfg.DefaultGPUSnapshot)
+	if len(cfg.PlatformTemplates) != 2 || cfg.DefaultTemplate != "ubuntu-24.04" || cfg.DefaultGPUTemplate != "cuda-12.8-ubuntu-24.04" {
+		t.Fatalf("platform templates = %+v, default %q, GPU default %q", cfg.PlatformTemplates, cfg.DefaultTemplate, cfg.DefaultGPUTemplate)
+	}
+	if cfg.PlatformTemplates[0].Description != "Ubuntu base" || !cfg.PlatformTemplates[0].Default ||
+		cfg.PlatformTemplates[1].Description != "" || !cfg.PlatformTemplates[1].DefaultGPU {
+		t.Fatalf("platform template metadata = %+v", cfg.PlatformTemplates)
 	}
 }
 
@@ -317,23 +321,23 @@ registry: {addr: r, username: u}
 		"s3 without secret": `
 s3: {endpoint: http://s3}
 `,
-		"duplicate snapshot name": `
-platform_snapshots:
+		"duplicate template name": `
+platform_templates:
   - {name: default, ref: alpine@` + configTestDigest + `}
   - {name: default, ref: busybox@` + configTestDigest + `}
 `,
-		"two default snapshots": `
-platform_snapshots:
+		"two default templates": `
+platform_templates:
   - {name: one, ref: alpine@` + configTestDigest + `, default: true}
   - {name: two, ref: busybox@` + configTestDigest + `, default: true}
 `,
-		"two default_gpu snapshots": `
-platform_snapshots:
+		"two default_gpu templates": `
+platform_templates:
   - {name: one, ref: alpine@` + configTestDigest + `, default_gpu: true}
   - {name: two, ref: busybox@` + configTestDigest + `, default_gpu: true}
 `,
-		"unpinned snapshot ref": `
-platform_snapshots:
+		"unpinned template ref": `
+platform_templates:
   - {name: default, ref: alpine:3.22}
 `,
 		"egress deny without prefix": "egress: {deny: [example.com]}\n",
@@ -378,5 +382,19 @@ func TestLoadConfigFallsBackToEnvironment(t *testing.T) {
 	}
 	if cfg.DatabaseURL != "postgres://u:p@db.example:5432/x" {
 		t.Fatalf("DatabaseURL = %q", cfg.DatabaseURL)
+	}
+}
+
+// The deployment configuration key is platform_templates; the old
+// platform_snapshots key is an unknown key and fails startup (defaults.md).
+func TestLoadConfigYAMLRejectsPlatformSnapshotsKey(t *testing.T) {
+	writeConfigYAML(t, `
+database: {host: postgres, user: urrery, password: secret, name: orrery}
+s3: {secret_key: s3-secret}
+platform_snapshots:
+  - {name: default, ref: alpine@`+configTestDigest+`}
+`+testOIDCYAML)
+	if _, err := LoadConfig(discardLogger()); err == nil || !strings.Contains(err.Error(), "platform_snapshots") {
+		t.Fatalf("LoadConfig error = %v, want an unknown-key error naming platform_snapshots", err)
 	}
 }

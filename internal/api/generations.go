@@ -95,7 +95,7 @@ func generationHolder(sb store.Sandbox, node store.Node, fence int64) error {
 }
 
 // generationKind is the kind a Sandbox commits: a container's upperdir is a
-// diff against its SnapshotVersion, a Local working directory a whole tree.
+// diff against its TemplateVersion, a Local working directory a whole tree.
 func generationKind(sb store.Sandbox) string {
 	if sb.Runtime == "local" {
 		return generation.KindTree

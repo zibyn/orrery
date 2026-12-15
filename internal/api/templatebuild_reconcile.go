@@ -18,7 +18,7 @@ import (
 
 // --- Reconciler ---------------------------------------------------------
 
-// builds derives BuildSnapshot and build cleanup from snapshot_versions. It is
+// builds derives BuildSnapshot and build cleanup from template_versions. It is
 // the build counterpart of the execs sweep: the desired-state tables are the
 // queue.
 func (r *reconciler) builds(ctx context.Context) {
@@ -36,8 +36,8 @@ func (r *reconciler) builds(ctx context.Context) {
 }
 
 func (r *reconciler) build(ctx context.Context, row store.ListBuildRunsRow, now time.Time) {
-	version, sb := row.SnapshotVersion, row.Sandbox
-	if version.State != string(SnapshotVersionBuilding) {
+	version, sb := row.TemplateVersion, row.Sandbox
+	if version.State != string(TemplateVersionBuilding) {
 		r.cleanupBuild(ctx, row, execCauseForVersion(version))
 		return
 	}
@@ -54,7 +54,7 @@ func (r *reconciler) build(ctx context.Context, row store.ListBuildRunsRow, now 
 		return
 	}
 	if row.ExecCancelRequestedAt.Valid {
-		if _, err := r.s.q.CancelSnapshotVersion(ctx, version.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if _, err := r.s.q.CancelTemplateVersion(ctx, version.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			r.s.log.Warn("reconcile: cancel build version", "version_id", version.ID, "error", err)
 		}
 		r.cleanupBuild(ctx, row, ExecCanceled)
@@ -80,20 +80,20 @@ func (r *reconciler) build(ctx context.Context, row store.ListBuildRunsRow, now 
 			return
 		}
 	}
-	// The build row's generation is the stable token: SnapshotVersions have no
+	// The build row's generation is the stable token: TemplateVersions have no
 	// generation of their own, and this row never changes it.
-	id := commandID("build-snapshot", version.ID, row.ExecGeneration)
+	id := commandID("build-template", version.ID, row.ExecGeneration)
 	r.send(ctx, sb.NodeID, id, &nodev1.ControlMessage{
 		Message: &nodev1.ControlMessage_BuildSnapshot{BuildSnapshot: cmd},
 	})
 }
 
 // failBuild moves a still-building version to failed with cause and releases
-// the build. MarkSnapshotVersionFailed is conditional on building, so a cancel
+// the build. MarkTemplateVersionFailed is conditional on building, so a cancel
 // or observation that won the race is left alone.
 func (r *reconciler) failBuild(ctx context.Context, row store.ListBuildRunsRow, cause string) {
-	version := row.SnapshotVersion
-	if _, err := r.s.q.MarkSnapshotVersionFailed(ctx, store.MarkSnapshotVersionFailedParams{
+	version := row.TemplateVersion
+	if _, err := r.s.q.MarkTemplateVersionFailed(ctx, store.MarkTemplateVersionFailedParams{
 		ID: version.ID, Cause: &cause,
 	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		r.s.log.Warn("reconcile: fail build version", "version_id", version.ID, "error", err)
@@ -104,8 +104,8 @@ func (r *reconciler) failBuild(ctx context.Context, row store.ListBuildRunsRow, 
 // buildCommand assembles the wire command from the rows. Every field is
 // re-derived on every tick, so a reconnect redelivers the same work.
 func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRow) (*nodev1.BuildSnapshot, error) {
-	version, sb := row.SnapshotVersion, row.Sandbox
-	var request createSnapshotVersionRequest
+	version, sb := row.TemplateVersion, row.Sandbox
+	var request createTemplateVersionRequest
 	if err := json.Unmarshal(version.Request, &request); err != nil || request.Build == nil || request.Build.Dockerfile == "" {
 		return nil, fmt.Errorf("build request is missing or malformed: %w", err)
 	}
@@ -140,7 +140,7 @@ func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRo
 	for _, id := range ids {
 		secrets = append(secrets, &nodev1.BuildSecret{Id: id, Value: secretEnv[id]})
 	}
-	snapshot, err := r.s.q.GetSnapshotIncludingDeleted(ctx, version.SnapshotID)
+	template, err := r.s.q.GetTemplateIncludingDeleted(ctx, version.TemplateID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,14 +152,14 @@ func (r *reconciler) buildCommand(ctx context.Context, row store.ListBuildRunsRo
 		timeout = int64(*row.ExecTimeoutSeconds)
 	}
 	pushRepository := strings.TrimSuffix(r.s.cfg.RegistryAddr, "/") + "/" +
-		registry.Repo(snapshot.ID, platformName(snapshot))
+		registry.Repo(template.ID, platformName(template))
 	return &nodev1.BuildSnapshot{
-		CommandId:      commandID("build-snapshot", version.ID, row.ExecGeneration),
+		CommandId:      commandID("build-template", version.ID, row.ExecGeneration),
 		VersionId:      version.ID.String(),
 		SandboxId:      sb.ID.String(),
 		ExecId:         row.ExecID.String(),
 		Dockerfile:     request.Build.Dockerfile,
-		BaseDigest:     sb.SnapshotDigest,
+		BaseDigest:     sb.TemplateDigest,
 		Contexts:       contexts,
 		Secrets:        secrets,
 		Limits:         &nodev1.Limits{Cpu: sb.Cpu, Memory: sb.Memory},
@@ -201,7 +201,7 @@ func (r *reconciler) cleanupBuild(ctx context.Context, row store.ListBuildRunsRo
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
-		r.s.log.Warn("reconcile: commit build cleanup", "version_id", row.SnapshotVersion.ID, "error", err)
+		r.s.log.Warn("reconcile: commit build cleanup", "version_id", row.TemplateVersion.ID, "error", err)
 	}
 }
 
@@ -217,7 +217,7 @@ func buildExpired(row store.ListBuildRunsRow, now time.Time) bool {
 	return false
 }
 
-// versionCauseForSandbox maps a failed build Sandbox to its SnapshotVersion
+// versionCauseForSandbox maps a failed build Sandbox to its TemplateVersion
 // cause (api.md §1's closed set).
 func versionCauseForSandbox(sb store.Sandbox) string {
 	if sb.Cause != nil {
@@ -231,11 +231,11 @@ func versionCauseForSandbox(sb store.Sandbox) string {
 	return "build_failed"
 }
 
-func execCauseForVersion(version store.SnapshotVersion) ExecCause {
-	if version.State == string(SnapshotVersionCancelled) {
+func execCauseForVersion(version store.TemplateVersion) ExecCause {
+	if version.State == string(TemplateVersionCancelled) {
 		return ExecCanceled
 	}
-	if version.State == string(SnapshotVersionFailed) && version.Cause != nil {
+	if version.State == string(TemplateVersionFailed) && version.Cause != nil {
 		return execCauseForVersionCause(*version.Cause)
 	}
 	return ExecExited

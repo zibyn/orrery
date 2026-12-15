@@ -17,7 +17,7 @@ const (
 )
 
 // SandboxKind distinguishes a caller's Sandbox from the internal row a
-// Snapshot build runs.
+// Template build runs.
 type SandboxKind string
 
 const (
@@ -34,14 +34,14 @@ const (
 	SandboxDesiredDeleted SandboxDesiredState = "deleted"
 )
 
-// SnapshotVersionState is the lifecycle of an import or build (api.md §3).
-type SnapshotVersionState string
+// TemplateVersionState is the lifecycle of an import or build (api.md §3).
+type TemplateVersionState string
 
 const (
-	SnapshotVersionBuilding  SnapshotVersionState = "building"
-	SnapshotVersionReady     SnapshotVersionState = "ready"
-	SnapshotVersionFailed    SnapshotVersionState = "failed"
-	SnapshotVersionCancelled SnapshotVersionState = "cancelled"
+	TemplateVersionBuilding  TemplateVersionState = "building"
+	TemplateVersionReady     TemplateVersionState = "ready"
+	TemplateVersionFailed    TemplateVersionState = "failed"
+	TemplateVersionCancelled TemplateVersionState = "cancelled"
 )
 
 // The wire names in lifecycle order, used by the OpenAPI document.
@@ -51,8 +51,8 @@ var (
 		string(SandboxStopping), string(SandboxStopped), string(SandboxDeleting),
 		string(SandboxDeleted), string(SandboxFailed),
 	}
-	snapshotVersionStateNames = []string{
-		string(SnapshotVersionBuilding), string(SnapshotVersionReady),
-		string(SnapshotVersionFailed), string(SnapshotVersionCancelled),
+	templateVersionStateNames = []string{
+		string(TemplateVersionBuilding), string(TemplateVersionReady),
+		string(TemplateVersionFailed), string(TemplateVersionCancelled),
 	}
 )

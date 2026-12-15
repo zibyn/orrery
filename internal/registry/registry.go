@@ -21,13 +21,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Repo is a Snapshot's repository inside the platform registry (defaults.md,
-// "对象存储布局"): user Snapshots are keyed by id, platform Snapshots by name.
-func Repo(snapshotID uuid.UUID, platformName string) string {
+// Repo is a Template's repository inside the platform registry (defaults.md,
+// "对象存储布局"): user Templates are keyed by id, platform Templates by name.
+func Repo(templateID uuid.UUID, platformName string) string {
 	if platformName != "" {
 		return "platform/" + platformName
 	}
-	return "snapshots/" + snapshotID.String()
+	return "templates/" + templateID.String()
 }
 
 // Ref joins a registry address, repository and digest into the pull reference
@@ -99,7 +99,7 @@ func RewriteRegistry(ref name.Reference, from, to string) (name.Reference, error
 	return repo.Tag(ref.Identifier()), nil
 }
 
-// ValidPlatformName reports whether a configured platform Snapshot name can
+// ValidPlatformName reports whether a configured platform Template name can
 // also be used as a registry repository component.
 func ValidPlatformName(value string) bool {
 	return platformName.MatchString(value)
@@ -211,7 +211,7 @@ func (k keychain) Resolve(res authn.Resource) (authn.Authenticator, error) {
 
 // VerifyDigest reports whether the registry serves ref, a full
 // `<addr>/<repo>@sha256:…` reference. A build reports a pushed digest; the
-// Control Plane checks it exists before moving the Snapshot current pointer.
+// Control Plane checks it exists before moving the Template current pointer.
 func VerifyDigest(ctx context.Context, ref string, auth *Credential) error {
 	target, err := name.NewDigest(ref)
 	if err != nil {
@@ -232,7 +232,7 @@ func VerifyDigest(ctx context.Context, ref string, auth *Credential) error {
 }
 
 // DeleteManifest removes one manifest from the platform registry (the persistence model:
-// a deleted Snapshot's versions go once the last Sandbox reference is gone).
+// a deleted Template's versions go once the last Sandbox reference is gone).
 // A manifest that is already absent is the desired end state.
 func DeleteManifest(ctx context.Context, ref string, auth *Credential) error {
 	parsed, err := name.NewDigest(ref)

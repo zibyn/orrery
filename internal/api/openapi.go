@@ -147,13 +147,13 @@ func responsesFor(rt route) map[string]any {
 		responses["503"] = problemResponse("unavailable")
 	case "listSecrets", "deleteSecret":
 		responses["503"] = problemResponse("unavailable")
-	case "createSnapshot", "createSnapshotVersion":
+	case "createTemplate", "createTemplateVersion":
 		// An Idempotency-Key replay returns the resource that already exists.
 		responses["200"] = map[string]any{
-			"description": "The Snapshot or SnapshotVersion created by an earlier request with the same Idempotency-Key",
+			"description": "The Template or TemplateVersion created by an earlier request with the same Idempotency-Key",
 			"content":     map[string]any{"application/json": map[string]any{"schema": schemaRef(rt.Response)}},
 		}
-		if rt.OperationID == "createSnapshotVersion" {
+		if rt.OperationID == "createTemplateVersion" {
 			// A build is asynchronous; an unfulfillable build ends the version
 			// failed/build_failed through admission, not with 422.
 			responses["503"] = problemResponse("unavailable")
@@ -697,59 +697,63 @@ func schemas() map[string]any {
 				},
 			},
 		},
-		"Snapshot": map[string]any{
+		"Template": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "name", "created_at"},
+			"required": []string{"id", "name", "description", "default", "default_gpu", "created_at"},
 			"properties": map[string]any{
 				"id":                 map[string]any{"type": "string", "format": "uuid"},
-				"owner_id":           map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "Null for a platform Snapshot."},
+				"owner_id":           map[string]any{"type": []string{"string", "null"}, "format": "uuid", "description": "Null for a platform Template."},
 				"name":               map[string]any{"type": "string"},
+				"description":        map[string]any{"type": "string", "description": "May be empty; user Templates set it at creation, platform Templates from configuration."},
+				"default":            map[string]any{"type": "boolean", "description": "True only for the platform Template configured as default."},
+				"default_gpu":        map[string]any{"type": "boolean", "description": "True only for the platform Template configured as default_gpu."},
 				"current_version_id": map[string]any{"type": []string{"string", "null"}, "format": "uuid"},
 				"created_at":         map[string]any{"type": "string", "format": "date-time"},
 				"deleted_at":         nullableTime,
 			},
 		},
-		"SnapshotList": map[string]any{
+		"TemplateList": map[string]any{
 			"type":     "object",
 			"required": []string{"items", "next_cursor"},
 			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("Snapshot")},
+				"items":       map[string]any{"type": "array", "items": schemaRef("Template")},
 				"next_cursor": nullableString,
 			},
 		},
-		"CreateSnapshotRequest": map[string]any{
+		"CreateTemplateRequest": map[string]any{
 			"type":     "object",
 			"required": []string{"name"},
 			"properties": map[string]any{
-				"name": map[string]any{"type": "string"},
+				"name":        map[string]any{"type": "string"},
+				"description": map[string]any{"type": "string", "description": "Trimmed; at most 1024 characters; empty means none."},
 			},
 		},
-		"SnapshotVersion": map[string]any{
+		"TemplateVersion": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "snapshot_id", "state", "source", "created_at"},
+			"required": []string{"id", "template_id", "state", "source", "created_at"},
 			"properties": map[string]any{
 				"id":               map[string]any{"type": "string", "format": "uuid"},
-				"snapshot_id":      map[string]any{"type": "string", "format": "uuid"},
+				"template_id":      map[string]any{"type": "string", "format": "uuid"},
 				"digest":           nullableString,
-				"state":            map[string]any{"type": "string", "enum": snapshotVersionStateNames},
+				"state":            map[string]any{"type": "string", "enum": templateVersionStateNames},
 				"cause":            nullableString,
 				"source":           map[string]any{"type": "string", "enum": []string{"import", "build"}},
 				"build_sandbox_id": nullableString,
 				"build_exec_id":    nullableString,
 				"provenance":       map[string]any{"type": []string{"object", "null"}},
-				"request":          schemaRef("CreateSnapshotVersionRequest"),
+				"request":          schemaRef("CreateTemplateVersionRequest"),
 				"created_at":       map[string]any{"type": "string", "format": "date-time"},
 			},
 		},
-		"SnapshotVersionList": map[string]any{
+		"TemplateVersionList": map[string]any{
 			"type":     "object",
 			"required": []string{"items", "next_cursor"},
 			"properties": map[string]any{
-				"items":       map[string]any{"type": "array", "items": schemaRef("SnapshotVersion")},
+				"items":       map[string]any{"type": "array", "items": schemaRef("TemplateVersion")},
 				"next_cursor": nullableString,
 			},
 		},
-		"CreateSnapshotVersionRequest": map[string]any{
+		"CreateTemplateVersionRequest": map[string]any{
 			"type":        "object",
 			"description": "Exactly one of import or build.",
 			"properties": map[string]any{
@@ -766,11 +770,11 @@ func schemas() map[string]any {
 		},
 		"BuildRequest": map[string]any{
 			"type":        "object",
-			"description": "Build a Snapshot on a Node. The build runs with system priority, holds an Allocation, does not count toward User Quota, and is bounded by the deployment build CPU/memory/timeout limits.",
+			"description": "Build a Template on a Node. The build runs with system priority, holds an Allocation, does not count toward User Quota, and is bounded by the deployment build CPU/memory/timeout limits.",
 			"required":    []string{"dockerfile"},
 			"properties": map[string]any{
 				"dockerfile": map[string]any{"type": "string", "description": "Dockerfile text. There is no default build context."},
-				"base":       map[string]any{"type": "string", "description": "SnapshotVersion id or Snapshot name (own first, then platform), injected as the named context base."},
+				"base":       map[string]any{"type": "string", "description": "TemplateVersion id or Template name (own first, then platform), injected as the named context base."},
 				"contexts": map[string]any{
 					"type":                 "object",
 					"additionalProperties": map[string]any{"type": "string"},
@@ -783,7 +787,7 @@ func schemas() map[string]any {
 				},
 			},
 		},
-		"SetSnapshotCurrentRequest": map[string]any{
+		"SetTemplateCurrentRequest": map[string]any{
 			"type":     "object",
 			"required": []string{"version"},
 			"properties": map[string]any{
@@ -800,7 +804,7 @@ func schemas() map[string]any {
 					"type":        "string",
 					"enum":        []string{"container", "local"},
 					"default":     "container",
-					"description": "container places on a containerd Node; local places on a Local Runtime Node and accepts no Snapshot.",
+					"description": "container places on a containerd Node; local places on a Local Runtime Node and accepts no Template.",
 				},
 				"volumes": map[string]any{
 					"type":        "array",
@@ -808,7 +812,7 @@ func schemas() map[string]any {
 					"items":       schemaRef("SandboxVolume"),
 					"description": "Volumes mounted read-write, fixed for the Sandbox's life. The Sandbox holds each from pending until it stops, fails or finishes deleting; one another Sandbox holds is a conflict.",
 				},
-				"snapshot": map[string]any{"type": "string", "description": "SnapshotVersion id or Snapshot name (own first, then platform); omit for the deployment default."},
+				"template": map[string]any{"type": "string", "description": "TemplateVersion id or Template name (own first, then platform); omit for the deployment default."},
 				"secrets": map[string]any{
 					"type":                 "object",
 					"description":          "Environment variable name to Secret name; injected into every Exec.",
@@ -848,7 +852,7 @@ func schemas() map[string]any {
 		"StartupReason": map[string]any{"type": "string", "enum": supervisor.DiagnosticReasons, "description": "Confirmed safe failure reason, never inferred from application stderr."},
 		"Sandbox": map[string]any{
 			"type":     "object",
-			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "snapshot", "conditions", "cpu", "memory", "disk", "idle_stop", "volumes", "commit_pending", "created_at"},
+			"required": []string{"id", "name", "labels", "runtime", "egress", "state", "template", "conditions", "cpu", "memory", "disk", "idle_stop", "volumes", "commit_pending", "created_at"},
 			"properties": map[string]any{
 				"id":       map[string]any{"type": "string", "format": "uuid"},
 				"name":     map[string]any{"type": "string"},
@@ -861,7 +865,7 @@ func schemas() map[string]any {
 				"stage":    schemaRef("StartupStage"),
 				"reason":   schemaRef("StartupReason"),
 				"node_id":  nullableString,
-				"snapshot": map[string]any{"type": "string"},
+				"template": map[string]any{"type": "string"},
 				"cpu":      map[string]any{"type": "number"},
 				"memory":   map[string]any{"type": "integer"},
 				"disk":     map[string]any{"type": "integer", "format": "int64", "minimum": 0, "description": "Effective immutable local disk hard ceiling in bytes; 0 is unlimited."},

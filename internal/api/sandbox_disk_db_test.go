@@ -63,7 +63,7 @@ func TestSandboxDiskPlacementRequiresEnforcementAndMinor9(t *testing.T) {
 			a := newVolumeAPI(t)
 			a.s.cfg.AdmissionTimeout = time.Hour
 			a.s.cfg.RegistryAddr = "registry.test"
-			snapshot, err := a.s.q.CreateSnapshot(a.ctx, store.CreateSnapshotParams{ID: uuid.New(), OwnerID: &a.user, Name: "disk-" + uuid.NewString()})
+			snapshot, err := a.s.q.CreateTemplate(a.ctx, store.CreateTemplateParams{ID: uuid.New(), OwnerID: &a.user, Name: "disk-" + uuid.NewString()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestSandboxDiskPlacementRequiresEnforcementAndMinor9(t *testing.T) {
 			if tc.name == "not-reserved" {
 				disk = 134217728
 			} // larger than current free space: a ceiling, not a reservation
-			sb := want[sandboxDTO](t, a.do(http.MethodPost, "/sandboxes", map[string]any{"cpu": 1, "memory": 1048576, "disk": disk, "snapshot": version.ID.String()}), 201)
+			sb := want[sandboxDTO](t, a.do(http.MethodPost, "/sandboxes", map[string]any{"cpu": 1, "memory": 1048576, "disk": disk, "template": version.ID.String()}), 201)
 			tx, err := a.s.pool.Begin(a.ctx)
 			if err != nil {
 				t.Fatal(err)

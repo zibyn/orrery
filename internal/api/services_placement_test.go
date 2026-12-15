@@ -276,7 +276,7 @@ func TestServicePlaceablePeerNodes(t *testing.T) {
 		t.Helper()
 		id := uuid.New()
 		if _, err := a.s.pool.Exec(a.ctx,
-			`INSERT INTO sandboxes (id, owner_id, name, snapshot_digest, cpu, memory, node_id, state)
+			`INSERT INTO sandboxes (id, owner_id, name, template_digest, cpu, memory, node_id, state)
 			 VALUES ($1, $2, $3, 'sha256:x', 1, 1, $4, $5)`,
 			id, owner, "sb-"+id.String(), node, state); err != nil {
 			t.Fatal(err)

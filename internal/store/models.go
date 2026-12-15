@@ -204,7 +204,7 @@ type Sandbox struct {
 	State                string
 	Cause                *string
 	NodeID               *uuid.UUID
-	SnapshotDigest       string
+	TemplateDigest       string
 	Cpu                  float64
 	Memory               int64
 	GpuCount             int32
@@ -276,7 +276,7 @@ type ServiceEndpoint struct {
 	Ready     bool
 }
 
-type Snapshot struct {
+type Template struct {
 	ID               uuid.UUID
 	OwnerID          *uuid.UUID
 	Name             string
@@ -284,11 +284,12 @@ type Snapshot struct {
 	DeletedAt        pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	IdempotencyKey   *string
+	Description      string
 }
 
-type SnapshotVersion struct {
+type TemplateVersion struct {
 	ID             uuid.UUID
-	SnapshotID     uuid.UUID
+	TemplateID     uuid.UUID
 	Digest         *string
 	State          string
 	Cause          *string

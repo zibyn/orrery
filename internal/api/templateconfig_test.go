@@ -6,31 +6,35 @@ import (
 
 const configTestDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-func TestConfigParsesPlatformSnapshots(t *testing.T) {
+func TestConfigParsesPlatformTemplates(t *testing.T) {
 	t.Setenv("ORRERY_DATABASE_URL", "postgres://x")
 	setTestOIDCEnv(t)
-	t.Setenv("ORRERY_PLATFORM_SNAPSHOTS", "default=alpine@"+configTestDigest+", tools=ghcr.io/acme/tools@"+configTestDigest)
-	t.Setenv("ORRERY_DEFAULT_SNAPSHOT", "default")
-	t.Setenv("ORRERY_DEFAULT_GPU_SNAPSHOT", "tools")
+	t.Setenv("ORRERY_PLATFORM_TEMPLATES", "default=alpine@"+configTestDigest+", tools=ghcr.io/acme/tools@"+configTestDigest)
+	t.Setenv("ORRERY_DEFAULT_TEMPLATE", "default")
+	t.Setenv("ORRERY_DEFAULT_GPU_TEMPLATE", "tools")
 	cfg, err := ConfigFromEnv()
 	if err != nil {
 		t.Fatalf("ConfigFromEnv: %v", err)
 	}
-	if len(cfg.PlatformSnapshots) != 2 {
-		t.Fatalf("PlatformSnapshots = %+v", cfg.PlatformSnapshots)
+	if len(cfg.PlatformTemplates) != 2 {
+		t.Fatalf("PlatformTemplates = %+v", cfg.PlatformTemplates)
 	}
-	if cfg.PlatformSnapshots[0].Name != "default" || cfg.PlatformSnapshots[0].Ref != "alpine@"+configTestDigest {
-		t.Fatalf("first platform Snapshot = %+v", cfg.PlatformSnapshots[0])
+	if cfg.PlatformTemplates[0].Name != "default" || cfg.PlatformTemplates[0].Ref != "alpine@"+configTestDigest ||
+		cfg.PlatformTemplates[0].Description != "" || !cfg.PlatformTemplates[0].Default || cfg.PlatformTemplates[0].DefaultGPU {
+		t.Fatalf("first platform Template = %+v", cfg.PlatformTemplates[0])
 	}
-	if cfg.DefaultSnapshot != "default" {
-		t.Fatalf("DefaultSnapshot = %q", cfg.DefaultSnapshot)
+	if !cfg.PlatformTemplates[1].DefaultGPU || cfg.PlatformTemplates[1].Default {
+		t.Fatalf("second platform Template roles = %+v", cfg.PlatformTemplates[1])
 	}
-	if cfg.DefaultGPUSnapshot != "tools" {
-		t.Fatalf("DefaultGPUSnapshot = %q", cfg.DefaultGPUSnapshot)
+	if cfg.DefaultTemplate != "default" {
+		t.Fatalf("DefaultTemplate = %q", cfg.DefaultTemplate)
+	}
+	if cfg.DefaultGPUTemplate != "tools" {
+		t.Fatalf("DefaultGPUTemplate = %q", cfg.DefaultGPUTemplate)
 	}
 }
 
-func TestConfigRejectsBadPlatformSnapshots(t *testing.T) {
+func TestConfigRejectsBadPlatformTemplates(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		platform string
@@ -47,11 +51,11 @@ func TestConfigRejectsBadPlatformSnapshots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ORRERY_DATABASE_URL", "postgres://x")
 			setTestOIDCEnv(t)
-			t.Setenv("ORRERY_PLATFORM_SNAPSHOTS", tc.platform)
-			t.Setenv("ORRERY_DEFAULT_SNAPSHOT", tc.def)
-			t.Setenv("ORRERY_DEFAULT_GPU_SNAPSHOT", tc.gpuDef)
+			t.Setenv("ORRERY_PLATFORM_TEMPLATES", tc.platform)
+			t.Setenv("ORRERY_DEFAULT_TEMPLATE", tc.def)
+			t.Setenv("ORRERY_DEFAULT_GPU_TEMPLATE", tc.gpuDef)
 			if _, err := ConfigFromEnv(); err == nil {
-				t.Fatal("ConfigFromEnv accepted a bad platform Snapshot configuration")
+				t.Fatal("ConfigFromEnv accepted a bad platform Template configuration")
 			}
 		})
 	}
@@ -82,9 +86,9 @@ func TestConfigRegistryPushAddress(t *testing.T) {
 	}
 }
 
-func TestDefaultSnapshotForGPUCount(t *testing.T) {
-	both := Config{DefaultSnapshot: "ubuntu-24.04", DefaultGPUSnapshot: "cuda-12.8-ubuntu-24.04"}
-	cpuOnly := Config{DefaultSnapshot: "ubuntu-24.04"}
+func TestDefaultTemplateForGPUCount(t *testing.T) {
+	both := Config{DefaultTemplate: "ubuntu-24.04", DefaultGPUTemplate: "cuda-12.8-ubuntu-24.04"}
+	cpuOnly := Config{DefaultTemplate: "ubuntu-24.04"}
 	for _, tc := range []struct {
 		name string
 		cfg  Config
@@ -96,8 +100,8 @@ func TestDefaultSnapshotForGPUCount(t *testing.T) {
 		{"GPU create falls back to default", cpuOnly, 1, "ubuntu-24.04"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cfg.defaultSnapshotFor(tc.gpus); got != tc.want {
-				t.Fatalf("defaultSnapshotFor(%d) = %q, want %q", tc.gpus, got, tc.want)
+			if got := tc.cfg.defaultTemplateFor(tc.gpus); got != tc.want {
+				t.Fatalf("defaultTemplateFor(%d) = %q, want %q", tc.gpus, got, tc.want)
 			}
 		})
 	}
