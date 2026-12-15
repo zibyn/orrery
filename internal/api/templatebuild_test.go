@@ -74,12 +74,18 @@ func TestValidateBuildSecrets(t *testing.T) {
 		{"empty mapping value", one, map[string]string{"token": ""}, false},
 		{"whitespace mapping value", one, map[string]string{"token": " \t"}, false},
 		{"matching single", one, map[string]string{"token": "npm-token"}, true},
+		{"id derived from target", "FROM alpine:3.22\nRUN --mount=type=secret,target=/run/secrets/token true\n", map[string]string{"token": "npm-token"}, true},
+		{"id derived from source", "FROM alpine:3.22\nRUN --mount=type=secret,source=token true\n", map[string]string{"token": "npm-token"}, true},
+		{"mixed-case option keys and type", "FROM alpine:3.22\nRUN --mount=Type=SECRET,ID=token true\n", map[string]string{"token": "npm-token"}, true},
 		{"matching multiple", two, map[string]string{"npm": "npm-token", "pip": "pip-conf"}, true},
 		{"partial mapping", two, map[string]string{"npm": "npm-token"}, false},
 		{"unreferenced mapping", one, map[string]string{"token": "a", "extra": "b"}, false},
 		{"no references and no mapping", "FROM alpine:3.22\nRUN true\n", nil, true},
 		{"empty secret id", "FROM alpine:3.22\nRUN --mount=type=secret,id= true\n", map[string]string{"": "x"}, false},
+		{"empty secret id without mapping", "FROM alpine:3.22\nRUN --mount=type=secret,id= true\n", nil, false},
+		{"secret mount without id source or target", "FROM alpine:3.22\nRUN --mount=type=secret true\n", nil, false},
 		{"reserved base id", "FROM alpine:3.22\nRUN --mount=type=secret,id=base true\n", map[string]string{"base": "x"}, false},
+		{"reserved base id uppercase", "FROM alpine:3.22\nRUN --mount=type=secret,id=BASE true\n", map[string]string{"BASE": "x"}, false},
 		{"invalid referenced id", "FROM alpine:3.22\nRUN --mount=type=secret,id=a/b true\n", map[string]string{"a/b": "x"}, false},
 		{"invalid mapping key", one, map[string]string{"token": "a", "a/b": "b"}, false},
 		{"unreferenced base id", one, map[string]string{"token": "a", "base": "b"}, false},
@@ -152,7 +158,7 @@ func TestValidBuildName(t *testing.T) {
 			t.Errorf("validBuildName(%q) = false", name)
 		}
 	}
-	for _, name := range []string{"", "base", "a/b", "../x", "a b", "-x", strings.Repeat("x", 65)} {
+	for _, name := range []string{"", "base", "BASE", "Base", "a/b", "../x", "a b", "-x", strings.Repeat("x", 65)} {
 		if validBuildName(name) {
 			t.Errorf("validBuildName(%q) = true", name)
 		}
