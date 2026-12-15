@@ -90,7 +90,7 @@ func (c *commandRunner) selfChecked() { close(c.checked) }
 
 // afterSelfCheck orders a command that places new work after the self-check:
 // Create and Build depend on the capability state (egress_policy,
-// snapshot_build), while commands for running Sandboxes are served at once.
+// template_build), while commands for running Sandboxes are served at once.
 // The Reconciler re-sends a command lost to a dropped stream.
 func (c *commandRunner) afterSelfCheck() error {
 	select {
@@ -200,8 +200,8 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 		go c.run("exec:"+cmd.ExecId, cmd.CommandId, noGenerationFence, func() error {
 			return c.rt.cancelExec(c.ctx, sandboxID, execID)
 		})
-	case *nodev1.ControlMessage_BuildSnapshot:
-		cmd := m.BuildSnapshot
+	case *nodev1.ControlMessage_BuildTemplate:
+		cmd := m.BuildTemplate
 		if _, err := uuid.Parse(cmd.VersionId); err != nil {
 			c.result(cmd.CommandId, "invalid version id")
 			return
@@ -214,13 +214,13 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 			c.result(cmd.CommandId, "invalid exec id")
 			return
 		}
-		// SnapshotVersions have no generation; the version id keys the lock.
+		// TemplateVersions have no generation; the version id keys the lock.
 		// Buildx is canceled through the Exec id, not a Supervisor socket.
 		go c.run("build:"+cmd.VersionId, cmd.CommandId, noGenerationFence, func() error {
 			if err := c.afterSelfCheck(); err != nil {
 				return err
 			}
-			return c.rt.buildSnapshot(c.ctx, cmd)
+			return c.rt.buildTemplate(c.ctx, cmd)
 		})
 	case *nodev1.ControlMessage_OpenTunnel:
 		cmd := m.OpenTunnel

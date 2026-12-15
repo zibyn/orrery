@@ -34,13 +34,13 @@ func (a *volumeAPI) createTemplateFor(t *testing.T) store.Template {
 }
 
 // startBuildContexts posts a build whose named contexts are Volume references.
-func (a *volumeAPI) startBuildContexts(snapshotID string, contexts map[string]string) resp {
-	return a.do(http.MethodPost, "/templates/"+snapshotID+"/versions", map[string]any{
+func (a *volumeAPI) startBuildContexts(templateID string, contexts map[string]string) resp {
+	return a.do(http.MethodPost, "/templates/"+templateID+"/versions", map[string]any{
 		"build": map[string]any{"dockerfile": "FROM scratch\nRUN true\n", "contexts": contexts},
 	})
 }
 
-// buildCommand derives the BuildSnapshot the Reconciler would send for version.
+// buildCommand derives the BuildTemplate the Reconciler would send for version.
 func (a *volumeAPI) buildCommand(t *testing.T, versionID uuid.UUID) (contexts []struct {
 	Name         string
 	VolumeID     string
@@ -102,10 +102,10 @@ func TestBuildContextPinsVolumeGeneration(t *testing.T) {
 
 	contexts := a.buildCommand(t, uuid.MustParse(version.ID))
 	if len(contexts) != 1 {
-		t.Fatalf("BuildSnapshot contexts = %+v, want one", contexts)
+		t.Fatalf("BuildTemplate contexts = %+v, want one", contexts)
 	}
 	if contexts[0].Name != "ctx" || contexts[0].VolumeID != volume.ID || contexts[0].GenerationID != head.String() {
-		t.Fatalf("BuildSnapshot context = %+v, want ctx/%s/%s", contexts[0], volume.ID, head)
+		t.Fatalf("BuildTemplate context = %+v, want ctx/%s/%s", contexts[0], volume.ID, head)
 	}
 }
 

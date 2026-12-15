@@ -22,7 +22,7 @@ import (
 // Template builds (api.md §3 "build", node-protocol.md "构建", runtime.md §12,
 // the CAS model). A build is an asynchronous job on a Node: this file validates the
 // request, creates the internal kind=build Sandbox row, derives the
-// BuildSnapshot command, and applies the Agent's BuildObserved.
+// BuildTemplate command, and applies the Agent's BuildObserved.
 
 // templateBuildRequest is stored as given in template_versions.request. The
 // Reconciler sends the Dockerfile on every tick until the build ends, so it
