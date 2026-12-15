@@ -28,6 +28,19 @@ func TestSecretIDsOptionsAndLines(t *testing.T) {
 	}
 }
 
+func TestSecretIDsBuildKitSemantics(t *testing.T) {
+	text := "FROM alpine:3.22\n" +
+		"RUN --mount=type=secret,target=/run/secrets/token cat /run/secrets/token\n" +
+		"RUN --mount=type=secret,source=src-secret true\n" +
+		"RUN --mount=Type=SECRET,ID=mixed true\n" +
+		"RUN --mount=type=secret,id=chosen,source=ignored,target=/run/secrets/ignored true\n" +
+		"RUN --mount=type=secret true\n"
+	want := []string{"token", "src-secret", "mixed", "chosen", ""}
+	if got := SecretIDs(text); !reflect.DeepEqual(got, want) {
+		t.Fatalf("SecretIDs = %#v, want %#v", got, want)
+	}
+}
+
 func TestLogicalLines(t *testing.T) {
 	text := "# syntax=docker/dockerfile:1\r\n" +
 		"FROM alpine@sha256:aaaa AS base\n" +
