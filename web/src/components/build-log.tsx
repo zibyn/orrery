@@ -17,14 +17,9 @@ import { buildExecPollInterval, buildLogView } from '@/lib/templates'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 
-export type BuildLogProps = {
-  execId: string
-  mode: 'follow' | 'stored'
-}
-
 // The read-only xterm log shared by the version page: live while the build
 // runs, then the stored Output pages once it is terminal (api.md §3, §8).
-export function BuildLog({ execId, mode }: BuildLogProps) {
+export function BuildLog({ execId, mode }: { execId: string; mode: 'follow' | 'stored' }) {
   const queryClient = useQueryClient()
   const exec = useQuery({
     queryKey: ['exec', execId],

@@ -1,34 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Plus, Trash } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
 
 import { api, type Volume } from '@/api'
-import { PageHeader } from '@/components/page-header'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { Detail, LoadingRow } from '@/components/page-parts'
 import { SandboxFiles } from '@/components/sandbox-files'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Spinner } from '@/components/ui/spinner'
 import { formatBytes } from '@/lib/files'
 import { useLocale } from '@/lib/i18n'
 import { formatTimestamp } from '@/lib/tokens'
@@ -39,17 +21,7 @@ export const Route = createFileRoute('/_authed/volumes/$id')({
   component: VolumeDetailPage,
 })
 
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-sm">{children}</dd>
-    </div>
-  )
-}
-
 function VolumeDetailPage() {
-  const [confirmOpen, setConfirmOpen] = useState(false)
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { id } = Route.useParams()
   const navigate = useNavigate()
@@ -73,17 +45,10 @@ function VolumeDetailPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/volumes" />}>{m.nav_volumes()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{current?.name ?? id}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_volumes(), to: '/volumes' }]}
+            current={current?.name ?? id}
+          />
         }
         title={current?.name ?? id}
         actions={
@@ -98,50 +63,32 @@ function VolumeDetailPage() {
                 <Plus data-icon="inline-start" />
                 {m.volume_new_sandbox()}
               </Link>
-              <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                <AlertDialogTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      disabled={remove.isPending || current.held_by !== null}
-                      title={current.held_by ? m.volume_delete_held() : undefined}
-                    />
-                  }
-                >
-                  <Trash data-icon="inline-start" />
-                  {m.common_delete()}
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{m.volume_delete_confirm({ name: current.name })}</AlertDialogTitle>
-                    <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      data-testid="confirm-action"
-                      onClick={() => {
-                        setConfirmOpen(false)
-                        remove.mutate()
-                      }}
-                    >
-                      {m.common_delete()}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <ConfirmDialog
+                trigger={
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        variant="outline"
+                        disabled={remove.isPending || current.held_by !== null}
+                        title={current.held_by ? m.volume_delete_held() : undefined}
+                      />
+                    }
+                  >
+                    <Trash data-icon="inline-start" />
+                    {m.common_delete()}
+                  </AlertDialogTrigger>
+                }
+                title={m.volume_delete_confirm({ name: current.name })}
+                description={m.common_irreversible()}
+                confirmLabel={m.common_delete()}
+                onConfirm={() => remove.mutate()}
+              />
             </>
           )
         }
       />
 
-      {volume.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.common_loading()}
-        </div>
-      )}
+      {volume.isPending && <LoadingRow label={m.common_loading()} />}
 
       {current && (
         <Card>

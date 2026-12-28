@@ -3,24 +3,15 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Database, Plus, Trash } from 'lucide-react'
 import { useState } from 'react'
 
-import { api, listAll, type Volume, type VolumeMode } from '@/api'
+import { api, type Volume, type VolumeMode } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
+import { EmptyState, LoadingRow } from '@/components/page-parts'
 import { StatusBadge } from '@/components/status-badge'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -39,9 +30,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Spinner } from '@/components/ui/spinner'
 import { formatBytes } from '@/lib/files'
 import { useLocale } from '@/lib/i18n'
+import { countLabel } from '@/lib/labels'
+import { volumesQuery } from '@/lib/queries'
 import { formatTimestamp } from '@/lib/tokens'
 import { m } from '@/paraglide/messages'
 
@@ -55,11 +47,7 @@ function VolumesPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [creating, setCreating] = useState<{ name: string; mode: VolumeMode; key: string } | null>(null)
-  const [confirming, setConfirming] = useState<string | null>(null)
-  const volumes = useQuery({
-    queryKey: ['volumes'],
-    queryFn: () => listAll<Volume>('/volumes'),
-  })
+  const volumes = useQuery(volumesQuery)
   const create = useMutation({
     // One key per opened sheet: a retried submit replays instead of creating twice.
     mutationFn: ({ name, mode, key }: { name: string; mode: VolumeMode; key: string }) =>
@@ -86,13 +74,7 @@ function VolumesPage() {
       <PageHeader
         title={m.volumes_title()}
         description={m.volumes_description()}
-        meta={
-          count === undefined
-            ? undefined
-            : count === 1
-              ? m.volumes_count_one({ count })
-              : m.volumes_count_other({ count })
-        }
+        meta={countLabel(count, m.volumes_count_one, m.volumes_count_other)}
         actions={
           <Button onClick={() => setCreating({ name: '', mode: 'rw', key: crypto.randomUUID() })}>
             <Plus data-icon="inline-start" />
@@ -161,23 +143,15 @@ function VolumesPage() {
         </SheetContent>
       </Sheet>
 
-      {volumes.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.common_loading()}
-        </div>
-      )}
+      {volumes.isPending && <LoadingRow label={m.common_loading()} />}
 
       {live?.length === 0 && (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Database />
-            </EmptyMedia>
-            <EmptyTitle>{m.volumes_empty_title()}</EmptyTitle>
-            <EmptyDescription>{m.volumes_empty_description()}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState
+          className="border"
+          icon={<Database />}
+          title={m.volumes_empty_title()}
+          description={m.volumes_empty_description()}
+        />
       )}
 
       {live && live.length > 0 && (
@@ -213,46 +187,30 @@ function VolumesPage() {
               </ItemContent>
               <ItemActions>
                 <StatusBadge state={volume.state} />
-                <AlertDialog
-                  open={confirming === volume.id}
-                  onOpenChange={(next) => setConfirming(next ? volume.id : null)}
-                >
-                  {/* A disabled button shows no tooltip, so the reason sits on a wrapper. */}
-                  <span title={volume.held_by ? m.volume_delete_held() : undefined}>
-                    <AlertDialogTrigger
-                      render={
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={remove.isPending || volume.held_by !== null}
-                          aria-description={volume.held_by ? m.volume_delete_held() : undefined}
-                        />
-                      }
-                    >
-                      <Trash data-icon="inline-start" />
-                      {m.common_delete()}
-                    </AlertDialogTrigger>
-                  </span>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{m.volume_delete_confirm({ name: volume.name })}</AlertDialogTitle>
-                      <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        data-testid="confirm-action"
-                        onClick={() => {
-                          setConfirming(null)
-                          remove.mutate(volume.id)
-                        }}
+                <ConfirmDialog
+                  trigger={
+                    /* A disabled button shows no tooltip, so the reason sits on a wrapper. */
+                    <span title={volume.held_by ? m.volume_delete_held() : undefined}>
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={remove.isPending || volume.held_by !== null}
+                            aria-description={volume.held_by ? m.volume_delete_held() : undefined}
+                          />
+                        }
                       >
+                        <Trash data-icon="inline-start" />
                         {m.common_delete()}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                      </AlertDialogTrigger>
+                    </span>
+                  }
+                  title={m.volume_delete_confirm({ name: volume.name })}
+                  description={m.common_irreversible()}
+                  confirmLabel={m.common_delete()}
+                  onConfirm={() => remove.mutate(volume.id)}
+                />
               </ItemActions>
             </Item>
           ))}

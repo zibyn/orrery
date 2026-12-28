@@ -6,20 +6,12 @@ import { useState } from 'react'
 import { z } from 'zod'
 
 import { api, listAll, type CreatedToken, type Token } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ListPager, pageSearch, paginate, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
+import { LoadingRow } from '@/components/page-parts'
 import { TokenReveal } from '@/components/token-reveal'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,7 +35,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Spinner } from '@/components/ui/spinner'
 import { useLocale } from '@/lib/i18n'
 import { scopeLabel } from '@/lib/labels'
 import { expiresAtFromInput, formatTimestamp, scopeOptions } from '@/lib/tokens'
@@ -74,8 +65,6 @@ function AccountPage() {
   const [created, setCreated] = useState<CreatedToken | null>(null)
   const [tokenOpen, setTokenOpen] = useState(false)
   const [tokenError, setTokenError] = useState('')
-  // The token or session whose revoke is being confirmed.
-  const [confirming, setConfirming] = useState<string | null>(null)
 
   const tokens = useQuery({
     queryKey: ['tokens'],
@@ -260,12 +249,7 @@ function AccountPage() {
         </SheetContent>
       </Sheet>
 
-      {tokens.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.common_loading()}
-        </div>
-      )}
+      {tokens.isPending && <LoadingRow label={m.common_loading()} />}
 
       {tokens.data && (
         <section className="flex flex-col gap-3">
@@ -295,32 +279,19 @@ function AccountPage() {
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <AlertDialog open={confirming === token.id} onOpenChange={(next) => setConfirming(next ? token.id : null)}>
-                      <AlertDialogTrigger
-                        render={<Button variant="ghost" size="sm" disabled={revokeToken.isPending} />}
-                      >
-                        {m.account_revoke()}
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>{m.token_revoke_title({ name: token.name })}</AlertDialogTitle>
-                          <AlertDialogDescription>{m.token_revoke_description()}</AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                          <AlertDialogAction
-                            variant="destructive"
-                            data-testid="confirm-action"
-                            onClick={() => {
-                              setConfirming(null)
-                              revokeToken.mutate(token.id)
-                            }}
-                          >
-                            {m.account_revoke()}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                    <ConfirmDialog
+                      trigger={
+                        <AlertDialogTrigger
+                          render={<Button variant="ghost" size="sm" disabled={revokeToken.isPending} />}
+                        >
+                          {m.account_revoke()}
+                        </AlertDialogTrigger>
+                      }
+                      title={m.token_revoke_title({ name: token.name })}
+                      description={m.token_revoke_description()}
+                      confirmLabel={m.account_revoke()}
+                      onConfirm={() => revokeToken.mutate(token.id)}
+                    />
                   </ItemActions>
                 </Item>
               ))}
@@ -363,36 +334,23 @@ function AccountPage() {
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <AlertDialog open={confirming === session.id} onOpenChange={(next) => setConfirming(next ? session.id : null)}>
-                      <AlertDialogTrigger
-                        render={<Button variant="ghost" size="sm" disabled={revokeToken.isPending} />}
-                      >
-                        {m.account_sign_out_session()}
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>{m.session_revoke_title()}</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            {isCurrent
-                              ? m.session_revoke_current_description()
-                              : m.session_revoke_description()}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                          <AlertDialogAction
-                            variant="destructive"
-                            data-testid="confirm-action"
-                            onClick={() => {
-                              setConfirming(null)
-                              revokeToken.mutate(session.id)
-                            }}
-                          >
-                            {m.account_sign_out_session()}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                    <ConfirmDialog
+                      trigger={
+                        <AlertDialogTrigger
+                          render={<Button variant="ghost" size="sm" disabled={revokeToken.isPending} />}
+                        >
+                          {m.account_sign_out_session()}
+                        </AlertDialogTrigger>
+                      }
+                      title={m.session_revoke_title()}
+                      description={
+                        isCurrent
+                          ? m.session_revoke_current_description()
+                          : m.session_revoke_description()
+                      }
+                      confirmLabel={m.account_sign_out_session()}
+                      onConfirm={() => revokeToken.mutate(session.id)}
+                    />
                   </ItemActions>
                 </Item>
               )

@@ -180,3 +180,12 @@ export function idleStopLabel(seconds: number): string {
   if (seconds % 60 === 0) return m.sandbox_idle_minutes({ minutes: seconds / 60 })
   return m.sandbox_idle_seconds({ seconds })
 }
+
+export function countLabel(
+  count: number | undefined,
+  one: (inputs: { count: number }) => string,
+  other: (inputs: { count: number }) => string,
+): string | undefined {
+  if (count === undefined) return undefined
+  return count === 1 ? one({ count }) : other({ count })
+}

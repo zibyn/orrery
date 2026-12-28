@@ -4,27 +4,12 @@ import { KeyRound, Pencil, Plus, Trash } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
 import { api, listAll, type Secret } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { EmptyState, LoadingRow } from '@/components/page-parts'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -44,7 +29,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Spinner } from '@/components/ui/spinner'
 import { useLocale } from '@/lib/i18n'
 import { secretNameError } from '@/lib/secrets'
 import { formatTimestamp } from '@/lib/tokens'
@@ -64,8 +48,6 @@ function SecretsPage() {
   const [open, setOpen] = useState(false)
   // Set when the drawer replaces an existing Secret: the name is fixed.
   const [replacing, setReplacing] = useState(false)
-  // The row whose delete is being confirmed.
-  const [confirming, setConfirming] = useState<string | null>(null)
 
   const secrets = useQuery({
     queryKey: ['secrets'],
@@ -181,23 +163,15 @@ function SecretsPage() {
         </SheetContent>
       </Sheet>
 
-      {secrets.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.secrets_loading()}
-        </div>
-      )}
+      {secrets.isPending && <LoadingRow label={m.secrets_loading()} />}
 
       {secrets.data?.length === 0 && (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <KeyRound />
-            </EmptyMedia>
-            <EmptyTitle>{m.secrets_empty_title()}</EmptyTitle>
-            <EmptyDescription>{m.secrets_empty_description()}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState
+          className="border"
+          icon={<KeyRound />}
+          title={m.secrets_empty_title()}
+          description={m.secrets_empty_description()}
+        />
       )}
 
       {secrets.data && secrets.data.length > 0 && (
@@ -218,33 +192,20 @@ function SecretsPage() {
                   <Pencil data-icon="inline-start" />
                   {m.secrets_replace()}
                 </Button>
-                <AlertDialog open={confirming === secret.name} onOpenChange={(next) => setConfirming(next ? secret.name : null)}>
-                  <AlertDialogTrigger
-                    render={<Button variant="ghost" size="sm" disabled={remove.isPending} />}
-                  >
-                    <Trash data-icon="inline-start" />
-                    {m.common_delete()}
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{m.secret_delete_title({ name: secret.name })}</AlertDialogTitle>
-                      <AlertDialogDescription>{m.secret_delete_description()}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        data-testid="confirm-action"
-                        onClick={() => {
-                          setConfirming(null)
-                          remove.mutate(secret.name)
-                        }}
-                      >
-                        {m.common_delete()}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <ConfirmDialog
+                  trigger={
+                    <AlertDialogTrigger
+                      render={<Button variant="ghost" size="sm" disabled={remove.isPending} />}
+                    >
+                      <Trash data-icon="inline-start" />
+                      {m.common_delete()}
+                    </AlertDialogTrigger>
+                  }
+                  title={m.secret_delete_title({ name: secret.name })}
+                  description={m.secret_delete_description()}
+                  confirmLabel={m.common_delete()}
+                  onConfirm={() => remove.mutate(secret.name)}
+                />
               </ItemActions>
             </Item>
           ))}

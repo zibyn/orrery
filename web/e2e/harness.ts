@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 
 import { expect, type Page } from '@playwright/test'
 
-import { isAllowedConsoleUrl } from '../src/lib/request-scope'
+import { isAllowedConsoleUrl } from './request-scope'
 
 // scripts/e2e.sh creates this machine admin with orrery-server user-token.
 export const ADMIN = { username: 'admin' }

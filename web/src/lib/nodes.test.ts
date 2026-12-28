@@ -11,7 +11,6 @@ function node(overrides: Partial<Node>): Node {
     status: 'ready',
     status_reason: null,
     paused: false,
-    lost_at: null,
     agent_version: null,
     proto_major: 1,
     proto_minor: 0,

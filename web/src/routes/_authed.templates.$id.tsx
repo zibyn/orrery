@@ -1,37 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Ban, Box, Copy, Layers, Pin, Plus, ScrollText, Trash } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { api, listAll, type Template, type TemplateVersion } from '@/api'
 import { BuildLog } from '@/components/build-log'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
-import { PageHeader } from '@/components/page-header'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { EmptyState, LoadingRow } from '@/components/page-parts'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Spinner } from '@/components/ui/spinner'
 import {
   Table,
   TableBody,
@@ -42,6 +24,7 @@ import {
 } from '@/components/ui/table'
 import { useLocale } from '@/lib/i18n'
 import { causeLabel, sourceLabel, stateLabel } from '@/lib/labels'
+import { templateQuery, templateVersionQuery } from '@/lib/queries'
 import {
   buildLogMode,
   isTemplateVersionTerminal,
@@ -65,7 +48,6 @@ export const Route = createFileRoute('/_authed/templates/$id')({
 })
 
 function TemplateDetailPage() {
-  const [confirmOpen, setConfirmOpen] = useState(false)
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { id } = Route.useParams()
   const { user } = Route.useRouteContext()
@@ -81,8 +63,7 @@ function TemplateDetailPage() {
   const listed = versions.data?.find((item) => item.id === selectedId)
   // A ?version= the list does not hold (it may have been created since) is read on its own.
   const unlisted = useQuery({
-    queryKey: ['template-version', id, selectedId],
-    queryFn: () => api<TemplateVersion>('GET', `/templates/${id}/versions/${selectedId}`),
+    ...templateVersionQuery(id, selectedId),
     enabled: selectedId !== undefined && versions.isSuccess && !listed,
     retry: false,
     refetchInterval: (query) => templateVersionsPollInterval(query.state.data && [query.state.data]),
@@ -92,8 +73,7 @@ function TemplateDetailPage() {
     (version) => !isTemplateVersionTerminal(version.state),
   )
   const template = useQuery({
-    queryKey: ['template', id],
-    queryFn: () => api<Template>('GET', `/templates/${id}`),
+    ...templateQuery(id),
     // The current pointer moves when a build becomes ready.
     refetchInterval: building ? 2000 : false,
   })
@@ -136,17 +116,10 @@ function TemplateDetailPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/templates" />}>{m.nav_templates()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{current?.name ?? id}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_templates(), to: '/templates' }]}
+            current={current?.name ?? id}
+          />
         }
         title={current?.name ?? id}
         meta={
@@ -195,41 +168,26 @@ function TemplateDetailPage() {
                     <Plus data-icon="inline-start" />
                     {m.template_new_version()}
                   </Link>
-                  <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                    <AlertDialogTrigger
-                      render={
-                        <Button
-                          variant="outline"
-                          disabled={remove.isPending}
-                          data-testid="template-delete"
-                        />
-                      }
-                    >
-                      <Trash data-icon="inline-start" />
-                      {remove.isPending ? m.template_deleting() : m.common_delete()}
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>
-                          {m.template_delete_confirm({ name: current.name })}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                        <AlertDialogAction
-                          variant="destructive"
-                          data-testid="confirm-action"
-                          onClick={() => {
-                            setConfirmOpen(false)
-                            remove.mutate()
-                          }}
-                        >
-                          {m.common_delete()}
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
+                  <ConfirmDialog
+                    trigger={
+                      <AlertDialogTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            disabled={remove.isPending}
+                            data-testid="template-delete"
+                          />
+                        }
+                      >
+                        <Trash data-icon="inline-start" />
+                        {remove.isPending ? m.template_deleting() : m.common_delete()}
+                      </AlertDialogTrigger>
+                    }
+                    title={m.template_delete_confirm({ name: current.name })}
+                    description={m.common_irreversible()}
+                    confirmLabel={m.common_delete()}
+                    onConfirm={() => remove.mutate()}
+                  />
                 </>
               )}
             </>
@@ -243,12 +201,7 @@ function TemplateDetailPage() {
         </p>
       )}
 
-      {template.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.template_loading()}
-        </div>
-      )}
+      {template.isPending && <LoadingRow label={m.template_loading()} />}
 
       <Card>
         <CardHeader>
@@ -257,21 +210,14 @@ function TemplateDetailPage() {
         </CardHeader>
         <CardContent className="px-0 pb-0">
           {versions.isPending && (
-            <div className="flex items-center gap-2 px-5 pb-4 text-sm text-muted-foreground">
-              <Spinner />
-              {m.template_versions_loading()}
-            </div>
+            <LoadingRow label={m.template_versions_loading()} className="px-5 pb-4" />
           )}
           {versions.data?.length === 0 && (
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Layers />
-                </EmptyMedia>
-                <EmptyTitle>{m.template_versions_empty_title()}</EmptyTitle>
-                <EmptyDescription>{m.template_versions_empty_description()}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <EmptyState
+              icon={<Layers />}
+              title={m.template_versions_empty_title()}
+              description={m.template_versions_empty_description()}
+            />
           )}
           {versions.data && versions.data.length > 0 && (
             <Table>
@@ -399,7 +345,6 @@ function VersionActions({
   disabled: boolean
   onAction: (verb: VersionAction) => void
 }) {
-  const [confirmOpen, setConfirmOpen] = useState(false)
   return (
     <div className="flex justify-end gap-2">
       {newFrom && (
@@ -439,42 +384,27 @@ function VersionActions({
         </Button>
       )}
       {actions.delete && (
-        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-          <AlertDialogTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={disabled}
-                data-testid={`version-delete-${versionId}`}
-              />
-            }
-          >
-            <Trash data-icon="inline-start" />
-            {m.common_delete()}
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {m.template_version_delete_confirm({ id: versionId.slice(0, 8) })}
-              </AlertDialogTitle>
-              <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                data-testid="confirm-action"
-                onClick={() => {
-                  setConfirmOpen(false)
-                  onAction('delete')
-                }}
-              >
-                {m.common_delete()}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          trigger={
+            <AlertDialogTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  data-testid={`version-delete-${versionId}`}
+                />
+              }
+            >
+              <Trash data-icon="inline-start" />
+              {m.common_delete()}
+            </AlertDialogTrigger>
+          }
+          title={m.template_version_delete_confirm({ id: versionId.slice(0, 8) })}
+          description={m.common_irreversible()}
+          confirmLabel={m.common_delete()}
+          onConfirm={() => onAction('delete')}
+        />
       )}
     </div>
   )

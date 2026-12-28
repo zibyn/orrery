@@ -1,35 +1,19 @@
 import { useForm } from '@tanstack/react-form'
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Plus, X } from 'lucide-react'
 import { useState } from 'react'
 
-import {
-  api,
-  type CapacityNode,
-  type CreateSandboxRequest,
-  listAll,
-  type ListResponse,
-  type Sandbox,
-  type Template,
-  type Volume,
-} from '@/api'
-import { PageHeader } from '@/components/page-header'
+import { api, type CreateSandboxRequest, type Sandbox } from '@/api'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
 import { notifyError } from '@/lib/notify'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useLocale } from '@/lib/i18n'
+import { capacityQuery, templatesQuery, volumesQuery } from '@/lib/queries'
 import { buildCreateSandboxBody, createSandboxSchema, volumeMountProblem } from '@/lib/sandbox-form'
 import { resolveDefaultTemplate } from '@/lib/templates'
 import { m } from '@/paraglide/messages'
@@ -49,18 +33,9 @@ function NewSandboxPage() {
   const prefill = Route.useSearch()
   const [error, setError] = useState<string>()
 
-  const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: () => listAll<Template>('/templates'),
-  })
-  const capacity = useQuery({
-    queryKey: ['capacity'],
-    queryFn: () => api<ListResponse<CapacityNode>>('GET', '/capacity'),
-  })
-  const volumes = useQuery({
-    queryKey: ['volumes'],
-    queryFn: () => listAll<Volume>('/volumes'),
-  })
+  const templates = useQuery(templatesQuery)
+  const capacity = useQuery(capacityQuery)
+  const volumes = useQuery(volumesQuery)
 
   const gpuModels = Array.from(
     new Set(
@@ -107,17 +82,10 @@ function NewSandboxPage() {
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes" />}>{m.nav_sandboxes()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.new_title()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_sandboxes(), to: '/sandboxes' }]}
+            current={m.new_title()}
+          />
         }
         title={m.new_title()}
         description={m.new_description()}

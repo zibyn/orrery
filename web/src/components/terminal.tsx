@@ -6,14 +6,6 @@ import { cn } from '@/lib/utils'
 
 import '@xterm/xterm/css/xterm.css'
 
-export type TerminalViewProps = {
-  readOnly?: boolean
-  className?: string
-  onReady?: (terminal: Terminal) => void
-  onData?: (data: string) => void
-  onResize?: (rows: number, cols: number) => void
-}
-
 // One xterm renderer shared by the interactive terminal and the read-only Exec
 // log (api.md §8). Log scrollback is capped; the full log is read with the CLI.
 export function TerminalView({
@@ -22,7 +14,13 @@ export function TerminalView({
   onReady,
   onData,
   onResize,
-}: TerminalViewProps) {
+}: {
+  readOnly?: boolean
+  className?: string
+  onReady?: (terminal: Terminal) => void
+  onData?: (data: string) => void
+  onResize?: (rows: number, cols: number) => void
+}) {
   const hostRef = useRef<HTMLDivElement>(null)
   const handlers = useRef({ onReady, onData, onResize })
   handlers.current = { onReady, onData, onResize }

@@ -10,23 +10,14 @@ import {
   type ExecResult,
   type ExecResultFrame,
   listAll,
-  type Sandbox,
 } from '@/api'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
-import { PageHeader } from '@/components/page-header'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { EmptyState, LoadingRow } from '@/components/page-parts'
 import { StatusBadge } from '@/components/status-badge'
 import { TerminalView } from '@/components/terminal'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import {
   Item,
   ItemActions,
@@ -35,11 +26,11 @@ import {
   ItemGroup,
   ItemTitle,
 } from '@/components/ui/item'
-import { Spinner } from '@/components/ui/spinner'
 import { execListPollInterval, followExecOutput, formatExecResult } from '@/lib/exec-stream'
 import { useLocale } from '@/lib/i18n'
 import { reasonAction, reasonLabel, stageLabel, stateLabel } from '@/lib/labels'
 import { notifyError } from '@/lib/notify'
+import { sandboxQuery } from '@/lib/queries'
 import { formatLocalDateTime } from '@/lib/tokens'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
@@ -59,10 +50,7 @@ function ExecsPage() {
   const queryClient = useQueryClient()
 
   // Shares the detail page's cache, so the breadcrumb shows the name.
-  const sandbox = useQuery({
-    queryKey: ['sandbox', id],
-    queryFn: () => api<Sandbox>('GET', `/sandboxes/${id}`),
-  })
+  const sandbox = useQuery(sandboxQuery(id))
   const execs = useQuery({
     queryKey: ['execs', id],
     queryFn: () => listAll<Exec>(`/sandboxes/${id}/execs`),
@@ -82,23 +70,13 @@ function ExecsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes" />}>{m.nav_sandboxes()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes/$id" params={{ id }} />}>
-                  {sandbox.data?.name ?? id}
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.execs_title()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[
+              { label: m.nav_sandboxes(), to: '/sandboxes' },
+              { label: sandbox.data?.name ?? id, to: '/sandboxes/$id', params: { id } },
+            ]}
+            current={m.execs_title()}
+          />
         }
         title={m.execs_title()}
         actions={
@@ -113,23 +91,15 @@ function ExecsPage() {
         }
       />
 
-      {execs.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.execs_loading()}
-        </div>
-      )}
+      {execs.isPending && <LoadingRow label={m.execs_loading()} />}
 
       {execs.data?.length === 0 && (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Terminal />
-            </EmptyMedia>
-            <EmptyTitle>{m.execs_empty_title()}</EmptyTitle>
-            <EmptyDescription>{m.execs_empty_description()}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState
+          className="border"
+          icon={<Terminal />}
+          title={m.execs_empty_title()}
+          description={m.execs_empty_description()}
+        />
       )}
 
       {execs.data && execs.data.length > 0 && (
@@ -217,15 +187,12 @@ function ExecsPage() {
             )}
 
             {!selected && !selectedId && (
-              <Empty className="h-full border">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <Terminal />
-                  </EmptyMedia>
-                  <EmptyTitle>{m.execs_no_selected_title()}</EmptyTitle>
-                  <EmptyDescription>{m.execs_no_selected_description()}</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              <EmptyState
+                className="h-full border"
+                icon={<Terminal />}
+                title={m.execs_no_selected_title()}
+                description={m.execs_no_selected_description()}
+              />
             )}
           </div>
         </div>

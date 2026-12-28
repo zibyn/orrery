@@ -1,12 +1,68 @@
+import { Link } from '@tanstack/react-router'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 
-import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from '@/components/ui/breadcrumb'
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 
 // The console shell's sticky top bar, where each page puts its header.
 export const PageHeaderSlotContext = React.createContext<HTMLElement | null>(null)
+
+type TrailItem =
+  | { label: React.ReactNode }
+  | { label: React.ReactNode; to: '/sandboxes' | '/templates' | '/volumes' | '/admin/nodes' }
+  | { label: React.ReactNode; to: '/sandboxes/$id' | '/templates/$id'; params: { id: string } }
+
+// A page's trail above its title: its ancestors (linked or plain group labels)
+// followed by the current page.
+export function PageBreadcrumb({
+  trail = [],
+  current,
+}: {
+  trail?: TrailItem[]
+  current: React.ReactNode
+}) {
+  return (
+    <Breadcrumb aria-label={m.common_breadcrumb()}>
+      <BreadcrumbList>
+        {trail.map((item, index) => (
+          <React.Fragment key={index}>
+            {index > 0 && <BreadcrumbSeparator />}
+            <BreadcrumbItem>
+              {'to' in item ? (
+                <BreadcrumbLink
+                  render={
+                    'params' in item ? (
+                      <Link to={item.to} params={item.params} />
+                    ) : (
+                      <Link to={item.to} />
+                    )
+                  }
+                >
+                  {item.label}
+                </BreadcrumbLink>
+              ) : (
+                item.label
+              )}
+            </BreadcrumbItem>
+          </React.Fragment>
+        ))}
+        {trail.length > 0 && <BreadcrumbSeparator />}
+        <BreadcrumbItem>
+          <BreadcrumbPage>{current}</BreadcrumbPage>
+        </BreadcrumbItem>
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
 
 // One heading block per page: breadcrumb, title, description, inline meta and
 // right-aligned actions. Inside the console shell it renders into the top bar

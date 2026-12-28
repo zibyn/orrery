@@ -5,20 +5,13 @@ import { useState, type ChangeEvent } from 'react'
 
 import { api, type AuditRecord, type ListResponse } from '@/api'
 import { ListPager, PAGE_SIZE } from '@/components/list-pager'
-import { PageHeader } from '@/components/page-header'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { LoadingRow } from '@/components/page-parts'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
-import { Spinner } from '@/components/ui/spinner'
 import { auditPath, toRfc3339, type AuditFilters } from '@/lib/audit'
 import { useLocale } from '@/lib/i18n'
 import { formatLocalDateTime } from '@/lib/tokens'
@@ -56,15 +49,10 @@ function AuditPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>{m.nav_group_admin()}</BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.audit_title()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_group_admin() }]}
+            current={m.audit_title()}
+          />
         }
         title={m.audit_title()}
         description={m.audit_description()}
@@ -125,12 +113,7 @@ function AuditPage() {
         </CardContent>
       </Card>
 
-      {records.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.audit_loading()}
-        </div>
-      )}
+      {records.isPending && <LoadingRow label={m.audit_loading()} />}
       {records.data?.items.length === 0 && (
         <p className="text-sm text-muted-foreground">{m.audit_empty()}</p>
       )}

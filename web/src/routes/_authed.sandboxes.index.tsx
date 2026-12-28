@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { listAll, type Sandbox, type User } from '@/api'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
 import { PageHeader } from '@/components/page-header'
+import { EmptyState, LoadingRow } from '@/components/page-parts'
 import { StatusBadge } from '@/components/status-badge'
 import { buttonVariants } from '@/components/ui/button'
 import {
@@ -16,7 +17,6 @@ import {
   ComboboxItem,
   ComboboxList,
 } from '@/components/ui/combobox'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldLabel } from '@/components/ui/field'
 import {
   Item,
@@ -27,8 +27,8 @@ import {
   ItemMedia,
   ItemTitle,
 } from '@/components/ui/item'
-import { Spinner } from '@/components/ui/spinner'
 import { useLocale } from '@/lib/i18n'
+import { countLabel } from '@/lib/labels'
 import { sandboxListPollInterval } from '@/lib/sandbox'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
@@ -71,13 +71,7 @@ function SandboxesPage() {
       <PageHeader
         title={m.sandboxes_title()}
         description={m.sandboxes_description()}
-        meta={
-          count === undefined
-            ? undefined
-            : count === 1
-              ? m.sandboxes_count_one({ count })
-              : m.sandboxes_count_other({ count })
-        }
+        meta={countLabel(count, m.sandboxes_count_one, m.sandboxes_count_other)}
         actions={
           <>
             {user.is_admin && (
@@ -133,23 +127,15 @@ function SandboxesPage() {
         }
       />
 
-      {sandboxes.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.sandboxes_loading()}
-        </div>
-      )}
+      {sandboxes.isPending && <LoadingRow label={m.sandboxes_loading()} />}
 
       {sandboxes.data?.length === 0 && (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Box />
-            </EmptyMedia>
-            <EmptyTitle>{m.sandboxes_empty_title()}</EmptyTitle>
-            <EmptyDescription>{m.sandboxes_empty_description()}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState
+          className="border"
+          icon={<Box />}
+          title={m.sandboxes_empty_title()}
+          description={m.sandboxes_empty_description()}
+        />
       )}
 
       {sandboxes.data && sandboxes.data.length > 0 && (

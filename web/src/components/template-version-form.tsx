@@ -3,8 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Upload } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
-import { api, listAll, type ListResponse, type Secret, type Template } from '@/api'
+import { api, type ListResponse, type Secret } from '@/api'
 import { notifyError } from '@/lib/notify'
+import { templatesQuery } from '@/lib/queries'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import {
@@ -45,10 +46,7 @@ export function TemplateVersionForm({
   const [error, setError] = useState<string>()
   // Secret id to its message, so an unchosen row shows its error in place.
   const [secretErrors, setSecretErrors] = useState<Record<string, string>>({})
-  const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: () => listAll<Template>('/templates'),
-  })
+  const templates = useQuery(templatesQuery)
   const secrets = useQuery({
     queryKey: ['secrets'],
     queryFn: () => api<ListResponse<Secret>>('GET', '/secrets'),
