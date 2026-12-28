@@ -81,7 +81,10 @@ func TestConfigRegistryPushAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RegistryCredentialDoc == nil || !cfg.RegistryCredentialDoc.Has("host.docker.internal:15000") {
+	if cfg.RegistryCredentialDoc == nil {
+		t.Fatal("the credential is missing")
+	}
+	if _, ok := cfg.RegistryCredentialDoc.Get("host.docker.internal:15000"); !ok {
 		t.Fatal("the credential does not resolve the push address")
 	}
 }

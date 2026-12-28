@@ -21,7 +21,6 @@ const (
 type SandboxKind string
 
 const (
-	SandboxKindUser  SandboxKind = "user"
 	SandboxKindBuild SandboxKind = "build"
 )
 

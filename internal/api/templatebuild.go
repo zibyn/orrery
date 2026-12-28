@@ -277,11 +277,6 @@ func (s *Server) createBuild(w http.ResponseWriter, r *http.Request, p *principa
 		writeProblem(w, "unavailable", "Secret storage is not configured: set encryption_keys in the deployment configuration")
 		return
 	}
-	if s.cfg.BuildCPU <= 0 || s.cfg.BuildMemory <= 0 || s.cfg.BuildTimeout <= 0 {
-		writeProblem(w, "internal", "the build limits are not configured")
-		return
-	}
-
 	versionID, err := uuid.NewV7()
 	if err != nil {
 		s.internal(w, "generate TemplateVersion id", err)

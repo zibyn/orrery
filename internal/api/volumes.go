@@ -31,12 +31,6 @@ const (
 	VolumeModeReadOnly  = "ro"
 )
 
-// validVolumeMode accepts the modes a Volume may be created with; empty
-// means the default, read-write.
-func validVolumeMode(mode string) bool {
-	return mode == "" || mode == VolumeModeReadWrite || mode == VolumeModeReadOnly
-}
-
 type volumeDTO struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
@@ -94,7 +88,7 @@ func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request, p *p
 		writeProblem(w, "invalid_request", "name must be non-empty, trimmed, and at most 255 characters")
 		return
 	}
-	if !validVolumeMode(req.Mode) {
+	if req.Mode != "" && req.Mode != VolumeModeReadWrite && req.Mode != VolumeModeReadOnly {
 		writeProblem(w, "invalid_request", `mode must be "rw" or "ro"`)
 		return
 	}

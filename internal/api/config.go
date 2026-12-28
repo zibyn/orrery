@@ -348,11 +348,7 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	if v == "" {
 		return fallback, nil
 	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration", key)
-	}
-	return d, nil
+	return positiveDuration(key, v)
 }
 
 // envRetention reads a duration where 0 means "keep forever" (defaults.md,
@@ -363,11 +359,7 @@ func envRetention(key string, fallback time.Duration) (time.Duration, error) {
 	if v == "" {
 		return fallback, nil
 	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 || (d > 0 && d < time.Second) {
-		return 0, fmt.Errorf("%s must be 0 or a duration of at least 1s", key)
-	}
-	return d, nil
+	return retention(key, v)
 }
 
 func envOr(key, fallback string) string {

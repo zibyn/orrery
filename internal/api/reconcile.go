@@ -538,33 +538,6 @@ func (r *reconciler) idle(ctx context.Context) {
 	}
 }
 
-func (r *reconciler) fail(ctx context.Context, sb store.Sandbox, cause string) {
-	tx, err := r.s.pool.Begin(ctx)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
-	q := r.s.q.WithTx(tx)
-	rows, err := q.MarkSandboxFailed(ctx, store.MarkSandboxFailedParams{
-		ID: sb.ID, Generation: sb.Generation, Cause: &cause,
-	})
-	if err != nil {
-		r.s.log.Warn("reconcile: mark failed", "sandbox_id", sb.ID, "error", err)
-		return
-	}
-	if rows > 0 {
-		if err := releaseRuntime(ctx, q, sb.ID); err != nil {
-			r.s.log.Warn("reconcile: release runtime", "sandbox_id", sb.ID, "error", err)
-			return
-		}
-		r.s.usage.forget(sb.ID)
-	}
-	r.endAdmission(ctx, q, sb.ID, "canceled")
-	if err := tx.Commit(ctx); err != nil {
-		r.s.log.Warn("reconcile: commit failure", "sandbox_id", sb.ID, "error", err)
-	}
-}
-
 func (r *reconciler) send(ctx context.Context, nodeID *uuid.UUID, commandID string, msg *nodev1.ControlMessage) {
 	if nodeID == nil {
 		return

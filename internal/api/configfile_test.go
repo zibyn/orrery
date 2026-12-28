@@ -275,7 +275,10 @@ platform_templates:
 	if cfg.RegistryAddr != "cp.example.com:9443" || cfg.RegistryPushAddr != "cp.example.com:9443" {
 		t.Fatalf("registry = %q, %q", cfg.RegistryAddr, cfg.RegistryPushAddr)
 	}
-	if cfg.RegistryCredentialDoc == nil || !cfg.RegistryCredentialDoc.Has("cp.example.com:9443") {
+	if cfg.RegistryCredentialDoc == nil {
+		t.Fatal("registry credential is missing")
+	}
+	if _, ok := cfg.RegistryCredentialDoc.Get("cp.example.com:9443"); !ok {
 		t.Fatal("registry credential does not resolve the registry address")
 	}
 	if len(cfg.PlatformTemplates) != 2 || cfg.DefaultTemplate != "ubuntu-24.04" || cfg.DefaultGPUTemplate != "cuda-12.8-ubuntu-24.04" {

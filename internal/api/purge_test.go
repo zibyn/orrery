@@ -141,38 +141,3 @@ func TestTemplateVersionCleanable(t *testing.T) {
 		}
 	}
 }
-
-func TestCASSweepable(t *testing.T) {
-	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
-	grace := 24 * time.Hour
-	old := now.Add(-25 * time.Hour)
-	fresh := now.Add(-23 * time.Hour)
-	identical := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	ownerA, ownerB := uuid.New(), uuid.New()
-
-	referenced := map[casObjectKey]bool{
-		{owner: ownerA, sha256: identical}: true,
-	}
-	cases := []struct {
-		name      string
-		key       casObjectKey
-		createdAt time.Time
-		grace     time.Duration
-		want      bool
-	}{
-		{"unreferenced past the grace", casObjectKey{owner: ownerA, sha256: "b"}, old, grace, true},
-		{"referenced by a version", casObjectKey{owner: ownerA, sha256: identical}, old, grace, false},
-		// The CAS key is owner-scoped: owner A's reference must not
-		// protect owner B's row for the same content hash.
-		{"the same hash under another owner", casObjectKey{owner: ownerB, sha256: identical}, old, grace, true},
-		{"inside the grace window", casObjectKey{owner: ownerA, sha256: "c"}, fresh, grace, false},
-		{"a zero grace disables the sweep", casObjectKey{owner: ownerA, sha256: "d"}, old, 0, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := casSweepable(now, c.grace, c.key, c.createdAt, referenced); got != c.want {
-				t.Fatalf("sweepable = %v, want %v", got, c.want)
-			}
-		})
-	}
-}

@@ -133,9 +133,6 @@ func LoadConfig(logger *slog.Logger) (Config, error) {
 	if path == "" {
 		return ConfigFromEnv()
 	}
-	if logger == nil {
-		logger = slog.Default()
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config file: %w", err)
@@ -181,22 +178,44 @@ func (o envOverride) note(key, env string) {
 	}
 }
 
+func (o envOverride) str(key, env string, dst *string) {
+	if v, ok := o.get(key, env); ok {
+		*dst = v
+	}
+}
+
+func setInt[T ~int | ~int32 | ~int64](o envOverride, key, env string, bits int, dst *T) error {
+	v, ok := o.get(key, env)
+	if !ok {
+		return nil
+	}
+	n, err := strconv.ParseInt(v, 10, bits)
+	if err != nil {
+		return fmt.Errorf("%s must be an integer", env)
+	}
+	*dst = T(n)
+	return nil
+}
+
+func (o envOverride) setFloat(key, env string, dst *float64) error {
+	v, ok := o.get(key, env)
+	if !ok {
+		return nil
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return fmt.Errorf("%s must be a number", env)
+	}
+	*dst = n
+	return nil
+}
+
 func (o envOverride) apply(f *fileConfig) error {
-	if v, ok := o.get("access.url", "ORRERY_ACCESS_URL"); ok {
-		f.Access.URL = v
-	}
-	if v, ok := o.get("access.apps_domain", "ORRERY_APPS_DOMAIN"); ok {
-		f.Access.AppsDomain = v
-	}
-	if v, ok := o.get("access.ticket_key", "ORRERY_PORT_TICKET_KEY"); ok {
-		f.Access.TicketKey = v
-	}
-	if v, ok := o.get("database.url", "ORRERY_DATABASE_URL"); ok {
-		f.Database.URL = v
-	}
-	if v, ok := o.get("database.host", "ORRERY_DATABASE_HOST"); ok {
-		f.Database.Host = v
-	}
+	o.str("access.url", "ORRERY_ACCESS_URL", &f.Access.URL)
+	o.str("access.apps_domain", "ORRERY_APPS_DOMAIN", &f.Access.AppsDomain)
+	o.str("access.ticket_key", "ORRERY_PORT_TICKET_KEY", &f.Access.TicketKey)
+	o.str("database.url", "ORRERY_DATABASE_URL", &f.Database.URL)
+	o.str("database.host", "ORRERY_DATABASE_HOST", &f.Database.Host)
 	if v, ok := o.get("database.port", "ORRERY_DATABASE_PORT"); ok {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -204,140 +223,60 @@ func (o envOverride) apply(f *fileConfig) error {
 		}
 		f.Database.Port = &n
 	}
-	if v, ok := o.get("database.user", "ORRERY_DATABASE_USER"); ok {
-		f.Database.User = v
+	o.str("database.user", "ORRERY_DATABASE_USER", &f.Database.User)
+	o.str("database.password", "ORRERY_DATABASE_PASSWORD", &f.Database.Password)
+	o.str("database.name", "ORRERY_DATABASE_NAME", &f.Database.Name)
+	o.str("enrollment_packet_ttl", "ORRERY_ENROLLMENT_PACKET_TTL", &f.EnrollmentPacketTTL)
+	if err := setInt(o, "quotas.default_gpu", "ORRERY_DEFAULT_GPU_QUOTA", 32, &f.Quotas.DefaultGPU); err != nil {
+		return err
 	}
-	if v, ok := o.get("database.password", "ORRERY_DATABASE_PASSWORD"); ok {
-		f.Database.Password = v
+	if err := setInt(o, "quotas.default_sandbox", "ORRERY_DEFAULT_SANDBOX_QUOTA", 32, &f.Quotas.DefaultSandbox); err != nil {
+		return err
 	}
-	if v, ok := o.get("database.name", "ORRERY_DATABASE_NAME"); ok {
-		f.Database.Name = v
+	if err := setInt(o, "sandbox.disk", "ORRERY_SANDBOX_DISK", 64, &f.Sandbox.Disk); err != nil {
+		return err
 	}
-	if v, ok := o.get("enrollment_packet_ttl", "ORRERY_ENROLLMENT_PACKET_TTL"); ok {
-		f.EnrollmentPacketTTL = v
+	if err := setInt(o, "lifecycle.pty_idle_seconds", "ORRERY_PTY_IDLE_SECONDS", 64, &f.Lifecycle.PtyIdleSeconds); err != nil {
+		return err
 	}
-	if v, ok := o.get("quotas.default_gpu", "ORRERY_DEFAULT_GPU_QUOTA"); ok {
-		n, err := strconv.ParseInt(v, 10, 32)
-		if err != nil {
-			return fmt.Errorf("ORRERY_DEFAULT_GPU_QUOTA must be an integer")
-		}
-		f.Quotas.DefaultGPU = int32(n)
+	if err := setInt(o, "lifecycle.idle_stop_seconds", "ORRERY_IDLE_STOP_SECONDS", 32, &f.Lifecycle.IdleStopSeconds); err != nil {
+		return err
 	}
-	if v, ok := o.get("quotas.default_sandbox", "ORRERY_DEFAULT_SANDBOX_QUOTA"); ok {
-		n, err := strconv.ParseInt(v, 10, 32)
-		if err != nil {
-			return fmt.Errorf("ORRERY_DEFAULT_SANDBOX_QUOTA must be an integer")
-		}
-		f.Quotas.DefaultSandbox = int32(n)
+	o.str("lifecycle.admission_timeout", "ORRERY_ADMISSION_TIMEOUT", &f.Lifecycle.AdmissionTimeout)
+	if err := o.setFloat("builds.cpu", "ORRERY_BUILD_CPU", &f.Builds.CPU); err != nil {
+		return err
 	}
-	if v, ok := o.get("sandbox.disk", "ORRERY_SANDBOX_DISK"); ok {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("ORRERY_SANDBOX_DISK must be an integer")
-		}
-		f.Sandbox.Disk = n
+	if err := setInt(o, "builds.memory", "ORRERY_BUILD_MEMORY", 64, &f.Builds.Memory); err != nil {
+		return err
 	}
-	if v, ok := o.get("lifecycle.pty_idle_seconds", "ORRERY_PTY_IDLE_SECONDS"); ok {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("ORRERY_PTY_IDLE_SECONDS must be an integer")
-		}
-		f.Lifecycle.PtyIdleSeconds = n
+	o.str("builds.timeout", "ORRERY_BUILD_TIMEOUT", &f.Builds.Timeout)
+	if err := setInt(o, "logs.exec_cap", "ORRERY_EXEC_LOG_CAP", 64, &f.Logs.ExecCap); err != nil {
+		return err
 	}
-	if v, ok := o.get("lifecycle.idle_stop_seconds", "ORRERY_IDLE_STOP_SECONDS"); ok {
-		n, err := strconv.ParseInt(v, 10, 32)
-		if err != nil {
-			return fmt.Errorf("ORRERY_IDLE_STOP_SECONDS must be an integer")
-		}
-		f.Lifecycle.IdleStopSeconds = int32(n)
-	}
-	if v, ok := o.get("lifecycle.admission_timeout", "ORRERY_ADMISSION_TIMEOUT"); ok {
-		f.Lifecycle.AdmissionTimeout = v
-	}
-	if v, ok := o.get("builds.cpu", "ORRERY_BUILD_CPU"); ok {
-		n, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return fmt.Errorf("ORRERY_BUILD_CPU must be a number")
-		}
-		f.Builds.CPU = n
-	}
-	if v, ok := o.get("builds.memory", "ORRERY_BUILD_MEMORY"); ok {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("ORRERY_BUILD_MEMORY must be an integer")
-		}
-		f.Builds.Memory = n
-	}
-	if v, ok := o.get("builds.timeout", "ORRERY_BUILD_TIMEOUT"); ok {
-		f.Builds.Timeout = v
-	}
-	if v, ok := o.get("logs.exec_cap", "ORRERY_EXEC_LOG_CAP"); ok {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("ORRERY_EXEC_LOG_CAP must be an integer")
-		}
-		f.Logs.ExecCap = n
-	}
-	if v, ok := o.get("logs.exec_retention", "ORRERY_EXEC_LOG_RETENTION"); ok {
-		f.Logs.ExecRetention = v
-	}
-	if v, ok := o.get("logs.audit_retention", "ORRERY_AUDIT_RETENTION"); ok {
-		f.Logs.AuditRetention = v
-	}
-	if v, ok := o.get("logs.cas_grace", "ORRERY_CAS_GRACE"); ok {
-		f.Logs.CASGrace = v
-	}
-	if v, ok := o.get("oidc.issuer_url", "ORRERY_OIDC_ISSUER_URL"); ok {
-		f.OIDC.IssuerURL = v
-	}
-	if v, ok := o.get("oidc.client_id", "ORRERY_OIDC_CLIENT_ID"); ok {
-		f.OIDC.ClientID = v
-	}
-	if v, ok := o.get("oidc.client_secret", "ORRERY_OIDC_CLIENT_SECRET"); ok {
-		f.OIDC.ClientSecret = v
-	}
-	if v, ok := o.get("oidc.audience", "ORRERY_OIDC_AUDIENCE"); ok {
-		f.OIDC.Audience = v
-	}
-	if v, ok := o.get("oidc.webhook_secret", "ORRERY_OIDC_WEBHOOK_SECRET"); ok {
-		f.OIDC.WebhookSecret = v
-	}
+	o.str("logs.exec_retention", "ORRERY_EXEC_LOG_RETENTION", &f.Logs.ExecRetention)
+	o.str("logs.audit_retention", "ORRERY_AUDIT_RETENTION", &f.Logs.AuditRetention)
+	o.str("logs.cas_grace", "ORRERY_CAS_GRACE", &f.Logs.CASGrace)
+	o.str("oidc.issuer_url", "ORRERY_OIDC_ISSUER_URL", &f.OIDC.IssuerURL)
+	o.str("oidc.client_id", "ORRERY_OIDC_CLIENT_ID", &f.OIDC.ClientID)
+	o.str("oidc.client_secret", "ORRERY_OIDC_CLIENT_SECRET", &f.OIDC.ClientSecret)
+	o.str("oidc.audience", "ORRERY_OIDC_AUDIENCE", &f.OIDC.Audience)
+	o.str("oidc.webhook_secret", "ORRERY_OIDC_WEBHOOK_SECRET", &f.OIDC.WebhookSecret)
 	if v, ok := o.get("oidc.allow_signups", "ORRERY_OIDC_ALLOW_SIGNUPS"); ok {
 		f.OIDC.AllowSignups = v
 	}
 	if v, ok := o.get("oidc.email_domains", "ORRERY_OIDC_EMAIL_DOMAINS"); ok {
 		f.OIDC.EmailDomains = v
 	}
-	if v, ok := o.get("s3.endpoint", "ORRERY_S3_ENDPOINT"); ok {
-		f.S3.Endpoint = v
-	}
-	if v, ok := o.get("s3.public_endpoint", "ORRERY_S3_PUBLIC_ENDPOINT"); ok {
-		f.S3.PublicEndpoint = v
-	}
-	if v, ok := o.get("s3.bucket", "ORRERY_S3_BUCKET"); ok {
-		f.S3.Bucket = v
-	}
-	if v, ok := o.get("s3.region", "ORRERY_S3_REGION"); ok {
-		f.S3.Region = v
-	}
-	if v, ok := o.get("s3.access_key", "ORRERY_S3_ACCESS_KEY"); ok {
-		f.S3.AccessKey = v
-	}
-	if v, ok := o.get("s3.secret_key", "ORRERY_S3_SECRET_KEY"); ok {
-		f.S3.SecretKey = v
-	}
-	if v, ok := o.get("registry.addr", "ORRERY_REGISTRY_ADDR"); ok {
-		f.Registry.Addr = v
-	}
-	if v, ok := o.get("registry.push_addr", "ORRERY_REGISTRY_PUSH_ADDR"); ok {
-		f.Registry.PushAddr = v
-	}
-	if v, ok := o.get("registry.username", "ORRERY_REGISTRY_USERNAME"); ok {
-		f.Registry.Username = v
-	}
-	if v, ok := o.get("registry.password", "ORRERY_REGISTRY_PASSWORD"); ok {
-		f.Registry.Password = v
-	}
+	o.str("s3.endpoint", "ORRERY_S3_ENDPOINT", &f.S3.Endpoint)
+	o.str("s3.public_endpoint", "ORRERY_S3_PUBLIC_ENDPOINT", &f.S3.PublicEndpoint)
+	o.str("s3.bucket", "ORRERY_S3_BUCKET", &f.S3.Bucket)
+	o.str("s3.region", "ORRERY_S3_REGION", &f.S3.Region)
+	o.str("s3.access_key", "ORRERY_S3_ACCESS_KEY", &f.S3.AccessKey)
+	o.str("s3.secret_key", "ORRERY_S3_SECRET_KEY", &f.S3.SecretKey)
+	o.str("registry.addr", "ORRERY_REGISTRY_ADDR", &f.Registry.Addr)
+	o.str("registry.push_addr", "ORRERY_REGISTRY_PUSH_ADDR", &f.Registry.PushAddr)
+	o.str("registry.username", "ORRERY_REGISTRY_USERNAME", &f.Registry.Username)
+	o.str("registry.password", "ORRERY_REGISTRY_PASSWORD", &f.Registry.Password)
 	return nil
 }
 

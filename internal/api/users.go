@@ -64,10 +64,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pri
 		return
 	}
 	var email *string
-	if req.Email != nil {
-		if email, ok = normalizeEmail(w, req.Email); !ok {
+	if req.Email != nil && *req.Email != "" {
+		addr, err := mail.ParseAddress(*req.Email)
+		if err != nil || addr.Address != *req.Email {
+			writeProblem(w, "invalid_request", "invalid email address")
 			return
 		}
+		email = req.Email
 	}
 
 	ctx := r.Context()
@@ -197,22 +200,6 @@ func pathUUID(r *http.Request, name string) (uuid.UUID, bool) {
 		return uuid.UUID{}, false
 	}
 	return id, true
-}
-
-func validEmail(email string) bool {
-	addr, err := mail.ParseAddress(email)
-	return err == nil && addr.Address == email
-}
-
-func normalizeEmail(w http.ResponseWriter, email *string) (*string, bool) {
-	if email == nil || *email == "" {
-		return nil, true
-	}
-	if !validEmail(*email) {
-		writeProblem(w, "invalid_request", "invalid email address")
-		return nil, false
-	}
-	return email, true
 }
 
 // uniqueViolation returns the violated unique constraint or index name.
