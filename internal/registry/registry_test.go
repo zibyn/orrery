@@ -217,6 +217,12 @@ func TestCredentialAlias(t *testing.T) {
 	}
 }
 
+func TestParseCredentialRejectsMalformed(t *testing.T) {
+	if _, err := ParseCredential("not json"); err == nil {
+		t.Fatal("malformed credential was accepted")
+	}
+}
+
 func TestValidPlatformName(t *testing.T) {
 	for _, name := range []string{"default", "alpine-3.22", "team_a", "a"} {
 		if !ValidPlatformName(name) {

@@ -154,11 +154,7 @@ func touchImageUsage(dataRoot, ref string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	_ = writeFileAtomic(path, raw, 0o644)
 }
 
 // loadImageUsage reads the touch record; a missing or torn file means "no

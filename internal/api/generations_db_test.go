@@ -459,3 +459,41 @@ func TestGenerationPurgeFreesSupersededObjects(t *testing.T) {
 		t.Fatalf("sweepable = %v, want only the superseded Generation's own object", mine)
 	}
 }
+
+func TestListSweepableCASObjectsIsOwnerScopedAndGraceBounded(t *testing.T) {
+	f := newGenerationFixture(t)
+	other := uuid.New()
+	f.exec(`INSERT INTO users (id, name) VALUES ($1, $2)`, other, "other-"+other.String())
+	f.exec(`INSERT INTO cas_objects (owner_id, sha256, size) VALUES ($1, $2, 1)`, f.user, objA)
+	f.exec(`INSERT INTO cas_objects (owner_id, sha256, size) VALUES ($1, $2, 1)`, other, objA)
+	gen := uuid.New()
+	f.exec(`INSERT INTO generations (id, owner_id, sandbox_id, seq, kind, manifest_key, size)
+		VALUES ($1, $2, $3, 1, 'diff', 'k', 1)`, gen, f.user, f.sandbox)
+	f.exec(`INSERT INTO generation_objects (generation_id, sha256) VALUES ($1, $2)`, gen, objA)
+
+	rows, err := f.s.q.ListSweepableCASObjects(f.ctx, store.ListSweepableCASObjectsParams{
+		Cutoff: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}, Limit: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []uuid.UUID
+	for _, row := range rows {
+		if row.Sha256 == objA {
+			got = append(got, row.OwnerID)
+		}
+	}
+	if len(got) != 1 || got[0] != other {
+		t.Fatalf("owners with sweepable objA = %v, want only the unreferenced other owner %s", got, other)
+	}
+
+	rows, err = f.s.q.ListSweepableCASObjects(f.ctx, store.ListSweepableCASObjectsParams{
+		Cutoff: pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}, Limit: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("rows inside the grace window = %v, want none", rows)
+	}
+}
