@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -340,6 +341,21 @@ func (c *Cache) Copy(w io.Writer, entry manifest.Entry, next []manifest.Entry) e
 		}
 	}
 	return nil
+}
+
+// read ensures ref is cached and copies bytes [from, from+len(dst)) out of
+// the cache, fetching again if eviction removed it after ensure.
+func (s *store) read(ref blockRef, from int64, dst []byte, hint func() []blockRef) error {
+	if err := s.ensure(ref, hint); err != nil {
+		return err
+	}
+	err := s.readBlock(ref, from, dst)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = s.ensure(ref, hint); err == nil {
+			err = s.readBlock(ref, from, dst)
+		}
+	}
+	return err
 }
 
 // readBlock copies ref's bytes [from, from+len(dst)) out of the cache.

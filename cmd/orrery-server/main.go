@@ -74,26 +74,36 @@ environment:
 `)
 }
 
+// setup loads the config, opens the database and applies migrations.
+func setup(ctx context.Context, logger *slog.Logger) (api.Config, *api.Server, func(), error) {
+	cfg, err := api.LoadConfig(logger)
+	if err != nil {
+		return api.Config{}, nil, nil, err
+	}
+	pool, err := api.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return api.Config{}, nil, nil, err
+	}
+	server := api.New(cfg, pool, logger)
+	if err := server.Migrate(ctx, cfg.DatabaseURL, cfg.OIDC.IssuerURL); err != nil {
+		pool.Close()
+		return api.Config{}, nil, nil, err
+	}
+	return cfg, server, func() { pool.Close() }, nil
+}
+
 func serve(args []string, logger *slog.Logger) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := api.LoadConfig(logger)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	pool, err := api.Open(ctx, cfg.DatabaseURL)
+	cfg, server, cleanup, err := setup(ctx, logger)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-	server := api.New(cfg, pool, logger)
-	if err := server.Migrate(ctx, cfg.DatabaseURL, cfg.OIDC.IssuerURL); err != nil {
-		return err
-	}
+	defer cleanup()
 	logger.Info("migrations applied")
 	logger.Info("listening", "addr", cfg.Addr, "version", buildinfo.Version())
 	return server.Serve(ctx)
@@ -113,20 +123,12 @@ func runUserToken(args []string, logger *slog.Logger) error {
 	}
 	// Logs go to stderr so stdout carries only the token JSON.
 	logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	cfg, err := api.LoadConfig(logger)
-	if err != nil {
-		return err
-	}
 	ctx := context.Background()
-	pool, err := api.Open(ctx, cfg.DatabaseURL)
+	_, server, cleanup, err := setup(ctx, logger)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-	server := api.New(cfg, pool, logger)
-	if err := server.Migrate(ctx, cfg.DatabaseURL, cfg.OIDC.IssuerURL); err != nil {
-		return err
-	}
+	defer cleanup()
 	token, err := server.UserToken(ctx, opts)
 	if err != nil {
 		return err

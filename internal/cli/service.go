@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"strconv"
@@ -20,8 +19,7 @@ func runService(c *client, args []string, stderr io.Writer) error {
 	case "create":
 		return runServiceCreate(c, args[1:], stderr)
 	case "ls":
-		fs := flag.NewFlagSet("service ls", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("service ls", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -36,8 +34,7 @@ func runService(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "get", "rm":
-		fs := flag.NewFlagSet("service "+args[0], flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("service "+args[0], stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -65,8 +62,7 @@ func runService(c *client, args []string, stderr io.Writer) error {
 }
 
 func runServiceCreate(c *client, args []string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("service create", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("service create", stderr)
 	ports := fs.String("ports", "", "comma-separated ports, e.g. 5432,5433")
 	consumers := fs.String("allowed-consumers", "", "comma-separated Sandbox ids allowed to bind")
 	idem := fs.String("idempotency-key", "", "idempotency key")
@@ -90,9 +86,6 @@ func runServiceCreate(c *client, args []string, stderr io.Writer) error {
 }
 
 func runServiceEndpoint(c *client, args []string, stderr io.Writer) error {
-	if len(args) == 0 {
-		return fmt.Errorf("usage: orrery service endpoint add|ready|rm <service-id> <sandbox-id>")
-	}
 	if len(args) != 3 {
 		return fmt.Errorf("usage: orrery service endpoint add|ready|rm <service-id> <sandbox-id>")
 	}

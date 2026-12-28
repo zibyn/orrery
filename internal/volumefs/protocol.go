@@ -218,20 +218,17 @@ type SocketPresigner struct {
 }
 
 func (p SocketPresigner) Presign(ctx context.Context, objects, manifests []string) ([]string, error) {
-	var resp presignResponse
-	if err := roundTrip(ctx, p.Socket, presignRequest{SHA256: objects, Manifests: manifests}, &resp, nil); err != nil {
-		return nil, err
-	}
-	if resp.Error != "" {
-		return nil, errors.New(resp.Error)
-	}
-	return resp.URLs, nil
+	return p.presign(ctx, presignRequest{SHA256: objects, Manifests: manifests})
 }
 
 // PresignGenerations signs GETs of Generation manifests (a Volume's head).
 func (p SocketPresigner) PresignGenerations(ctx context.Context, ids []string) ([]string, error) {
+	return p.presign(ctx, presignRequest{Generations: ids})
+}
+
+func (p SocketPresigner) presign(ctx context.Context, req presignRequest) ([]string, error) {
 	var resp presignResponse
-	if err := roundTrip(ctx, p.Socket, presignRequest{Generations: ids}, &resp, nil); err != nil {
+	if err := roundTrip(ctx, p.Socket, req, &resp, nil); err != nil {
 		return nil, err
 	}
 	if resp.Error != "" {

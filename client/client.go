@@ -100,10 +100,10 @@ func (c *Client) TunnelURL(sandboxID string, port int) string {
 
 // do performs one JSON request and decodes a successful answer into out.
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any, idempotencyKey string) error {
-	return c.doWithHeaders(ctx, method, path, query, body, out, idempotencyKey, nil)
+	return c.doWithClient(c.http, ctx, method, path, query, body, out, idempotencyKey)
 }
 
-func (c *Client) sendHeaders(hc *http.Client, ctx context.Context, method, path string, query url.Values, body any, idempotencyKey string, headers map[string]string) (int, []byte, error) {
+func (c *Client) sendHeaders(hc *http.Client, ctx context.Context, method, path string, query url.Values, body any, idempotencyKey string) (int, []byte, error) {
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -122,11 +122,6 @@ func (c *Client) sendHeaders(hc *http.Client, ctx context.Context, method, path 
 	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
-	}
-	for name, value := range headers {
-		if value != "" {
-			req.Header.Set(name, value)
-		}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {

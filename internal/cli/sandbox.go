@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -20,8 +19,7 @@ func runSandbox(c *client, args []string, stderr io.Writer) error {
 	case "commit":
 		return runSandboxCommit(c, args[1:], stderr)
 	case "bindings":
-		fs := flag.NewFlagSet("sandbox bindings", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("sandbox bindings", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -36,8 +34,7 @@ func runSandbox(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "bind", "unbind":
-		fs := flag.NewFlagSet("sandbox "+args[0], flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("sandbox "+args[0], stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -65,8 +62,7 @@ func runSandbox(c *client, args []string, stderr io.Writer) error {
 // sandbox commit (api.md §3): request a commit, then long-poll
 // wait_for=committed until commit_pending is false.
 func runSandboxCommit(c *client, args []string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("sandbox commit", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("sandbox commit", stderr)
 	idem := fs.String("idempotency-key", "", "idempotency key")
 	if err := fs.Parse(args); err != nil {
 		return err

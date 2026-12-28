@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,8 +17,7 @@ func runFiles(c *client, args []string, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "ls":
-		fs := flag.NewFlagSet("files ls", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("files ls", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -36,8 +34,7 @@ func runFiles(c *client, args []string, stderr io.Writer) error {
 		}
 		return listFiles(c, id, path)
 	case "cp":
-		fs := flag.NewFlagSet("files cp", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("files cp", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -89,7 +86,7 @@ func copyFile(c *client, src, dst string) error {
 		return fmt.Errorf("only one side of cp can be remote")
 	case srcRemote:
 		if dst == "-" {
-			return downloadFile(c, srcID, srcPath, c.out)
+			return c.ReadFile(ctx, srcID.String(), srcPath, c.out, "")
 		}
 		if info, err := os.Stat(dst); err == nil && info.IsDir() {
 			dst = filepath.Join(dst, filepath.Base(srcPath))
@@ -108,7 +105,7 @@ func copyFile(c *client, src, dst string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", src)
 		}
-		return uploadFile(c, dstID, dstPath, f, info.Size())
+		return c.WriteFile(ctx, dstID.String(), dstPath, f, info.Size())
 	default:
 		return fmt.Errorf("one side of cp must be <sandbox-id>:<path>")
 	}
@@ -122,30 +119,16 @@ func downloadTo(c *client, id uuid.UUID, path, dst string) error {
 		return err
 	}
 	tmp := f.Name()
-	if err := downloadFile(c, id, path, f); err != nil {
+	defer os.Remove(tmp) //nolint:errcheck // gone after the rename
+	if err := c.ReadFile(ctx, id.String(), path, f, ""); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Chmod(tmp, 0o666); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-func downloadFile(c *client, id uuid.UUID, path string, dst io.Writer) error {
-	return c.ReadFile(ctx, id.String(), path, dst, "")
-}
-
-func uploadFile(c *client, id uuid.UUID, path string, src io.Reader, size int64) error {
-	return c.WriteFile(ctx, id.String(), path, src, size)
+	return os.Rename(tmp, dst)
 }

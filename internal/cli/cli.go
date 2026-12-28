@@ -35,9 +35,15 @@ func newClient(base, token string, out io.Writer) *client {
 	return &client{Client: orreryclient.New(base, token), out: out}
 }
 
+// newFlags returns a FlagSet that prints its errors to stderr.
+func newFlags(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
 func Run(args []string, stdout, stderr io.Writer) int {
-	global := flag.NewFlagSet("orrery", flag.ContinueOnError)
-	global.SetOutput(stderr)
+	global := newFlags("orrery", stderr)
 	configPath := global.String("config", "", "path to the config file")
 	apiURL := global.String("api-url", "", "API base URL")
 	token := global.String("token", "", "API token")
@@ -207,8 +213,7 @@ note:
 // browser, and the CLI polls until the server hands over the token. It never
 // opens a browser itself, since the CLI usually runs on a remote machine.
 func runLogin(base, configPath string, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("login", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("login", stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -323,8 +328,7 @@ func runUser(c *client, args []string, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "list":
-		fs := flag.NewFlagSet("user list", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("user list", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -336,8 +340,7 @@ func runUser(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "get":
-		fs := flag.NewFlagSet("user get", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("user get", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -359,8 +362,7 @@ func runUser(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(user)
 	case "update":
-		fs := flag.NewFlagSet("user update", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("user update", stderr)
 		name := fs.String("name", "", "username")
 		email := fs.String("email", "", "email (empty string clears it)")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -384,8 +386,7 @@ func runUser(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(user)
 	case "delete":
-		fs := flag.NewFlagSet("user delete", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("user delete", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -398,8 +399,7 @@ func runUser(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(user)
 	case "quota":
-		fs := flag.NewFlagSet("user quota", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("user quota", stderr)
 		gpus := fs.Int("gpus", -1, "GPU quota")
 		sandboxes := fs.Int("sandboxes", -1, "Sandbox quota")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -427,8 +427,7 @@ func runToken(c *client, args []string, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "list":
-		fs := flag.NewFlagSet("token list", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("token list", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -440,8 +439,7 @@ func runToken(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "create":
-		fs := flag.NewFlagSet("token create", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("token create", stderr)
 		name := fs.String("name", "", "token name")
 		scope := fs.String("scope", "user", "read_only, user, or admin")
 		expiresAt := fs.String("expires-at", "", "RFC 3339 expiry")
@@ -466,8 +464,7 @@ func runToken(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(token)
 	case "revoke":
-		fs := flag.NewFlagSet("token revoke", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("token revoke", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -490,8 +487,7 @@ func runSecret(c *client, args []string, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "set":
-		fs := flag.NewFlagSet("secret set", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("secret set", stderr)
 		file := fs.String("file", "", "read the value from this file instead of stdin")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -509,8 +505,7 @@ func runSecret(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(secret)
 	case "list":
-		fs := flag.NewFlagSet("secret list", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("secret list", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -520,8 +515,7 @@ func runSecret(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "rm":
-		fs := flag.NewFlagSet("secret rm", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("secret rm", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -563,8 +557,7 @@ func runAudit(c *client, args []string, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "list" {
 		args = args[1:]
 	}
-	fs := flag.NewFlagSet("audit list", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("audit list", stderr)
 	actor := fs.String("actor", "", "User id or name")
 	action := fs.String("action", "", "action, e.g. user.create")
 	target := fs.String("target", "", "target id")

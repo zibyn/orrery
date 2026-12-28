@@ -23,11 +23,14 @@ type User struct {
 	DeletedAt *time.Time `json:"deleted_at"`
 }
 
-// UserList is one page of Users.
-type UserList struct {
-	Items      []User  `json:"items"`
+// Page is one page of a list response.
+type Page[T any] struct {
+	Items      []T     `json:"items"`
 	NextCursor *string `json:"next_cursor"`
 }
+
+// UserList is one page of Users.
+type UserList = Page[User]
 
 // QuotaUsageItem is one resource family's limit and current usage.
 type QuotaUsageItem struct {
@@ -76,10 +79,7 @@ type CreatedToken struct {
 }
 
 // TokenList is one page of API Tokens.
-type TokenList struct {
-	Items      []Token `json:"items"`
-	NextCursor *string `json:"next_cursor"`
-}
+type TokenList = Page[Token]
 
 // Secret is a named value available to Sandboxes as an environment variable.
 type Secret struct {
@@ -88,10 +88,7 @@ type Secret struct {
 }
 
 // SecretList is one page of Secrets.
-type SecretList struct {
-	Items      []Secret `json:"items"`
-	NextCursor *string  `json:"next_cursor"`
-}
+type SecretList = Page[Secret]
 
 // Audit is one audit log entry.
 type Audit struct {
@@ -108,10 +105,7 @@ type Audit struct {
 }
 
 // AuditList is one page of audit entries.
-type AuditList struct {
-	Items      []Audit `json:"items"`
-	NextCursor *string `json:"next_cursor"`
-}
+type AuditList = Page[Audit]
 
 // EnrollmentPacket lets an agent enroll with the Control Plane.
 type EnrollmentPacket struct {
@@ -145,10 +139,7 @@ type Node struct {
 }
 
 // NodeList is one page of Nodes.
-type NodeList struct {
-	Items      []Node  `json:"items"`
-	NextCursor *string `json:"next_cursor"`
-}
+type NodeList = Page[Node]
 
 // CapacityGPU is the total and allocated count for one GPU model.
 type CapacityGPU struct {
@@ -166,10 +157,7 @@ type CapacityNode struct {
 }
 
 // CapacityList is one page of Node capacity.
-type CapacityList struct {
-	Items      []CapacityNode `json:"items"`
-	NextCursor *string        `json:"next_cursor"`
-}
+type CapacityList = Page[CapacityNode]
 
 // UploadPut is one object an upload still needs, with its presigned URL.
 type UploadPut struct {
@@ -210,10 +198,7 @@ type Volume struct {
 }
 
 // VolumeList is one page of Volumes.
-type VolumeList struct {
-	Items      []Volume `json:"items"`
-	NextCursor *string  `json:"next_cursor"`
-}
+type VolumeList = Page[Volume]
 
 // SandboxVolume mounts a Volume (id, or name in a request) at an absolute
 // Path in a Sandbox. Mode is "rw" or "ro" in a response.
@@ -237,10 +222,7 @@ type Template struct {
 }
 
 // TemplateList is one page of Templates.
-type TemplateList struct {
-	Items      []Template `json:"items"`
-	NextCursor *string    `json:"next_cursor"`
-}
+type TemplateList = Page[Template]
 
 // TemplateVersion is one image version, built or imported.
 type TemplateVersion struct {
@@ -258,10 +240,7 @@ type TemplateVersion struct {
 }
 
 // TemplateVersionList is one page of Template Versions.
-type TemplateVersionList struct {
-	Items      []TemplateVersion `json:"items"`
-	NextCursor *string           `json:"next_cursor"`
-}
+type TemplateVersionList = Page[TemplateVersion]
 
 // TemplateImport imports an image from a registry.
 type TemplateImport struct {
@@ -304,10 +283,7 @@ type ServiceEndpoint struct {
 }
 
 // ServiceList is one page of Services.
-type ServiceList struct {
-	Items      []Service `json:"items"`
-	NextCursor *string   `json:"next_cursor"`
-}
+type ServiceList = Page[Service]
 
 // CreateServiceRequest is the body of POST /services.
 type CreateServiceRequest struct {
@@ -326,10 +302,7 @@ type SandboxBinding struct {
 }
 
 // SandboxBindingList is one page of a Sandbox's Bindings.
-type SandboxBindingList struct {
-	Items      []SandboxBinding `json:"items"`
-	NextCursor *string          `json:"next_cursor"`
-}
+type SandboxBindingList = Page[SandboxBinding]
 
 // SandboxGPU requests GPUs for a Sandbox.
 type SandboxGPU struct {
@@ -395,10 +368,7 @@ type Sandbox struct {
 }
 
 // SandboxList is one page of Sandboxes.
-type SandboxList struct {
-	Items      []Sandbox `json:"items"`
-	NextCursor *string   `json:"next_cursor"`
-}
+type SandboxList = Page[Sandbox]
 
 // PTY is the terminal size requested when creating a PTY Exec.
 type PTY struct {
@@ -468,10 +438,7 @@ type Exec struct {
 }
 
 // ExecList is one page of Execs.
-type ExecList struct {
-	Items      []Exec  `json:"items"`
-	NextCursor *string `json:"next_cursor"`
-}
+type ExecList = Page[Exec]
 
 // Frame is one page of an Execution Log (api.md §4).
 type Frame struct {
