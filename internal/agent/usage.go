@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,10 +141,8 @@ func (u *usageSampler) sample(rt *Runtime, id uuid.UUID, generation int64, now t
 	// Allocation or the whole node disk. An unlimited or unverifiable Sandbox
 	// has no reliable reading, so the field stays absent.
 	if used, err := rt.ProjectUsage(id); err == nil {
-		if used <= math.MaxInt64 {
-			disk := int64(used)
-			sample.DiskBytes = &disk
-		}
+		disk := int64(used)
+		sample.DiskBytes = &disk
 	}
 
 	for _, gpu := range readSandboxGPUs(sandboxPath(rt.dataRoot, id)) {

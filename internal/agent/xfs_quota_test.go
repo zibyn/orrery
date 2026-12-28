@@ -265,7 +265,7 @@ func TestCreateRemovesCleanMarkBeforeQuotaPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := rt.createSandbox(context.Background(), &createSandboxSpec{
-		sandboxID: id.String(),
+		sandboxID: id,
 		disk:      1 << 20,
 		egress:    egressMode{name: nodeproto.EgressOpen},
 	})

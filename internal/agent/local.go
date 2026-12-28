@@ -228,12 +228,6 @@ func findSliceDir(root, name string) string {
 // self-check verified are `enforced`; GPU visibility degrades to best_effort
 // when the DevicePolicy probe was rejected.
 func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, devicePolicy bool) nodeproto.CapabilityReport {
-	value := func(ok bool) string {
-		if ok {
-			return nodeproto.ValueEnforced
-		}
-		return nodeproto.ValueUnsupported
-	}
 	gpu := nodeproto.ValueUnsupported
 	if hasGPUs {
 		gpu = nodeproto.ValueBestEffort
@@ -245,8 +239,8 @@ func localCapabilities(result supervisor.Result, limitsEnforced, hasGPUs, device
 		RuntimeProvider: ProviderLocal,
 		Entries: []nodeproto.CapabilityEntry{
 			{Name: nodeproto.CapProcessMountNamespace, Value: nodeproto.ValueUnsupported},
-			{Name: nodeproto.CapCPUMemoryPIDLimits, Value: value(limitsEnforced)},
-			{Name: nodeproto.CapWorkdirWritable, Value: value(result.WorkdirWritable)},
+			{Name: nodeproto.CapCPUMemoryPIDLimits, Value: capValue(limitsEnforced)},
+			{Name: nodeproto.CapWorkdirWritable, Value: capValue(result.WorkdirWritable)},
 			{Name: nodeproto.CapExecSupervisor, Value: nodeproto.ValueEnforced},
 			{Name: nodeproto.CapGPUDeviceVisibility, Value: gpu},
 			{Name: nodeproto.CapGPUMemoryLimit, Value: nodeproto.ValueUnsupported},
@@ -305,33 +299,15 @@ type localDriver struct {
 }
 
 // newLocalRuntime builds the Local Provider. The shared host-path plumbing is
-// the same Runtime; only the driver differs, and owner maps the working directory and
-// record directories to the unprivileged user.
+// the same Runtime; only the driver differs.
 func newLocalRuntime(dataRoot, nodeID string, as localUser, binDir string) *Runtime {
 	rt := newRuntime(ProviderLocal, dataRoot, nodeID)
-	rt.owner = &rootlessOwner{uid: as.uid, gid: as.gid}
 	rt.driver = &localDriver{
 		r: rt, user: as, binDir: binDir,
 		// PrepareDataRoot stages the platform binary as bin/supervisor.
 		supervisor: filepath.Join(dataRoot, "bin", "supervisor"),
 	}
 	return rt
-}
-
-// rootlessOwner is the host uid/gid a Local Runtime's commands run as. A
-// negative gid leaves the group untouched.
-type rootlessOwner struct {
-	uid int
-	gid int
-}
-
-// own hands path to the Local Runtime user so its commands can write it. The
-// Agent runs as root, so the chown is allowed; a nil owner is a no-op.
-func (o *rootlessOwner) own(path string) error {
-	if o == nil {
-		return nil
-	}
-	return os.Chown(path, o.uid, o.gid)
 }
 
 // localCommand runs one host command and reports its exit code. An error means
@@ -405,10 +381,7 @@ func writeSandboxGPUs(dir string, uuids []string) error {
 		}
 		return nil
 	}
-	raw, err := json.Marshal(uuids)
-	if err != nil {
-		return err
-	}
+	raw, _ := json.Marshal(uuids)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -428,10 +401,7 @@ func readSandboxGPUs(dir string) []string {
 }
 
 func (d *localDriver) createSandbox(ctx context.Context, cmd *createSandboxSpec) (string, error) {
-	id, err := uuid.Parse(cmd.sandboxID)
-	if err != nil {
-		return "runtime_create_failed", err
-	}
+	id := cmd.sandboxID
 	runDir := sandboxRunPath(d.r.dataRoot, id)
 	if err := d.prepareDirs(runDir); err != nil {
 		return "runtime_create_failed", err
@@ -555,15 +525,7 @@ func (d *localDriver) dropSandboxDisk(_ context.Context, sandboxID uuid.UUID) er
 	return os.RemoveAll(localWorkdir(d.r.dataRoot, sandboxID))
 }
 
-func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) error {
-	sandboxID, err := uuid.Parse(cmd.SandboxId)
-	if err != nil {
-		return errors.New("invalid sandbox id")
-	}
-	execID, err := uuid.Parse(cmd.ExecId)
-	if err != nil {
-		return errors.New("invalid exec id")
-	}
+func (d *localDriver) startExec(ctx context.Context, sandboxID, execID uuid.UUID, cmd *nodev1.StartExec) error {
 	if d.user.uid == 0 {
 		return errors.New("refusing to run a Local Exec as root")
 	}
@@ -590,8 +552,8 @@ func (d *localDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) erro
 	gpus := readSandboxGPUs(sandboxPath(d.r.dataRoot, sandboxID))
 	var indices map[string]int
 	if len(gpus) > 0 {
-		indices, err = gpuDeviceIndices(ctx)
-		if err != nil {
+		var err error
+		if indices, err = gpuDeviceIndices(ctx); err != nil {
 			return err
 		}
 	}
@@ -633,9 +595,6 @@ func (d *localDriver) filesystem(ctx context.Context, id uuid.UUID) (sandboxFS, 
 }
 
 func (d *localDriver) probe(ctx context.Context) (nodeproto.CapabilityReport, error) {
-	if os.Geteuid() != 0 {
-		return nodeproto.CapabilityReport{}, errors.New("Local Runtime requires the Agent to run as root (system manager)")
-	}
 	result, limitsEnforced, hasGPUs, devicePolicy, err := d.selfCheck(ctx)
 	if err != nil {
 		return nodeproto.CapabilityReport{}, err

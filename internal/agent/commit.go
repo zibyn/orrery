@@ -110,18 +110,11 @@ func readStatTable(path string) (statTable, error) {
 }
 
 func writeStatTable(path string, table statTable) error {
-	data, err := json.Marshal(table)
-	if err != nil {
-		return err
-	}
+	data, _ := json.Marshal(table)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFileAtomic(path, data, 0o600)
 }
 
 // commitWithRetry commits the target until it succeeds, backing off and
@@ -255,9 +248,6 @@ func retryCommit(ctx context.Context, what string, log *slog.Logger, once func()
 func (r *Runtime) commitOnce(ctx context.Context, id uuid.UUID, gen int64, target commitTarget, mode commitMode) error {
 	if target.root == "" {
 		return fmt.Errorf("%w: the containerd snapshot has no upperdir", errCommitFailed)
-	}
-	if r.client == nil {
-		return errors.New("the Node is not connected")
 	}
 	tablePath, pendingPath := statTablePath(r.dataRoot, id), pendingTablePath(r.dataRoot, id)
 	if err := r.settlePending(ctx, tablePath, pendingPath); err != nil {

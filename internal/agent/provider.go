@@ -37,7 +37,7 @@ type runtimeDriver interface {
 	// filesystem is a running Sandbox's own filesystem for the file API and
 	// publish (api.md §5); errNotRunning without a Runtime here.
 	filesystem(ctx context.Context, sandboxID uuid.UUID) (sandboxFS, error)
-	startExec(ctx context.Context, cmd *nodev1.StartExec) error
+	startExec(ctx context.Context, sandboxID, execID uuid.UUID, cmd *nodev1.StartExec) error
 	probe(ctx context.Context) (nodeproto.CapabilityReport, error)
 	healthy(ctx context.Context) bool
 	adopt(ctx context.Context, report func(sandboxID string, generation int64))
@@ -70,16 +70,13 @@ func (r *Runtime) createSandbox(ctx context.Context, cmd *createSandboxSpec) (st
 	if err := r.egressRefused(cmd.egress); err != nil {
 		return "runtime_create_failed", err
 	}
-	id, err := uuid.Parse(cmd.sandboxID)
-	if err != nil {
-		return "runtime_create_failed", err
-	}
+	id := cmd.sandboxID
 	// The Runtime is about to write the filesystem: it is no longer what was
 	// committed, and eviction must leave it alone (runtime.md §16). Take it
 	// away before quota preparation, which may otherwise race an eviction that
 	// drops the disk and releases the project mid-Create.
 	r.diskMu.Lock()
-	err = os.Remove(cleanMarkPath(r.dataRoot, id))
+	err := os.Remove(cleanMarkPath(r.dataRoot, id))
 	r.diskMu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "runtime_create_failed", err
@@ -200,28 +197,8 @@ func (r *Runtime) dropSandboxDiskLocked(ctx context.Context, id uuid.UUID) error
 	return r.releaseProject(id)
 }
 
-func (r *Runtime) startExec(ctx context.Context, cmd *nodev1.StartExec) error {
-	return r.driver.startExec(ctx, cmd)
-}
-
-func (r *Runtime) healthy(ctx context.Context) bool {
-	return r.driver.healthy(ctx)
-}
-
 func (r *Runtime) adopt(ctx context.Context, report func(string, int64)) {
 	r.driver.adopt(ctx, report)
 	r.rebuildVolumeGenerationRefs(ctx)
 	r.resumeRunningCommits(ctx)
-}
-
-func (r *Runtime) scan(ctx context.Context, report func(string, int64)) {
-	r.driver.scan(ctx, report)
-}
-
-func (r *Runtime) watchEvents(ctx context.Context, report func(string, int64)) {
-	r.driver.watchEvents(ctx, report)
-}
-
-func (r *Runtime) runtimeAlive(ctx context.Context, sandboxID uuid.UUID) (bool, bool) {
-	return r.driver.runtimeAlive(ctx, sandboxID)
 }

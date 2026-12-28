@@ -75,18 +75,11 @@ func pinsPath(sandboxDir string) string { return filepath.Join(sandboxDir, "pinn
 
 // writeSandboxPins is atomic: a torn record would under-pin a live Sandbox.
 func writeSandboxPins(sandboxDir string, pins sandboxPins) error {
-	raw, err := json.Marshal(pins)
-	if err != nil {
-		return err
-	}
+	raw, _ := json.Marshal(pins)
 	if err := os.MkdirAll(sandboxDir, 0o755); err != nil {
 		return err
 	}
-	tmp := pinsPath(sandboxDir) + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, pinsPath(sandboxDir))
+	return writeFileAtomic(pinsPath(sandboxDir), raw, 0o644)
 }
 
 func readSandboxPins(sandboxDir string) (sandboxPins, bool) {
@@ -156,10 +149,7 @@ func touchImageUsage(dataRoot, ref string) {
 	defer imageUsageMu.Unlock()
 	usage := loadImageUsage(dataRoot)
 	usage[key] = time.Now().UTC()
-	raw, err := json.Marshal(usage)
-	if err != nil {
-		return
-	}
+	raw, _ := json.Marshal(usage)
 	path := imageUsagePath(dataRoot)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return

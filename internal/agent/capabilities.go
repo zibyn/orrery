@@ -27,26 +27,18 @@ func probeTargetName(probe string) string {
 // It is independent of the Runtime type (runtime.md §12): a Local Node with a
 // reachable BuildKit endpoint builds too.
 func withTemplateBuild(report nodeproto.CapabilityReport, ok bool) nodeproto.CapabilityReport {
-	return withSelfCheck(report, nodeproto.CapTemplateBuild, ok)
-}
-
-// withSelfCheck sets a capability the Agent decides by its own self-check,
-// independent of the Runtime probe.
-func withSelfCheck(report nodeproto.CapabilityReport, name string, ok bool) nodeproto.CapabilityReport {
-	value := nodeproto.ValueUnsupported
-	if ok {
-		value = nodeproto.ValueEnforced
-	}
-	for i := range report.Entries {
-		if report.Entries[i].Name == name {
-			report.Entries[i].Value = value
-			return report
-		}
-	}
 	report.Entries = append(report.Entries, nodeproto.CapabilityEntry{
-		Name: name, Value: value,
+		Name: nodeproto.CapTemplateBuild, Value: capValue(ok),
 	})
 	return report
+}
+
+// capValue is the capability value a self-check's ok maps to.
+func capValue(ok bool) string {
+	if ok {
+		return nodeproto.ValueEnforced
+	}
+	return nodeproto.ValueUnsupported
 }
 
 // probeChecks are the probe's checks beyond the Supervisor's readback.
@@ -57,32 +49,26 @@ type probeChecks struct {
 // capabilities is the containerd Node's Runtime report from its probe.
 // kernel_isolation is enforced only under runsc.
 func capabilities(r supervisor.Result, checks probeChecks) nodeproto.CapabilityReport {
-	value := func(ok bool) string {
-		if ok {
-			return nodeproto.ValueEnforced
-		}
-		return nodeproto.ValueUnsupported
-	}
 	pidNS, mntNS := supervisor.NamespaceID("/proc/self/ns/pid"), supervisor.NamespaceID("/proc/self/ns/mnt")
 	isolated := r.PIDNamespace != "" && r.PIDNamespace != pidNS &&
 		r.MountNamespace != "" && r.MountNamespace != mntNS
 	return nodeproto.CapabilityReport{
 		RuntimeProvider: ProviderContainerd,
 		Entries: []nodeproto.CapabilityEntry{
-			{Name: nodeproto.CapProcessMountNamespace, Value: value(isolated)},
-			{Name: nodeproto.CapCPUMemoryPIDLimits, Value: value(checks.limits)},
-			{Name: nodeproto.CapWorkdirWritable, Value: value(r.WorkdirWritable)},
+			{Name: nodeproto.CapProcessMountNamespace, Value: capValue(isolated)},
+			{Name: nodeproto.CapCPUMemoryPIDLimits, Value: capValue(checks.limits)},
+			{Name: nodeproto.CapWorkdirWritable, Value: capValue(r.WorkdirWritable)},
 			{Name: nodeproto.CapExecSupervisor, Value: nodeproto.ValueEnforced},
 			// Whole-card visibility is enforced by CDI; GPU memory limits stay
 			// unsupported.
-			{Name: nodeproto.CapGPUDeviceVisibility, Value: value(checks.gpuVisible)},
+			{Name: nodeproto.CapGPUDeviceVisibility, Value: capValue(checks.gpuVisible)},
 			{Name: nodeproto.CapGPUMemoryLimit, Value: nodeproto.ValueUnsupported},
-			{Name: nodeproto.CapDiskCapacityQuota, Value: value(checks.diskQuota)},
+			{Name: nodeproto.CapDiskCapacityQuota, Value: capValue(checks.diskQuota)},
 			{Name: nodeproto.CapArbitraryMounts, Value: nodeproto.ValueUnsupported},
-			{Name: nodeproto.CapKernelIsolation, Value: value(checks.runsc)},
-			{Name: nodeproto.CapEgressPolicy, Value: value(checks.egress)},
-			{Name: nodeproto.CapSandboxLinks, Value: value(checks.links)},
-			{Name: nodeproto.CapServiceDNS, Value: value(checks.serviceDNS)},
+			{Name: nodeproto.CapKernelIsolation, Value: capValue(checks.runsc)},
+			{Name: nodeproto.CapEgressPolicy, Value: capValue(checks.egress)},
+			{Name: nodeproto.CapSandboxLinks, Value: capValue(checks.links)},
+			{Name: nodeproto.CapServiceDNS, Value: capValue(checks.serviceDNS)},
 			// template_build is added by the Agent from the BuildKit endpoint
 			// self-check, independent of the Runtime (runtime.md §12).
 		},

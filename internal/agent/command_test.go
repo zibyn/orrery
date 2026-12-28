@@ -91,9 +91,9 @@ func TestCreateSandboxWaitsForSelfCheck(t *testing.T) {
 	rt.driver = driver
 	runner := newCommandRunner(t.Context(), rt, func(*nodev1.AgentMessage) {})
 
-	id := uuid.NewString()
+	id := uuid.New()
 	runner.handle(&nodev1.ControlMessage{Message: &nodev1.ControlMessage_CreateSandbox{
-		CreateSandbox: &nodev1.CreateSandbox{CommandId: "c1", SandboxId: id, Generation: 1},
+		CreateSandbox: &nodev1.CreateSandbox{CommandId: "c1", SandboxId: id.String(), Generation: 1},
 	}})
 	select {
 	case <-driver.created:

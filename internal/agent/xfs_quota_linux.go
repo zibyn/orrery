@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -263,10 +264,7 @@ func (r *Runtime) quotaLedger(update func(*projectLedger) error) error {
 	if err := update(&ledger); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(ledger)
-	if err != nil {
-		return err
-	}
+	encoded, _ := json.Marshal(ledger)
 	if bytes.Equal(data, encoded) {
 		return nil
 	}
@@ -474,7 +472,7 @@ func (r *Runtime) reserveProject(id uuid.UUID, limit int64, volumes []volumeMoun
 		err = r.quotaLedger(func(l *projectLedger) error {
 			for volume, h := range transfers {
 				current, ok := l.Handoffs[volume]
-				if !ok || current.From != h.From || current.To != h.To || current.OldProject != h.OldProject || !equalProjects(current.Prior, h.Prior) {
+				if !ok || current.From != h.From || current.To != h.To || current.OldProject != h.OldProject || !slices.Equal(current.Prior, h.Prior) {
 					continue // completed or superseded by another attempt
 				}
 				l.Volumes[volume] = id.String()
@@ -662,18 +660,6 @@ func reassignProject(root, path string, p projectIdentity, sources []uint32) err
 		_, err = xfsBoundary.inode(full, &p.ID)
 		return err
 	})
-}
-
-func equalProjects(a, b []uint32) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // compactProjects removes duplicates and the new project's own ID.
@@ -875,9 +861,6 @@ func (d *containerdDriver) quotaSupported(ctx context.Context) bool {
 }
 
 func (r *Runtime) prepareSandboxQuota(ctx context.Context, id uuid.UUID, cmd *createSandboxSpec) error {
-	if cmd.disk < 0 {
-		return errors.New("negative disk limit")
-	}
 	if cmd.disk == 0 {
 		if _, err := os.Stat(filepath.Join(r.dataRoot, "quota", "projects.json")); errors.Is(err, os.ErrNotExist) {
 			return nil

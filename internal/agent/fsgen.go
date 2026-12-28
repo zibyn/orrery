@@ -42,10 +42,6 @@ type fsScan struct {
 	stale []int
 }
 
-// Overlay keeps its own state in these xattr namespaces; only the opaque
-// marker means anything to a Generation.
-var overlayXattrPrefixes = []string{"trusted.overlay.", "user.overlay."}
-
 // scanFilesystem stat-scans root (a container upperdir for KindDiff, a Local
 // working directory for KindTree) into a Generation manifest. Paths in
 // exclude, and everything under them, are runtime mounts and not the
@@ -252,7 +248,9 @@ func readXattrs(path string) (map[string][]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if overlayXattr(name) {
+		// Overlay keeps its own state in these xattr namespaces; only the
+		// opaque marker means anything to a Generation.
+		if strings.HasPrefix(name, "trusted.overlay.") || strings.HasPrefix(name, "user.overlay.") {
 			opaque = opaque || (strings.HasSuffix(name, ".overlay.opaque") && string(value) == "y")
 			continue
 		}
@@ -262,15 +260,6 @@ func readXattrs(path string) (map[string][]byte, bool, error) {
 		out[name] = value
 	}
 	return out, opaque, nil
-}
-
-func overlayXattr(name string) bool {
-	for _, prefix := range overlayXattrPrefixes {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func getXattr(path, name string) ([]byte, error) {

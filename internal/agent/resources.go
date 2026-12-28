@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -123,34 +121,10 @@ func (p runtimePresigner) Presign(ctx context.Context, objects, manifests []stri
 	return p.r.presignGET(ctx, objects, manifests)
 }
 
-type presignFunc func(ctx context.Context, objects, manifests []string) ([]string, error)
-
-func (f presignFunc) Presign(ctx context.Context, objects, manifests []string) ([]string, error) {
-	return f(ctx, objects, manifests)
-}
-
 func (p runtimePresigner) PresignGenerations(ctx context.Context, ids []string) ([]string, error) {
 	resp, err := p.r.presign(ctx, &nodev1.PresignRequest{Generations: ids, Method: "GET"})
 	if err != nil {
 		return nil, err
 	}
 	return resp.GetUrls(), nil
-}
-
-// removeLegacyResourceCache deletes the eager path's object cache and version
-// trees (before lazy Resources). Tree directories are 0555, so they are made
-// writable first.
-func removeLegacyResourceCache(dataRoot string) {
-	for _, dir := range []string{"objects", "versions"} {
-		path := filepath.Join(dataRoot, "cache", dir)
-		_ = filepath.WalkDir(path, func(p string, entry fs.DirEntry, err error) error {
-			if err == nil && entry.IsDir() {
-				_ = os.Chmod(p, 0o755)
-			}
-			return nil
-		})
-		if err := os.RemoveAll(path); err != nil {
-			slog.Warn("remove the legacy Resource cache", "path", path, "error", err)
-		}
-	}
 }

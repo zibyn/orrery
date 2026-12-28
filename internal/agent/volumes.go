@@ -160,10 +160,7 @@ func (r *Runtime) mountVolumes(ctx context.Context, id uuid.UUID, volumes []volu
 			return "runtime_create_failed", fmt.Errorf("invalid Volume %q Generation %q", v.ID, v.Head)
 		}
 	}
-	data, err := json.Marshal(volumes)
-	if err != nil {
-		return "runtime_create_failed", err
-	}
+	data, _ := json.Marshal(volumes)
 	if err := os.MkdirAll(sandboxPath(r.dataRoot, id), 0o755); err != nil {
 		return "runtime_create_failed", err
 	}
@@ -465,9 +462,6 @@ func (r *Runtime) commitVolumes(ctx context.Context, id uuid.UUID, generation in
 // holder's fence. A Volume unchanged since its last commit sends nothing.
 // priority is uploadLow for a periodic commit and uploadHigh for a stop.
 func (r *Runtime) commitVolumeOnce(ctx context.Context, gen int64, volume string, priority uploadPriority) error {
-	if r.client == nil {
-		return errors.New("the Node is not connected")
-	}
 	s, err := r.volumes.SealVolume(ctx, volume, nil)
 	if err != nil {
 		return err

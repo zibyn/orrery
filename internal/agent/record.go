@@ -85,10 +85,7 @@ func writeRecord(dir, name string, data []byte) error {
 
 // writeExitRecord is supervisor.WriteExit for the Agent, inside the run dir.
 func writeExitRecord(dir string, exit supervisor.Exit) error {
-	raw, err := json.Marshal(exit)
-	if err != nil {
-		return err
-	}
+	raw, _ := json.Marshal(exit)
 	return writeRecord(dir, "exit", raw)
 }
 

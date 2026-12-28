@@ -74,19 +74,7 @@ func (r *Runtime) buildMarkerPath(versionID string) string {
 // buildTemplate executes one BuildTemplate command. Transport-level failures
 // return an error (the command is redelivered); a build that fails is reported
 // through BuildObserved and returns nil.
-func (r *Runtime) buildTemplate(ctx context.Context, cmd *nodev1.BuildTemplate) error {
-	versionID, err := uuid.Parse(cmd.GetVersionId())
-	if err != nil {
-		return fmt.Errorf("invalid version id: %w", err)
-	}
-	sandboxID, err := uuid.Parse(cmd.GetSandboxId())
-	if err != nil {
-		return fmt.Errorf("invalid sandbox id: %w", err)
-	}
-	execID, err := uuid.Parse(cmd.GetExecId())
-	if err != nil {
-		return fmt.Errorf("invalid exec id: %w", err)
-	}
+func (r *Runtime) buildTemplate(ctx context.Context, cmd *nodev1.BuildTemplate, versionID, sandboxID, execID uuid.UUID) error {
 	// A reconnect redelivers the BuildTemplate command. If this process
 	// already finished the version, do nothing; if the marker still exists,
 	// the build is running (or a crashed run will be resumed on startup).
@@ -165,7 +153,7 @@ func (r *Runtime) buildTemplate(ctx context.Context, cmd *nodev1.BuildTemplate) 
 		cancel(context.Canceled)
 	}()
 
-	result, err := r.solveBuild(runCtx, cmd, work, buildStreamWriter{record: record, stream: supervisor.FrameStdout})
+	result, err := r.solveBuild(runCtx, cmd, sandboxID, work, buildStreamWriter{record: record, stream: supervisor.FrameStdout})
 	writeExit := func(exit supervisor.Exit) {
 		if _, statErr := os.Stat(filepath.Join(dir, "exit")); statErr != nil {
 			if writeErr := supervisor.WriteExit(dir, exit); writeErr != nil {
@@ -221,7 +209,7 @@ type solveResult struct {
 }
 
 // solveBuild prepares the session inputs and runs the dockerfile frontend.
-func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildTemplate, work string, output io.Writer) (solveResult, error) {
+func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildTemplate, sandboxID uuid.UUID, work string, output io.Writer) (solveResult, error) {
 	dockerfileDir := filepath.Join(work, "dockerfile")
 	emptyContext := filepath.Join(work, "context")
 	for _, dir := range []string{dockerfileDir, emptyContext} {
@@ -247,7 +235,6 @@ func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildTemplate, wor
 	// Named contexts are the Volumes pinned at admission, mounted read-only
 	// through their Generation (runtime.md §17). The caller validated the
 	// Sandbox id.
-	sandboxID, _ := uuid.Parse(cmd.GetSandboxId())
 	if err := r.mountBuildContextGenerations(ctx, sandboxID, cmd.GetContexts()); err != nil {
 		return solveResult{}, fmt.Errorf("mount build contexts: %w", err)
 	}
@@ -346,7 +333,14 @@ func (r *Runtime) solveBuild(ctx context.Context, cmd *nodev1.BuildTemplate, wor
 	}
 	digest := response.ExporterResponse[exptypes.ExporterImageDigestKey]
 	mu.Lock()
-	fromDigests := mergeDigests(digests, digestSet(pinnedFromDigests(cmd.GetDockerfile(), cmd.GetBaseDigest())))
+	for _, pinned := range pinnedFromDigests(cmd.GetDockerfile(), cmd.GetBaseDigest()) {
+		digests[pinned] = struct{}{}
+	}
+	fromDigests := make([]string, 0, len(digests))
+	for resolved := range digests {
+		fromDigests = append(fromDigests, resolved)
+	}
+	sort.Strings(fromDigests)
 	mu.Unlock()
 	return solveResult{Digest: digest, FromDigests: fromDigests}, nil
 }
@@ -405,30 +399,6 @@ func pinnedFromDigests(text, baseDigest string) []string {
 	}
 	out := make([]string, 0, len(set))
 	for digest := range set {
-		out = append(out, digest)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func digestSet(digests []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(digests))
-	for _, digest := range digests {
-		set[digest] = struct{}{}
-	}
-	return set
-}
-
-// mergeDigests unions the Solve-resolved digests with the pinned fallback.
-func mergeDigests(sets ...map[string]struct{}) []string {
-	merged := map[string]struct{}{}
-	for _, set := range sets {
-		for digest := range set {
-			merged[digest] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(merged))
-	for digest := range merged {
 		out = append(out, digest)
 	}
 	sort.Strings(out)
@@ -578,15 +548,8 @@ func (r *Runtime) resumeBuilds(ctx context.Context) {
 }
 
 func writeBuildMarker(path string, marker buildMarker) error {
-	raw, err := json.Marshal(marker)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	raw, _ := json.Marshal(marker)
+	return writeFileAtomic(path, raw, 0o600)
 }
 
 // --- cgroup slice -------------------------------------------------------

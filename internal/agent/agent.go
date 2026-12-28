@@ -137,15 +137,8 @@ func SaveIdentity(path string, id Identity) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create identity directory: %w", err)
 	}
-	raw, err := json.Marshal(id)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return fmt.Errorf("write identity: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	raw, _ := json.Marshal(id)
+	if err := writeFileAtomic(path, raw, 0o600); err != nil {
 		return fmt.Errorf("write identity: %w", err)
 	}
 	return nil
@@ -284,7 +277,6 @@ func Run(ctx context.Context, opts RunOptions) error {
 	if err := PrepareDataRoot(opts.DataRoot); err != nil {
 		return err
 	}
-	removeLegacyResourceCache(opts.DataRoot)
 	if opts.VolumefsSocket == "" {
 		opts.VolumefsSocket = volumefs.DefaultControlSocket
 	}
@@ -382,18 +374,13 @@ func runOnce(ctx context.Context, server string, id Identity, opts RunOptions, v
 		}
 	}
 	if opts.Runtime == ProviderLocal {
-		if opts.localUser == nil {
-			return false, errors.New("runtime local needs --local-user")
-		}
 		rt = newLocalRuntime(opts.DataRoot, id.NodeID, *opts.localUser, agentBinDir())
 	}
 	defer rt.driver.close()
 	rt.buildkit = opts.Buildkit
 	rt.mesh = opts.mesh
 	rt.volumes = volumefs.Client{Socket: opts.VolumefsSocket}
-	if opts.volumeGenerationRefs != nil {
-		rt.volumeGenerationRefs = opts.volumeGenerationRefs
-	}
+	rt.volumeGenerationRefs = opts.volumeGenerationRefs
 	creds, err := transportCredentials(opts.CAPath, server)
 	if err != nil {
 		return false, err
@@ -523,7 +510,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 		rt.awaitDeliveries(sandboxID)
 		go runner.runtimeDied(sandboxID, generation) // a commit can retry for minutes
 	}
-	go rt.watchEvents(streamCtx, reportGone)
+	go rt.driver.watchEvents(streamCtx, reportGone)
 	// Repair what a previous Agent process, or an earlier connection, left
 	// unfinished (runtime.md §8).
 	go rt.reconcileRecords(streamCtx, reportGone)
@@ -591,7 +578,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 			// Runtime health is live: a daemon that dies mid-stream must stop
 			// receiving placements, not keep its startup verdict.
 			hctx, hcancel := context.WithTimeout(streamCtx, 5*time.Second)
-			if rt.healthy(hctx) {
+			if rt.driver.healthy(hctx) {
 				health = "healthy"
 			} else {
 				health = "unhealthy"
@@ -599,7 +586,7 @@ func runControlStream(ctx context.Context, conn *grpc.ClientConn, rt *Runtime, i
 			hcancel()
 			send(heartbeat())
 			// A container that died on a live Node is reported once.
-			go rt.scan(streamCtx, reportGone)
+			go rt.driver.scan(streamCtx, reportGone)
 		}
 	}
 }
