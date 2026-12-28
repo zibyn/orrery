@@ -197,39 +197,35 @@ func runPipe(dir string, spec Spec, ctl *controlServer) error {
 	// otherwise be counted in the baseline and look like a plain SIGKILL.
 	oomBefore := oomKills()
 	cmd := buildCommand(spec)
-	stdout, stderr, err := pipeOutputs(cmd)
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		return failStart(dir, err)
 	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return failStart(dir, err)
+	}
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
 	// A failed Start is the execve verdict: Go's own CLOEXEC status pipe is
 	// exactly the pipe runtime.md §4 describes.
 	if err := cmd.Start(); err != nil {
-		closePipes(stdout, stderr)
+		for _, f := range []*os.File{stdoutR, stdoutW, stderrR, stderrW} {
+			_ = f.Close()
+		}
 		return failCommandStart(dir, cmd, err)
 	}
 	// The child holds the write ends now; the parent closes its copies so the
 	// readers see EOF when the last writer exits.
-	stdout.w.Close() //nolint:errcheck // child owns the write end
-	stderr.w.Close() //nolint:errcheck // child owns the write end
+	_ = stdoutW.Close() //nolint:errcheck // child owns the write end
+	_ = stderrW.Close() //nolint:errcheck // child owns the write end
 
 	// The command is already running; a lost `started` record does not stop it.
 	_ = writeStarted(dir, time.Now().UTC())
 
-	ctlProc := newController(cmd.Process.Pid, spec.GraceSeconds)
-	done := make(chan struct{})
-	defer close(done)
-	if spec.TimeoutSeconds != nil && *spec.TimeoutSeconds > 0 {
-		time.AfterFunc(time.Duration(*spec.TimeoutSeconds)*time.Second, func() {
-			ctlProc.terminate("timed_out")
-		})
-	}
-	go func() {
-		select {
-		case <-ctl.cancels:
-			ctlProc.terminate("canceled")
-		case <-done:
-		}
-	}()
+	ctlProc, stop := startController(cmd.Process.Pid, spec, ctl)
+	defer stop()
 	select {
 	case <-ctl.cancels: // cancel arrived while the spec was still being applied
 		ctlProc.terminate("canceled")
@@ -238,8 +234,8 @@ func runPipe(dir string, spec Spec, ctl *controlServer) error {
 
 	var pumps sync.WaitGroup
 	pumps.Add(2)
-	go pump(stdout.r, FrameStdout, frames, &pumps)
-	go pump(stderr.r, FrameStderr, frames, &pumps)
+	go pump(stdoutR, FrameStdout, frames, &pumps)
+	go pump(stderrR, FrameStderr, frames, &pumps)
 	pumped := make(chan struct{})
 	go func() { pumps.Wait(); close(pumped) }()
 
@@ -251,51 +247,13 @@ func runPipe(dir string, spec Spec, ctl *controlServer) error {
 	select {
 	case <-pumped:
 	case <-time.After(100 * time.Millisecond):
-		_ = stdout.r.Close()
-		_ = stderr.r.Close()
+		_ = stdoutR.Close()
+		_ = stderrR.Close()
 		<-pumped
 	}
 
 	exit := resultOf(cmd.ProcessState, ctlProc.cause(), oomBefore)
 	return WriteExit(dir, exit)
-}
-
-type pipe struct {
-	r *os.File
-	w *os.File
-}
-
-func pipeOutputs(cmd *exec.Cmd) (pipe, pipe, error) {
-	stdout, err := newPipe()
-	if err != nil {
-		return pipe{}, pipe{}, err
-	}
-	stderr, err := newPipe()
-	if err != nil {
-		closePipes(stdout, stderr)
-		return pipe{}, pipe{}, err
-	}
-	cmd.Stdout, cmd.Stderr = stdout.w, stderr.w
-	return stdout, stderr, nil
-}
-
-func newPipe() (pipe, error) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		return pipe{}, err
-	}
-	return pipe{r: r, w: w}, nil
-}
-
-func closePipes(pipes ...pipe) {
-	for _, p := range pipes {
-		if p.r != nil {
-			_ = p.r.Close()
-		}
-		if p.w != nil {
-			_ = p.w.Close()
-		}
-	}
 }
 
 func buildCommand(spec Spec) *exec.Cmd {
@@ -368,6 +326,26 @@ func newController(pid int, graceSeconds int64) *controller {
 		grace = time.Duration(graceSeconds) * time.Second
 	}
 	return &controller{pid: pid, grace: grace}
+}
+
+// startController builds the controller and wires the spec's timeout and the
+// control connection's cancels into it. stop ends the cancel watcher.
+func startController(pid int, spec Spec, ctl *controlServer) (*controller, func()) {
+	ctlProc := newController(pid, spec.GraceSeconds)
+	done := make(chan struct{})
+	if spec.TimeoutSeconds != nil && *spec.TimeoutSeconds > 0 {
+		time.AfterFunc(time.Duration(*spec.TimeoutSeconds)*time.Second, func() {
+			ctlProc.terminate("timed_out")
+		})
+	}
+	go func() {
+		select {
+		case <-ctl.cancels:
+			ctlProc.terminate("canceled")
+		case <-done:
+		}
+	}()
+	return ctlProc, func() { close(done) }
 }
 
 func (c *controller) terminate(cause string) {

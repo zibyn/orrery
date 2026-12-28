@@ -40,7 +40,8 @@ func runPTY(dir string, spec Spec, ctl *controlServer) error {
 	slave.Close() //nolint:errcheck // the child owns it now
 	_ = writeStarted(dir, time.Now().UTC())
 
-	ctlProc := newController(cmd.Process.Pid, spec.GraceSeconds)
+	ctlProc, stop := startController(cmd.Process.Pid, spec, ctl)
+	defer stop()
 	idle := time.Duration(spec.PtyIdleSeconds) * time.Second
 	if idle <= 0 {
 		idle = defaultPTYIdle
@@ -50,18 +51,6 @@ func runPTY(dir string, spec Spec, ctl *controlServer) error {
 
 	done := make(chan struct{})
 	defer close(done)
-	go func() {
-		select {
-		case <-ctl.cancels:
-			ctlProc.terminate("canceled")
-		case <-done:
-		}
-	}()
-	if spec.TimeoutSeconds != nil && *spec.TimeoutSeconds > 0 {
-		time.AfterFunc(time.Duration(*spec.TimeoutSeconds)*time.Second, func() {
-			ctlProc.terminate("timed_out")
-		})
-	}
 	go session.relay(ctl, done)
 	go session.pump()
 

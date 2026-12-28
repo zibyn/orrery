@@ -186,9 +186,6 @@ func headFrames(frames []client.Frame) []client.Frame {
 
 // progress sends one notification per poll when the request carries a token.
 func progress(ctx context.Context, req *sdk.CallToolRequest, token any, outputBytes int64, state string) {
-	if token == nil {
-		return
-	}
 	_ = req.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{
 		ProgressToken: token,
 		Progress:      float64(outputBytes),

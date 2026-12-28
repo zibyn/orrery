@@ -63,16 +63,21 @@ func ParseImportRef(raw string) (name.Reference, error) {
 	return tag, nil
 }
 
+func remoteOpts(ctx context.Context, auth *Credential) []remote.Option {
+	opts := []remote.Option{remote.WithContext(ctx)}
+	if auth != nil {
+		opts = append(opts, remote.WithAuthFromKeychain(auth.Keychain()))
+	}
+	return opts
+}
+
 // Resolve pins ref to a digest. A tag is read once, here, so the import copies
 // what it named at submit time even if it moves while the copy runs.
 func Resolve(ctx context.Context, ref name.Reference, auth *Credential) (name.Digest, error) {
 	if digest, ok := ref.(name.Digest); ok {
 		return digest, nil
 	}
-	opts := []remote.Option{remote.WithContext(ctx)}
-	if auth != nil {
-		opts = append(opts, remote.WithAuthFromKeychain(auth.Keychain()))
-	}
+	opts := remoteOpts(ctx, auth)
 	desc, err := remote.Head(ref, opts...)
 	if err != nil {
 		return name.Digest{}, fmt.Errorf("resolve %s: %w", ref, err)
@@ -187,12 +192,6 @@ func (c *Credential) Get(host string) (authn.AuthConfig, bool) {
 	return cfg, ok
 }
 
-// Has reports whether the document holds credentials for host.
-func (c *Credential) Has(host string) bool {
-	_, ok := c.Get(host)
-	return ok
-}
-
 // Keychain resolves a registry host to its credentials.
 func (c *Credential) Keychain() authn.Keychain { return keychain{c} }
 
@@ -217,10 +216,7 @@ func VerifyDigest(ctx context.Context, ref string, auth *Credential) error {
 	if err != nil {
 		return fmt.Errorf("invalid digest reference %q: %w", ref, err)
 	}
-	opts := []remote.Option{remote.WithContext(ctx)}
-	if auth != nil {
-		opts = append(opts, remote.WithAuthFromKeychain(auth.Keychain()))
-	}
+	opts := remoteOpts(ctx, auth)
 	desc, err := remote.Head(target, opts...)
 	if err != nil {
 		return fmt.Errorf("verify %s: %w", target, err)
@@ -239,10 +235,7 @@ func DeleteManifest(ctx context.Context, ref string, auth *Credential) error {
 	if err != nil {
 		return err
 	}
-	opts := []remote.Option{remote.WithContext(ctx)}
-	if auth != nil {
-		opts = append(opts, remote.WithAuthFromKeychain(auth.Keychain()))
-	}
+	opts := remoteOpts(ctx, auth)
 	err = remote.Delete(parsed, opts...)
 	var transportErr *transport.Error
 	if errors.As(err, &transportErr) && transportErr.StatusCode == http.StatusNotFound {
@@ -254,10 +247,7 @@ func DeleteManifest(ctx context.Context, ref string, auth *Credential) error {
 // Import copies a source image or the whole index to target, preserving the
 // source digest, and verifies that the registry now serves that digest.
 func Import(ctx context.Context, source name.Digest, target name.Digest, sourceAuth, targetAuth *Credential) error {
-	sourceOpts := []remote.Option{remote.WithContext(ctx)}
-	if sourceAuth != nil {
-		sourceOpts = append(sourceOpts, remote.WithAuthFromKeychain(sourceAuth.Keychain()))
-	}
+	sourceOpts := remoteOpts(ctx, sourceAuth)
 	desc, err := remote.Get(source, sourceOpts...)
 	if err != nil {
 		return fmt.Errorf("read source %s: %w", source, err)
@@ -265,10 +255,7 @@ func Import(ctx context.Context, source name.Digest, target name.Digest, sourceA
 	if desc.Digest.String() != source.DigestStr() {
 		return fmt.Errorf("source served %s, requested %s", desc.Digest, source.DigestStr())
 	}
-	targetOpts := []remote.Option{remote.WithContext(ctx)}
-	if targetAuth != nil {
-		targetOpts = append(targetOpts, remote.WithAuthFromKeychain(targetAuth.Keychain()))
-	}
+	targetOpts := remoteOpts(ctx, targetAuth)
 	if desc.MediaType.IsIndex() {
 		index, err := desc.ImageIndex()
 		if err != nil {

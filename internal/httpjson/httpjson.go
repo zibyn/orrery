@@ -11,43 +11,31 @@ import (
 
 // The error catalog is closed (api.md §2). A new situation needs a spec change,
 // not a new code.
-var problemStatus = map[string]int{
-	"invalid_request":     http.StatusBadRequest,
-	"unauthenticated":     http.StatusUnauthorized,
-	"permission_denied":   http.StatusForbidden,
-	"not_found":           http.StatusNotFound,
-	"conflict":            http.StatusConflict,
-	"precondition_failed": http.StatusPreconditionFailed,
-	"payload_too_large":   http.StatusRequestEntityTooLarge,
-	"unsupported":         http.StatusUnprocessableEntity,
-	"quota_exceeded":      http.StatusTooManyRequests,
-	"rate_limited":        http.StatusTooManyRequests,
-	"internal":            http.StatusInternalServerError,
-	"unavailable":         http.StatusServiceUnavailable,
-}
-
-var problemTitle = map[string]string{
-	"invalid_request":     "Invalid request",
-	"unauthenticated":     "Unauthenticated",
-	"permission_denied":   "Permission denied",
-	"not_found":           "Not found",
-	"conflict":            "Conflict",
-	"precondition_failed": "Precondition failed",
-	"payload_too_large":   "Payload too large",
-	"unsupported":         "Unsupported",
-	"quota_exceeded":      "Quota exceeded",
-	"rate_limited":        "Rate limited",
-	"internal":            "Internal error",
-	"unavailable":         "Unavailable",
+var problems = map[string]struct {
+	status int
+	title  string
+}{
+	"invalid_request":     {http.StatusBadRequest, "Invalid request"},
+	"unauthenticated":     {http.StatusUnauthorized, "Unauthenticated"},
+	"permission_denied":   {http.StatusForbidden, "Permission denied"},
+	"not_found":           {http.StatusNotFound, "Not found"},
+	"conflict":            {http.StatusConflict, "Conflict"},
+	"precondition_failed": {http.StatusPreconditionFailed, "Precondition failed"},
+	"payload_too_large":   {http.StatusRequestEntityTooLarge, "Payload too large"},
+	"unsupported":         {http.StatusUnprocessableEntity, "Unsupported"},
+	"quota_exceeded":      {http.StatusTooManyRequests, "Quota exceeded"},
+	"rate_limited":        {http.StatusTooManyRequests, "Rate limited"},
+	"internal":            {http.StatusInternalServerError, "Internal error"},
+	"unavailable":         {http.StatusServiceUnavailable, "Unavailable"},
 }
 
 // Title returns the problem title for a catalog code.
-func Title(code string) string { return problemTitle[code] }
+func Title(code string) string { return problems[code].title }
 
 // CodeForStatus returns the catalog code for an HTTP status.
 func CodeForStatus(status int) string {
-	for code, s := range problemStatus {
-		if s == status {
+	for code, p := range problems {
+		if p.status == status {
 			return code
 		}
 	}
@@ -63,14 +51,14 @@ func Problem(w http.ResponseWriter, code, detail string) {
 // members, such as the Git credential's authorize_url (api.md §3). A name that
 // would shadow a standard member is ignored.
 func ProblemWith(w http.ResponseWriter, code, detail string, extra map[string]any) {
-	status, ok := problemStatus[code]
+	p, ok := problems[code]
 	if !ok {
-		status, code = http.StatusInternalServerError, "internal"
+		p, code = problems["internal"], "internal"
 	}
 	body := map[string]any{
 		"type":   "about:blank",
-		"title":  problemTitle[code],
-		"status": status,
+		"title":  p.title,
+		"status": p.status,
 		"code":   code,
 	}
 	if detail != "" {
@@ -82,7 +70,7 @@ func ProblemWith(w http.ResponseWriter, code, detail string, extra map[string]an
 		}
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
+	w.WriteHeader(p.status)
 	_ = json.NewEncoder(w).Encode(body)
 }
 
