@@ -145,7 +145,7 @@ func (s *Server) validateTokenRequest(req createTokenRequest, admin bool) (code,
 	if !validDisplayName(req.Name) {
 		return "invalid_request", "name must be non-empty, trimmed, and at most 255 characters", false
 	}
-	if !validScope(req.Scope) {
+	if req.Scope != "read_only" && req.Scope != "user" && req.Scope != "admin" {
 		return "invalid_request", "scope must be read_only, user, or admin", false
 	}
 	if req.Scope == "admin" && !admin {

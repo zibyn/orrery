@@ -67,11 +67,7 @@ func (r *Runtime) deliverExecSpec(ctx context.Context, sandboxID, execID uuid.UU
 		spec.PtyIdleSeconds = cmd.PtyIdleSeconds
 		spec.Stdin = nil
 	}
-	raw, err := json.Marshal(spec)
-	if err != nil {
-		conn.Close() //nolint:errcheck // nothing to flush
-		return err
-	}
+	raw, _ := json.Marshal(spec)
 	if _, err := conn.Write(append(raw, '\n')); err != nil {
 		conn.Close() //nolint:errcheck // write already failed
 		return fmt.Errorf("send spec: %w", err)
@@ -118,22 +114,16 @@ func (r *Runtime) cancelExec(ctx context.Context, sandboxID, execID uuid.UUID) e
 	}
 	// Only the Exec's own Sandbox: any Sandbox can create run/<exec_id>.
 	dir := filepath.Join(sandboxRunPath(r.dataRoot, sandboxID), execID.String())
-	deadline := time.Now().Add(execDial)
-	for {
-		if conn, err := r.dialCtl(dir, execID); err == nil {
-			_, writeErr := conn.Write([]byte("cancel\n"))
-			conn.Close() //nolint:errcheck // one line
-			return writeErr
-		}
-		if time.Now().After(deadline) {
-			return errors.New("supervisor socket never appeared")
-		}
-		select {
-		case <-ctx.Done():
+	conn, err := dialUnix(ctx, func() (net.Conn, error) { return r.dialCtl(dir, execID) }, execDial)
+	if err != nil {
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
 		}
+		return errors.New("supervisor socket never appeared")
 	}
+	_, writeErr := conn.Write([]byte("cancel\n"))
+	conn.Close() //nolint:errcheck // one line
+	return writeErr
 }
 
 // dialUnix retries dial until it connects or timeout passes.

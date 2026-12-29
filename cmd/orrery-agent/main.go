@@ -50,10 +50,6 @@ func main() {
 			err = volumeFS(ctx, os.Args[2:])
 		case "supervisor":
 			err = supervise(os.Args[2:])
-		case "init", "probe":
-			// runtime.md names the mounted binary `/.orrery/bin/supervisor` and calls
-			// it as `supervisor init|probe`, so accept the mode on its own too.
-			err = supervise(os.Args[1:])
 		default:
 			usage()
 		}

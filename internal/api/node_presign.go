@@ -39,7 +39,7 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 		// Volumes read their content through Generations, not manifests.
 		return nil, status.Error(codes.InvalidArgument, "manifests are not supported")
 	}
-	if lists := nonEmpty(req.GetSha256()) + nonEmpty(req.GetGenerations()); lists != 1 {
+	if hasSHA, hasGen := len(req.GetSha256()) > 0, len(req.GetGenerations()) > 0; hasSHA == hasGen {
 		return nil, status.Error(codes.InvalidArgument, "exactly one of sha256 or generations is required")
 	}
 	if n.s.objects == nil {
@@ -110,13 +110,6 @@ func (n *nodeService) Presign(ctx context.Context, req *nodev1.PresignRequest) (
 	return resp, nil
 }
 
-func nonEmpty(list []string) int {
-	if len(list) == 0 {
-		return 0
-	}
-	return 1
-}
-
 // authorizeGeneration reports whether a Generation manifest may be signed:
 // GET for the head of a Sandbox on this Node, PUT for an open upload of one
 // (node-protocol.md "Presign").
@@ -160,9 +153,6 @@ func (s *Server) authorizeSandboxObject(ctx context.Context, node store.Node, sh
 // returns the owner whose CAS key the URL addresses (the CAS model: keys are
 // owner-scoped).
 func (s *Server) authorizePublishObject(ctx context.Context, node store.Node, sha256 string) (uuid.UUID, bool, error) {
-	if s.objects == nil {
-		return uuid.Nil, false, nil
-	}
 	owner, err := s.q.FindGenerationUploadObjectOwner(ctx, store.FindGenerationUploadObjectOwnerParams{
 		NodeID: node.ID, Sha256: sha256,
 	})

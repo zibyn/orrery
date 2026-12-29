@@ -170,7 +170,7 @@ func (s *Server) servePortGateway(w http.ResponseWriter, r *http.Request, sandbo
 			Value:    s.signPortTicket(ticket),
 			Path:     "/",
 			HttpOnly: true,
-			Secure:   requestIsSecure(r),
+			Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   int(portGrantTTL.Seconds()),
 		})
@@ -229,10 +229,6 @@ func (s *Server) gatewaySandbox(w http.ResponseWriter, r *http.Request, id uuid.
 		return store.Sandbox{}, false
 	}
 	return sb, true
-}
-
-func requestIsSecure(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // proxyPort forwards one Gateway request onto the Sandbox's port over the

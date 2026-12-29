@@ -369,14 +369,11 @@ func TestUsageSamplesForgottenWhenSandboxLeavesReady(t *testing.T) {
 	}
 	assertNoSamples("after idle stop")
 
-	// A Sandbox marked failed from the Reconciler leaves ready without a REST
-	// call either.
-	failed, _ := recordFresh()
-	sb, err := a.s.q.GetSandbox(a.ctx, uuid.MustParse(failed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.s.reconcile.fail(a.ctx, sb, "runtime_lost")
+	// A Sandbox whose commit failed leaves ready without a REST call either.
+	failed, node := recordFresh()
+	(&nodeService{s: a.s}).recordSandboxObserved(a.ctx, node, &nodev1.SandboxObserved{
+		SandboxId: failed, Generation: 1, Phase: "commit_failed",
+	})
 	assertNoSamples("after failed mark")
 
 	// The same holds for a failure the Agent observes.

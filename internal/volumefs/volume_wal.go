@@ -168,7 +168,9 @@ func openLog(dir string) (*volumeLog, error) {
 	for _, n := range segs {
 		file, err := os.OpenFile(w.segPath(n), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {
-			w.close()
+			for _, open := range w.open {
+				open.Close() //nolint:errcheck // abandoned
+			}
 			return nil, err
 		}
 		w.open[n], w.cur, w.curN = file, file, n
@@ -180,14 +182,6 @@ func openLog(dir string) (*volumeLog, error) {
 	// first flush after a replay sync the segment.
 	w.appended = 1
 	return w, nil
-}
-
-func (w *volumeLog) close() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, file := range w.open {
-		file.Close() //nolint:errcheck // flushed or abandoned
-	}
 }
 
 // appendLog appends r to the current segment; f.treeMu is held.
@@ -344,7 +338,7 @@ func (f *volumeFS) checkpoint(n int, b walBase) error {
 	if err := syncDir(filepath.Join(filepath.Dir(w.dir), "objects")); err != nil {
 		return err
 	}
-	if err := writeFileSynced(w.basePath(n), data); err != nil {
+	if err := writeFileAtomic(w.basePath(n), data, true); err != nil {
 		return err
 	}
 	w.mu.Lock()
@@ -361,29 +355,6 @@ func (f *volumeFS) checkpoint(n int, b walBase) error {
 		}
 	}
 	return nil
-}
-
-// writeFileSynced is writeFileAtomic, durable on return.
-func writeFileSynced(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
 }
 
 // startLog begins a fresh log at f's tree: segment 1 and its checkpoint.

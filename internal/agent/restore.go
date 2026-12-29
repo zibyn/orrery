@@ -65,7 +65,7 @@ func (r *Runtime) restoreFilesystem(ctx context.Context, id uuid.UUID, genID, ro
 	if err != nil {
 		return fmt.Errorf("read Generation %s: %w", genID, err)
 	}
-	cache, err := volumefs.NewCache(blockCachePath(r.dataRoot), presignFunc(r.presignGET))
+	cache, err := volumefs.NewCache(blockCachePath(r.dataRoot), runtimePresigner{r})
 	if err != nil {
 		return err
 	}

@@ -132,58 +132,55 @@ func isEscapeErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "escapes from parent")
 }
 
-// writeFileProblem and its siblings keep the Agent's file handlers readable;
-// the wire format itself is shared with the Control Plane API.
-func writeFileProblem(w http.ResponseWriter, code, detail string) {
-	httpjson.Problem(w, code, detail)
-}
-
 func writeFileError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errBadPath), isEscapeErr(err):
-		writeFileProblem(w, "invalid_request", errBadPath.Error())
+		httpjson.Problem(w, "invalid_request", errBadPath.Error())
 	case errors.Is(err, errMountPath):
-		writeFileProblem(w, "invalid_request", errMountPath.Error())
+		httpjson.Problem(w, "invalid_request", errMountPath.Error())
 	case errors.Is(err, fs.ErrNotExist):
-		writeFileProblem(w, "not_found", "no such file or directory")
+		httpjson.Problem(w, "not_found", "no such file or directory")
 	case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, fs.ErrExist):
-		writeFileProblem(w, "conflict", "the directory is not empty or the target exists")
+		httpjson.Problem(w, "conflict", "the directory is not empty or the target exists")
 	case errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.ENOTDIR):
-		writeFileProblem(w, "invalid_request", "the path has the wrong file type")
+		httpjson.Problem(w, "invalid_request", "the path has the wrong file type")
 	case errors.Is(err, fs.ErrPermission):
-		writeFileProblem(w, "conflict", "the file operation is not permitted")
+		httpjson.Problem(w, "conflict", "the file operation is not permitted")
 	default:
-		writeFileProblem(w, "internal", "")
+		httpjson.Problem(w, "internal", "")
 	}
 }
 
-func writeFileJSON(w http.ResponseWriter, status int, v any) {
-	httpjson.JSON(w, status, v)
-}
-
-func decodeFileJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	return httpjson.Decode(w, r, dst)
+// resolveOrWriteError resolves raw inside sfs, writing the error response when
+// it fails.
+func resolveOrWriteError(w http.ResponseWriter, sfs sandboxFS, raw string) (string, bool) {
+	path, err := sfs.resolve(raw)
+	if err != nil {
+		writeFileError(w, err)
+		return "", false
+	}
+	return path, true
 }
 
 // withSandboxFS opens a running Sandbox's filesystem (api.md §5).
 func (r *Runtime) withSandboxFS(w http.ResponseWriter, req *http.Request, fn func(root *os.Root, sfs sandboxFS)) {
 	sid, err := uuid.Parse(req.PathValue("id"))
 	if err != nil {
-		writeFileProblem(w, "invalid_request", "sandbox id must be a UUID")
+		httpjson.Problem(w, "invalid_request", "sandbox id must be a UUID")
 		return
 	}
 	sfs, err := r.driver.filesystem(req.Context(), sid)
 	if errors.Is(err, errNotRunning) {
-		writeFileProblem(w, "not_found", err.Error())
+		httpjson.Problem(w, "not_found", err.Error())
 		return
 	}
 	if err != nil {
-		writeFileProblem(w, "internal", "find the Sandbox's filesystem")
+		httpjson.Problem(w, "internal", "find the Sandbox's filesystem")
 		return
 	}
 	root, err := os.OpenRoot(sfs.dir)
 	if err != nil {
-		writeFileProblem(w, "internal", "open the Sandbox's filesystem")
+		httpjson.Problem(w, "internal", "open the Sandbox's filesystem")
 		return
 	}
 	defer root.Close() //nolint:errcheck // read-only handle
@@ -193,9 +190,8 @@ func (r *Runtime) withSandboxFS(w http.ResponseWriter, req *http.Request, fn fun
 func (r *Runtime) handleFileList(w http.ResponseWriter, req *http.Request) {
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 		raw := req.URL.Query().Get("path")
-		path, err := sfs.resolve(raw)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, raw)
+		if !ok {
 			return
 		}
 		info, err := root.Lstat(path)
@@ -204,7 +200,7 @@ func (r *Runtime) handleFileList(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if !info.IsDir() {
-			writeFileProblem(w, "invalid_request", "path is not a directory")
+			httpjson.Problem(w, "invalid_request", "path is not a directory")
 			return
 		}
 		entries, err := fs.ReadDir(root.FS(), path)
@@ -222,16 +218,15 @@ func (r *Runtime) handleFileList(w http.ResponseWriter, req *http.Request) {
 			entry.Path = sfs.show(raw, entry.Path)
 			list.Items = append(list.Items, entry)
 		}
-		writeFileJSON(w, http.StatusOK, list)
+		httpjson.JSON(w, http.StatusOK, list)
 	})
 }
 
 func (r *Runtime) handleFileStat(w http.ResponseWriter, req *http.Request) {
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 		raw := req.URL.Query().Get("path")
-		path, err := sfs.resolve(raw)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, raw)
+		if !ok {
 			return
 		}
 		info, err := root.Lstat(path)
@@ -241,7 +236,7 @@ func (r *Runtime) handleFileStat(w http.ResponseWriter, req *http.Request) {
 		}
 		entry := fileEntryFor(root, path, info)
 		entry.Path = sfs.show(raw, path)
-		writeFileJSON(w, http.StatusOK, entry)
+		httpjson.JSON(w, http.StatusOK, entry)
 	})
 }
 
@@ -250,13 +245,12 @@ func (r *Runtime) handleFileContent(w http.ResponseWriter, req *http.Request) {
 	case http.MethodGet:
 		r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 			raw := req.URL.Query().Get("path")
-			path, err := sfs.resolve(raw)
-			if err != nil {
-				writeFileError(w, err)
+			path, ok := resolveOrWriteError(w, sfs, raw)
+			if !ok {
 				return
 			}
 			if path == "." {
-				writeFileProblem(w, "invalid_request", "path must name a file")
+				httpjson.Problem(w, "invalid_request", "path must name a file")
 				return
 			}
 			// Lstat first: opening a FIFO or device would block or read
@@ -267,11 +261,11 @@ func (r *Runtime) handleFileContent(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			if !info.Mode().IsRegular() {
-				writeFileProblem(w, "invalid_request", "path is not a regular file")
+				httpjson.Problem(w, "invalid_request", "path is not a regular file")
 				return
 			}
 			if info.Size() > maxFileSize {
-				writeFileProblem(w, "payload_too_large", "files are limited to 5 GiB")
+				httpjson.Problem(w, "payload_too_large", "files are limited to 5 GiB")
 				return
 			}
 			f, err := root.Open(path)
@@ -288,7 +282,7 @@ func (r *Runtime) handleFileContent(w http.ResponseWriter, req *http.Request) {
 			// fstat after open: the name may have been swapped between the
 			// checks and the open (TOCTOU), so the inode must be the same.
 			if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-				writeFileProblem(w, "invalid_request", "the path changed while it was opened")
+				httpjson.Problem(w, "invalid_request", "the path changed while it was opened")
 				return
 			}
 			// ServeContent implements Range, Content-Length and 206 responses.
@@ -297,18 +291,17 @@ func (r *Runtime) handleFileContent(w http.ResponseWriter, req *http.Request) {
 	case http.MethodPut:
 		r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 			raw := req.URL.Query().Get("path")
-			path, err := sfs.resolve(raw)
-			if err != nil {
-				writeFileError(w, err)
+			path, ok := resolveOrWriteError(w, sfs, raw)
+			if !ok {
 				return
 			}
 			if path == "." {
-				writeFileProblem(w, "invalid_request", "path must name a file")
+				httpjson.Problem(w, "invalid_request", "path must name a file")
 				return
 			}
 			n, err := writeAtomic(root, path, req.Body, 0o666)
 			if errors.Is(err, errTooLarge) || n > maxFileSize {
-				writeFileProblem(w, "payload_too_large", "files are limited to 5 GiB")
+				httpjson.Problem(w, "payload_too_large", "files are limited to 5 GiB")
 				return
 			}
 			if err != nil {
@@ -322,17 +315,16 @@ func (r *Runtime) handleFileContent(w http.ResponseWriter, req *http.Request) {
 
 func (r *Runtime) handleFileMkdir(w http.ResponseWriter, req *http.Request) {
 	var body pathRequest
-	if !decodeFileJSON(w, req, &body) {
+	if !httpjson.Decode(w, req, &body) {
 		return
 	}
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
-		path, err := sfs.resolve(body.Path)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, body.Path)
+		if !ok {
 			return
 		}
 		if path == "." {
-			writeFileProblem(w, "invalid_request", "path must name a directory")
+			httpjson.Problem(w, "invalid_request", "path must name a directory")
 			return
 		}
 		if err := ensureDir(root, path); err != nil {
@@ -345,22 +337,20 @@ func (r *Runtime) handleFileMkdir(w http.ResponseWriter, req *http.Request) {
 
 func (r *Runtime) handleFileMove(w http.ResponseWriter, req *http.Request) {
 	var body moveRequest
-	if !decodeFileJSON(w, req, &body) {
+	if !httpjson.Decode(w, req, &body) {
 		return
 	}
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
-		from, err := sfs.resolve(body.From)
-		if err != nil {
-			writeFileError(w, err)
+		from, ok := resolveOrWriteError(w, sfs, body.From)
+		if !ok {
 			return
 		}
-		to, err := sfs.resolve(body.To)
-		if err != nil {
-			writeFileError(w, err)
+		to, ok := resolveOrWriteError(w, sfs, body.To)
+		if !ok {
 			return
 		}
 		if sfs.isRoot(from) || sfs.isRoot(to) {
-			writeFileProblem(w, "invalid_request", "the root and /workspace cannot be moved")
+			httpjson.Problem(w, "invalid_request", "the root and /workspace cannot be moved")
 			return
 		}
 		if err := root.Rename(from, to); err != nil {
@@ -374,13 +364,12 @@ func (r *Runtime) handleFileMove(w http.ResponseWriter, req *http.Request) {
 func (r *Runtime) handleFileDelete(w http.ResponseWriter, req *http.Request) {
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 		raw := req.URL.Query().Get("path")
-		path, err := sfs.resolve(raw)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, raw)
+		if !ok {
 			return
 		}
 		if sfs.isRoot(path) {
-			writeFileProblem(w, "invalid_request", "the root and /workspace cannot be deleted")
+			httpjson.Problem(w, "invalid_request", "the root and /workspace cannot be deleted")
 			return
 		}
 		// Remove deletes a file, a symlink, or an empty directory; a non-empty
@@ -396,9 +385,8 @@ func (r *Runtime) handleFileDelete(w http.ResponseWriter, req *http.Request) {
 func (r *Runtime) handleArchiveGet(w http.ResponseWriter, req *http.Request) {
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 		raw := req.URL.Query().Get("path")
-		path, err := sfs.resolve(raw)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, raw)
+		if !ok {
 			return
 		}
 		if _, err := root.Lstat(path); err != nil {
@@ -408,7 +396,7 @@ func (r *Runtime) handleArchiveGet(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/x-tar")
 		tw := tar.NewWriter(w)
 		fsys := root.FS()
-		err = fs.WalkDir(fsys, path, func(p string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(fsys, path, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -473,9 +461,8 @@ func (r *Runtime) handleArchiveGet(w http.ResponseWriter, req *http.Request) {
 func (r *Runtime) handleArchivePut(w http.ResponseWriter, req *http.Request) {
 	r.withSandboxFS(w, req, func(root *os.Root, sfs sandboxFS) {
 		raw := req.URL.Query().Get("path")
-		path, err := sfs.resolve(raw)
-		if err != nil {
-			writeFileError(w, err)
+		path, ok := resolveOrWriteError(w, sfs, raw)
+		if !ok {
 			return
 		}
 		if err := ensureDir(root, path); err != nil {
@@ -495,12 +482,12 @@ func (r *Runtime) handleArchivePut(w http.ResponseWriter, req *http.Request) {
 				break
 			}
 			if err != nil {
-				writeFileProblem(w, "invalid_request", "invalid tar archive: "+err.Error())
+				httpjson.Problem(w, "invalid_request", "invalid tar archive: "+err.Error())
 				return
 			}
 			name, err := tarLocalPath(hdr.Name)
 			if err != nil {
-				writeFileProblem(w, "invalid_request", "the archive contains a path that escapes")
+				httpjson.Problem(w, "invalid_request", "the archive contains a path that escapes")
 				return
 			}
 			if name == "." {
@@ -523,7 +510,7 @@ func (r *Runtime) handleArchivePut(w http.ResponseWriter, req *http.Request) {
 				}
 				if _, err := writeAtomic(dst, name, tr, mode); err != nil {
 					if errors.Is(err, errTooLarge) {
-						writeFileProblem(w, "payload_too_large", "files are limited to 5 GiB")
+						httpjson.Problem(w, "payload_too_large", "files are limited to 5 GiB")
 						return
 					}
 					writeFileError(w, err)
@@ -532,10 +519,10 @@ func (r *Runtime) handleArchivePut(w http.ResponseWriter, req *http.Request) {
 			case tar.TypeSymlink:
 				// The write direction never creates links: a tree the Sandbox
 				// can write can plant src -> /etc (research §9 rule ②).
-				writeFileProblem(w, "invalid_request", "archives may not create symbolic links")
+				httpjson.Problem(w, "invalid_request", "archives may not create symbolic links")
 				return
 			default:
-				writeFileProblem(w, "invalid_request", "the archive contains a special file")
+				httpjson.Problem(w, "invalid_request", "the archive contains a special file")
 				return
 			}
 		}

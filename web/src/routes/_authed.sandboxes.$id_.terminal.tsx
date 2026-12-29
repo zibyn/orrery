@@ -4,18 +4,10 @@ import { ScrollText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Terminal as XTerminal } from '@xterm/xterm'
 
-import { api, type CreateExecRequest, type Exec, type PtyExitFrame, type Sandbox } from '@/api'
-import { PageHeader } from '@/components/page-header'
+import { api, type CreateExecRequest, type Exec, type PtyExitFrame } from '@/api'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
 import { StatusBadge } from '@/components/status-badge'
 import { TerminalView } from '@/components/terminal'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -23,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { consoleWebSocketUrl, formatExecResult, parseArgv } from '@/lib/exec-stream'
 import { useLocale } from '@/lib/i18n'
 import { notifyError } from '@/lib/notify'
+import { sandboxQuery } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { m } from '@/paraglide/messages'
 
@@ -49,10 +42,7 @@ function TerminalPage() {
   const [exit, setExit] = useState('')
   const socketRef = useRef<WebSocket | null>(null)
   // Shares the detail page's cache, so the breadcrumb shows the name.
-  const sandbox = useQuery({
-    queryKey: ['sandbox', id],
-    queryFn: () => api<Sandbox>('GET', `/sandboxes/${id}`),
-  })
+  const sandbox = useQuery(sandboxQuery(id))
 
   const create = useMutation({
     mutationFn: () => {
@@ -166,23 +156,13 @@ function TerminalPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes" />}>{m.nav_sandboxes()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes/$id" params={{ id }} />}>
-                  {sandbox.data?.name ?? id}
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.terminal_title()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[
+              { label: m.nav_sandboxes(), to: '/sandboxes' },
+              { label: sandbox.data?.name ?? id, to: '/sandboxes/$id', params: { id } },
+            ]}
+            current={m.terminal_title()}
+          />
         }
         title={m.terminal_title()}
         actions={

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -29,8 +28,8 @@ type egressMode struct {
 // egressRule is one entry of a resolved Egress Policy. The first entry that
 // matches a destination decides.
 type egressRule struct {
-	dest   nodeproto.EgressEntry
-	accept bool
+	Dest   nodeproto.EgressEntry `json:"dest"`
+	Accept bool                  `json:"accept"`
 }
 
 var anywhere = nodeproto.EgressEntry{Prefix: netip.MustParsePrefix("0.0.0.0/0")}
@@ -45,7 +44,7 @@ func resolveEgressPolicy(allow, deny []string, mode egressMode) ([]egressRule, e
 			if err != nil {
 				return err
 			}
-			policy = append(policy, egressRule{dest: entry, accept: accept})
+			policy = append(policy, egressRule{Dest: entry, Accept: accept})
 		}
 		return nil
 	}
@@ -57,9 +56,9 @@ func resolveEgressPolicy(allow, deny []string, mode egressMode) ([]egressRule, e
 	}
 	switch mode.name {
 	case nodeproto.EgressOpen:
-		policy = append(policy, egressRule{dest: anywhere, accept: true})
+		policy = append(policy, egressRule{Dest: anywhere, Accept: true})
 	case nodeproto.EgressNone:
-		policy = append(policy, egressRule{dest: anywhere})
+		policy = append(policy, egressRule{Dest: anywhere})
 	case nodeproto.EgressAllowlist:
 		if len(mode.allow) == 0 {
 			return nil, errors.New("egress mode allowlist needs a non-empty allow")
@@ -67,7 +66,7 @@ func resolveEgressPolicy(allow, deny []string, mode egressMode) ([]egressRule, e
 		if err := add(mode.allow, true); err != nil {
 			return nil, err
 		}
-		policy = append(policy, egressRule{dest: anywhere})
+		policy = append(policy, egressRule{Dest: anywhere})
 	default:
 		return nil, fmt.Errorf("unknown egress mode %q", mode.name)
 	}
@@ -126,26 +125,6 @@ func (r *Runtime) egressPolicy(mode egressMode) ([]egressRule, error) {
 }
 
 func egressChain(id uuid.UUID) string { return "sandbox-" + id.String() }
-
-// MarshalJSON records a resolved entry in network.json, so a render after an
-// Agent restart uses the Rules held at Create (runtime.md §13).
-func (r egressRule) MarshalJSON() ([]byte, error) {
-	return json.Marshal(egressRuleJSON{r.dest, r.accept})
-}
-
-func (r *egressRule) UnmarshalJSON(raw []byte) error {
-	var v egressRuleJSON
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return err
-	}
-	r.dest, r.accept = v.Dest, v.Accept
-	return nil
-}
-
-type egressRuleJSON struct {
-	Dest   nodeproto.EgressEntry `json:"dest"`
-	Accept bool                  `json:"accept"`
-}
 
 // networkState is the local state the Agent-owned nftables tables are
 // rendered from: every local Sandbox's recorded network, the Sandbox
@@ -305,10 +284,10 @@ func renderNetwork(state networkState) []nftTable {
 		}
 		for _, rule := range network.Policy {
 			verdict := "drop"
-			if rule.accept {
+			if rule.Accept {
 				verdict = "accept"
 			}
-			chain.rules = append(chain.rules, nftRule{daddr: rule.dest.Prefix, port: rule.dest.Port, verdict: verdict})
+			chain.rules = append(chain.rules, nftRule{daddr: rule.Dest.Prefix, port: rule.Dest.Port, verdict: verdict})
 		}
 		table.chains = append(table.chains, chain)
 	}

@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"syscall"
 
 	"github.com/google/uuid"
-	"github.com/hanwen/go-fuse/v2/fuse"
 
 	"github.com/zibyn/orrery/internal/generation"
 	"github.com/zibyn/orrery/internal/manifest"
@@ -87,23 +84,9 @@ func (d *daemon) mountGeneration(generation string, m generation.Manifest) error
 	if err != nil {
 		return err
 	}
-	dir := d.generationDir(generation)
-	detach(dir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	srv, err := fuse.NewServer(newRawFS(rm, d.store, d.cfg.Log), dir, generationMountOptions(generation))
-	if err != nil {
-		return fmt.Errorf("mount Generation %s: %w", generation, err)
-	}
-	mt := &mount{address: generation, dir: dir, srv: srv, generation: true}
-	d.serve(mt)
-	if err := srv.WaitMount(); err != nil {
-		delete(d.generations, generation)
-		detach(dir)
-		return err
-	}
-	return nil
+	mt := &mount{address: generation, generation: true}
+	return d.startMount(mt, newRawFS(rm, d.store, d.cfg.Log), d.generationDir(generation),
+		generationMountOptions(generation), "Generation "+generation, d.generations)
 }
 
 // readOnlyManifest serves a Generation tree through the Resource file
@@ -222,23 +205,8 @@ func (d *daemon) mountVolume(volume, head string, m generation.Manifest) error {
 // serveVolume mounts fs at its Volume's mount point; a dead mount a crashed
 // daemon left there is detached first.
 func (d *daemon) serveVolume(volume string, fs *volumeFS) error {
-	mnt := volumeMountDir(fs.dir)
-	detach(mnt)
-	if err := os.MkdirAll(mnt, 0o755); err != nil {
-		return err
-	}
-	srv, err := fuse.NewServer(fs, mnt, volumeMountOptions(volume))
-	if err != nil {
-		return fmt.Errorf("mount Volume %s: %w", volume, err)
-	}
-	mt := &mount{address: volume, dir: mnt, srv: srv, volume: fs}
-	d.serve(mt)
-	if err := srv.WaitMount(); err != nil {
-		delete(d.volumes, volume)
-		detach(mnt)
-		return err
-	}
-	return nil
+	mt := &mount{address: volume, volume: fs}
+	return d.startMount(mt, fs, volumeMountDir(fs.dir), volumeMountOptions(volume), "Volume "+volume, d.volumes)
 }
 
 // loadGeneration reads a Volume's head manifest through a presigned GET; no
@@ -251,28 +219,9 @@ func (d *daemon) loadGeneration(id string) (generation.Manifest, error) {
 	if !ok {
 		return generation.Manifest{}, errors.New("the presigner cannot sign Generations")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), getTimeout)
-	defer cancel()
-	urls, err := gp.PresignGenerations(ctx, []string{id})
-	if err != nil {
-		return generation.Manifest{}, fmt.Errorf("presign Generation %s: %w", id, err)
-	}
-	if len(urls) != 1 {
-		return generation.Manifest{}, fmt.Errorf("presign returned %d Generation URLs", len(urls))
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urls[0], nil)
-	if err != nil {
-		return generation.Manifest{}, err
-	}
-	resp, err := d.store.http.Do(req)
-	if err != nil {
-		return generation.Manifest{}, err
-	}
-	defer resp.Body.Close() //nolint:errcheck // read-only
-	if resp.StatusCode != http.StatusOK {
-		return generation.Manifest{}, fmt.Errorf("fetch Generation %s: %s", id, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	data, err := d.presignedGet(id, "Generation", func(ctx context.Context) ([]string, error) {
+		return gp.PresignGenerations(ctx, []string{id})
+	})
 	if err != nil {
 		return generation.Manifest{}, err
 	}

@@ -259,10 +259,7 @@ func hostLimitsMatch(ctx context.Context, c containerd.Container, cpu float64, m
 }
 
 func (d *containerdDriver) createSandbox(ctx context.Context, cmd *createSandboxSpec) (string, error) {
-	id, err := uuid.Parse(cmd.sandboxID)
-	if err != nil {
-		return "runtime_create_failed", err
-	}
+	id := cmd.sandboxID
 	// runsc would turn on nvproxy for NVIDIA devices instead of failing (runtime.md §9).
 	if d.runsc() && len(cmd.gpuUUIDs) > 0 {
 		return "runtime_create_failed", errors.New("this runsc Node does not attach GPUs")
@@ -546,13 +543,9 @@ func snapshotHas(mounts []mount.Mount, upperPath, path string) bool {
 	return false
 }
 
-// removeContainer kills and deletes the task, the container and its
-// snapshot. A missing object is already removed.
-func (d *containerdDriver) removeContainer(ctx context.Context, name string) error {
-	return d.deleteContainer(ctx, name, false)
-}
-
-// deleteContainer is removeContainer, keeping the containerd snapshot when asked.
+// deleteContainer kills and deletes the task, the container and its
+// snapshot, keeping the containerd snapshot when asked. A missing object is
+// already removed.
 func (d *containerdDriver) deleteContainer(ctx context.Context, name string, keepSnapshot bool) error {
 	c, err := d.client.LoadContainer(ctx, name)
 	if err == nil {
@@ -585,7 +578,7 @@ func (d *containerdDriver) deleteContainer(ctx context.Context, name string, kee
 
 // teardown removes the Runtime, then its network (runtime.md §13).
 func (d *containerdDriver) teardown(ctx context.Context, id uuid.UUID) error {
-	if err := d.removeContainer(ctx, containerName(id)); err != nil {
+	if err := d.deleteContainer(ctx, containerName(id), false); err != nil {
 		return err
 	}
 	return d.teardownNetwork(ctx, id, sandboxPath(d.r.dataRoot, id))
@@ -675,7 +668,7 @@ func upperDir(mounts []mount.Mount) string {
 
 // dropSandboxDisk removes the container and its containerd snapshot, the cached diff.
 func (d *containerdDriver) dropSandboxDisk(ctx context.Context, sandboxID uuid.UUID) error {
-	return d.removeContainer(ctx, containerName(sandboxID))
+	return d.deleteContainer(ctx, containerName(sandboxID), false)
 }
 
 func taskRunning(ctx context.Context, c containerd.Container) (bool, error) {
@@ -737,15 +730,7 @@ func (d *containerdDriver) execDetached(ctx context.Context, sandboxID uuid.UUID
 	return spec, nil
 }
 
-func (d *containerdDriver) startExec(ctx context.Context, cmd *nodev1.StartExec) error {
-	sandboxID, err := uuid.Parse(cmd.SandboxId)
-	if err != nil {
-		return errors.New("invalid sandbox id")
-	}
-	execID, err := uuid.Parse(cmd.ExecId)
-	if err != nil {
-		return errors.New("invalid exec id")
-	}
+func (d *containerdDriver) startExec(ctx context.Context, sandboxID, execID uuid.UUID, cmd *nodev1.StartExec) error {
 	slog.Info("start exec", "exec_id", execID, "sandbox_id", sandboxID)
 	dir := filepath.Join(sandboxRunPath(d.r.dataRoot, sandboxID), execID.String())
 	// Reconnect replay: the record still holds every frame still owed.
@@ -859,7 +844,7 @@ func (d *containerdDriver) probeOnce(ctx context.Context, img containerd.Image, 
 	d.probing.Store(name)
 	defer d.probing.Store("")
 	c, err := d.start(ctx, name, img, map[string]string{labelManaged: "true", labelSandboxID: id.String()}, opts)
-	defer d.removeContainer(context.WithoutCancel(ctx), name) //nolint:errcheck // disposable
+	defer d.deleteContainer(context.WithoutCancel(ctx), name, false) //nolint:errcheck // disposable
 	if err != nil {
 		return supervisor.Result{}, probeChecks{}, err
 	}
@@ -909,7 +894,7 @@ func (d *containerdDriver) linksEnforced(ctx context.Context, img containerd.Ima
 		oci.WithMounts([]specs.Mount{bindMount(filepath.Join(dir, "bin"), binaryDir, "ro")}),
 		oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.NetworkNamespace, Path: netnsPath(id)}),
 	}, limitOpts(0.5, probeMemory)...))
-	defer d.removeContainer(context.WithoutCancel(ctx), name) //nolint:errcheck // disposable
+	defer d.deleteContainer(context.WithoutCancel(ctx), name, false) //nolint:errcheck // disposable
 	if err != nil {
 		slog.Warn("link self-check: start the target", "error", err)
 		return false
@@ -1090,7 +1075,7 @@ func (d *containerdDriver) adopt(ctx context.Context, report func(string, int64)
 			// Its containerd snapshot goes with it; the data directory is left alone.
 			slog.Info("removing a Runtime left by another Node",
 				"container_id", c.ID(), "node", labels[labelNode])
-			if err := d.removeContainer(ctx, c.ID()); err != nil {
+			if err := d.deleteContainer(ctx, c.ID(), false); err != nil {
 				slog.Warn("remove foreign Runtime", "container_id", c.ID(), "error", err)
 			} else if parseErr == nil {
 				if err := d.teardownNetwork(ctx, id, sandboxPath(d.r.dataRoot, id)); err != nil {

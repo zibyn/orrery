@@ -10,11 +10,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -203,21 +204,9 @@ func (d *daemon) command(req request, resp *response) error {
 	}
 	switch req.Op {
 	case "status":
-		resp.Mounts = make([]string, 0, len(d.mounts))
-		for address := range d.mounts {
-			resp.Mounts = append(resp.Mounts, address)
-		}
-		sort.Strings(resp.Mounts)
-		resp.Volumes = make([]string, 0, len(d.volumes))
-		for volume := range d.volumes {
-			resp.Volumes = append(resp.Volumes, volume)
-		}
-		sort.Strings(resp.Volumes)
-		resp.Generations = make([]string, 0, len(d.generations))
-		for generation := range d.generations {
-			resp.Generations = append(resp.Generations, generation)
-		}
-		sort.Strings(resp.Generations)
+		resp.Mounts = slices.Sorted(maps.Keys(d.mounts))
+		resp.Volumes = slices.Sorted(maps.Keys(d.volumes))
+		resp.Generations = slices.Sorted(maps.Keys(d.generations))
 		return nil
 	case "selftest":
 		return d.selfTest()
@@ -239,19 +228,25 @@ func (d *daemon) mountDir(address string) string {
 // mount serves m at the version's directory. A mount left by a crashed
 // daemon is dead (ENOTCONN), so it is detached first.
 func (d *daemon) mount(address string, m manifest.Manifest) error {
-	dir := d.mountDir(address)
+	mt := &mount{address: address}
+	return d.startMount(mt, newRawFS(m, d.store, d.cfg.Log), d.mountDir(address), mountOptions(address), address, d.mounts)
+}
+
+// startMount detaches a dead mount at dir, serves fs there and waits for the
+// kernel to attach it; a failed mount is forgotten and detached.
+func (d *daemon) startMount(mt *mount, fs fuse.RawFileSystem, dir string, opts *fuse.MountOptions, label string, mounts map[string]*mount) error {
 	detach(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	srv, err := fuse.NewServer(newRawFS(m, d.store, d.cfg.Log), dir, mountOptions(address))
+	srv, err := fuse.NewServer(fs, dir, opts)
 	if err != nil {
-		return fmt.Errorf("mount %s: %w", address, err)
+		return fmt.Errorf("mount %s: %w", label, err)
 	}
-	mt := &mount{address: address, dir: dir, srv: srv}
+	mt.dir, mt.srv = dir, srv
 	d.serve(mt)
 	if err := srv.WaitMount(); err != nil {
-		delete(d.mounts, address) // a retry must mount again, not find this
+		delete(mounts, mt.address) // a retry must mount again, not find this
 		detach(dir)
 		return err
 	}
@@ -307,7 +302,7 @@ func (d *daemon) loadManifest(address string) (manifest.Manifest, error) {
 		if data, err = d.fetchManifest(address); err != nil {
 			return manifest.Manifest{}, err
 		}
-		if err := writeFileAtomic(path, data); err != nil {
+		if err := writeFileAtomic(path, data, false); err != nil {
 			return manifest.Manifest{}, err
 		}
 	}
@@ -324,14 +319,29 @@ func matches(data []byte, address string) bool {
 }
 
 func (d *daemon) fetchManifest(address string) ([]byte, error) {
+	data, err := d.presignedGet(address, "manifest", func(ctx context.Context) ([]string, error) {
+		return d.cfg.Presigner.Presign(ctx, nil, []string{address})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !matches(data, address) {
+		return nil, fmt.Errorf("manifest %s does not match its address", address)
+	}
+	return data, nil
+}
+
+// presignedGet fetches one object through a presigned GET, bounded by the
+// manifest size limit.
+func (d *daemon) presignedGet(id, noun string, presign func(context.Context) ([]string, error)) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), getTimeout)
 	defer cancel()
-	urls, err := d.cfg.Presigner.Presign(ctx, nil, []string{address})
+	urls, err := presign(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("presign manifest %s: %w", address, err)
+		return nil, fmt.Errorf("presign %s %s: %w", noun, id, err)
 	}
 	if len(urls) != 1 {
-		return nil, fmt.Errorf("presign returned %d manifest URLs", len(urls))
+		return nil, fmt.Errorf("presign returned %d %s URLs", len(urls), noun)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urls[0], nil)
 	if err != nil {
@@ -343,19 +353,14 @@ func (d *daemon) fetchManifest(address string) ([]byte, error) {
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch manifest %s: %s", address, resp.Status)
+		return nil, fmt.Errorf("fetch %s %s: %s", noun, id, resp.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if !matches(data, address) {
-		return nil, fmt.Errorf("manifest %s does not match its address", address)
-	}
-	return data, nil
+	return io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
 }
 
-func writeFileAtomic(path string, data []byte) error {
+// writeFileAtomic replaces path with data; durable also syncs the file and
+// its directory before returning.
+func writeFileAtomic(path string, data []byte, durable bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -368,10 +373,22 @@ func writeFileAtomic(path string, data []byte) error {
 		tmp.Close() //nolint:errcheck // report the write error
 		return err
 	}
+	if durable {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close() //nolint:errcheck // report the sync error
+			return err
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if durable {
+		return syncDir(filepath.Dir(path))
+	}
+	return nil
 }
 
 // selfTestContent is the one file of the self-test version. Its block is
@@ -382,7 +399,7 @@ var selfTestContent = []byte("orrery-volumefs self-test\n")
 func (d *daemon) selfTest() error {
 	sum := sha256.Sum256(selfTestContent)
 	digest := hex.EncodeToString(sum[:])
-	if err := writeFileAtomic(d.store.path(digest), selfTestContent); err != nil {
+	if err := writeFileAtomic(d.store.path(digest), selfTestContent, false); err != nil {
 		return err
 	}
 	size := int64(len(selfTestContent))

@@ -86,7 +86,11 @@ func TestServiceAuditActionsMatchAPI(t *testing.T) {
 		for _, match := range backticked.FindAllStringSubmatch(list, -1) {
 			want = append(want, match[1])
 		}
-		got := slices.Clone(serviceAuditActions)
+		got := slices.Clone([]string{
+			auditServiceCreate, auditServiceDelete, auditServiceEndpointCreate,
+			auditServiceEndpointReady, auditServiceEndpointDelete,
+			auditSandboxBindingCreate, auditSandboxBindingDelete,
+		})
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {

@@ -13,13 +13,13 @@ func verdict(t *testing.T, policy []egressRule, dst string, proto string, port u
 	t.Helper()
 	addr := netip.MustParseAddr(dst)
 	for _, rule := range policy {
-		if !rule.dest.Prefix.Contains(addr) {
+		if !rule.Dest.Prefix.Contains(addr) {
 			continue
 		}
-		if rule.dest.Port != 0 && (proto == "icmp" || rule.dest.Port != port) {
+		if rule.Dest.Port != 0 && (proto == "icmp" || rule.Dest.Port != port) {
 			continue
 		}
-		return rule.accept
+		return rule.Accept
 	}
 	t.Fatalf("policy has no entry matching %s %s/%d", dst, proto, port)
 	return false

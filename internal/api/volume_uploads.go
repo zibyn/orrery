@@ -174,17 +174,27 @@ func (m volumeUploadManifest) address() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func (s *Server) handleCreateVolumeUpload(w http.ResponseWriter, r *http.Request, p *principal) {
+// volumeUploadTarget resolves the {id} Volume and checks that the object
+// store is configured for an upload or download request.
+func (s *Server) volumeUploadTarget(w http.ResponseWriter, r *http.Request, p *principal) (store.Volume, bool) {
 	v, ok := s.volumeFromPath(w, r, p)
 	if !ok {
-		return
+		return store.Volume{}, false
 	}
 	if v.State == VolumeDeleted {
 		writeProblem(w, "conflict", "the Volume is deleted")
-		return
+		return store.Volume{}, false
 	}
 	if s.generations == nil {
 		writeProblem(w, "unavailable", "object storage is not configured")
+		return store.Volume{}, false
+	}
+	return v, true
+}
+
+func (s *Server) handleCreateVolumeUpload(w http.ResponseWriter, r *http.Request, p *principal) {
+	v, ok := s.volumeUploadTarget(w, r, p)
+	if !ok {
 		return
 	}
 	request, ok := s.decodeVolumeUploadRequest(w, r)
@@ -275,16 +285,8 @@ func (s *Server) volumeWritable(w http.ResponseWriter, ctx context.Context, q *s
 }
 
 func (s *Server) handleCommitVolumeUpload(w http.ResponseWriter, r *http.Request, p *principal) {
-	v, ok := s.volumeFromPath(w, r, p)
+	v, ok := s.volumeUploadTarget(w, r, p)
 	if !ok {
-		return
-	}
-	if v.State == VolumeDeleted {
-		writeProblem(w, "conflict", "the Volume is deleted")
-		return
-	}
-	if s.generations == nil {
-		writeProblem(w, "unavailable", "object storage is not configured")
 		return
 	}
 	uploadID, ok := pathUUID(r, "upload_id")
@@ -522,16 +524,8 @@ func (s *Server) handleGetVolumeManifest(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handleCreateVolumeDownloads(w http.ResponseWriter, r *http.Request, p *principal) {
-	v, ok := s.volumeFromPath(w, r, p)
+	v, ok := s.volumeUploadTarget(w, r, p)
 	if !ok {
-		return
-	}
-	if v.State == VolumeDeleted {
-		writeProblem(w, "conflict", "the Volume is deleted")
-		return
-	}
-	if s.generations == nil {
-		writeProblem(w, "unavailable", "object storage is not configured")
 		return
 	}
 	var request struct {

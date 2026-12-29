@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"text/tabwriter"
@@ -13,8 +12,7 @@ func runVolume(c *client, args []string, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "create":
-		fs := flag.NewFlagSet("volume create", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("volume create", stderr)
 		mode := fs.String("mode", "", `"rw" (default) or "ro"`)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -28,8 +26,7 @@ func runVolume(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(volume)
 	case "ls":
-		fs := flag.NewFlagSet("volume ls", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("volume ls", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {

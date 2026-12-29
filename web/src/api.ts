@@ -179,9 +179,7 @@ export type TemplateVersion = {
   state: TemplateVersionState
   cause: string | null
   source: 'import' | 'build'
-  build_sandbox_id?: string
   build_exec_id?: string
-  provenance?: Record<string, unknown>
   // The body this version was created from; absent on older versions.
   request?: CreateTemplateVersionRequest
   created_at: string | null
@@ -213,15 +211,11 @@ export type Exec = {
   id: string
   sandbox_id: string
   argv: string[]
-  cwd: string
-  timeout: number | null
   state: ExecState
   result: ExecResult | null
   log_truncated: boolean
   accepted_at: string
-  started_at: string | null
   finished_at: string | null
-  deadline_at: string | null
 }
 
 // GET /sandboxes/{id}/usage (api.md §3). Every measurement may be null, which
@@ -262,10 +256,6 @@ export type PtyExitFrame = ExecResult & {
 
 export type CreateExecRequest = {
   argv: string[]
-  env?: Record<string, string>
-  cwd?: string
-  timeout?: number
-  stdin?: string
   pty?: { rows: number; cols: number }
 }
 
@@ -304,7 +294,6 @@ export type Node = {
   status: 'ready' | 'paused' | 'unavailable' | 'outdated' | 'lost'
   status_reason: 'heartbeat_stale' | 'runtime_unhealthy' | 'capability_missing' | null
   paused: boolean
-  lost_at: string | null
   agent_version: string | null
   proto_major: number | null
   proto_minor: number | null
@@ -319,13 +308,10 @@ export type Node = {
 export type AuditRecord = {
   id: number
   at: string
-  actor_user_id: string | null
   actor_name: string | null
-  actor_token_id: string | null
   action: string
   target_type: string
   target_id: string
-  correlation_id: string | null
   detail: unknown
 }
 

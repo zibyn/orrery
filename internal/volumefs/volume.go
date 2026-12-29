@@ -419,7 +419,7 @@ func (f *volumeFS) pause() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(volumeStatePath(f.dir), data); err != nil {
+	if err := writeFileAtomic(volumeStatePath(f.dir), data, false); err != nil {
 		return err
 	}
 	f.paused = true
@@ -490,17 +490,7 @@ func (f *volumeFS) readRef(ref blockRef, from int64, dst []byte, hint func() []b
 		}
 		return fmt.Errorf("object %s is short", ref.key)
 	}
-	if err := f.store.ensure(ref, hint); err != nil {
-		return err
-	}
-	err := f.store.readBlock(ref, from, dst)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Evicted after ensure, or moved in by a commit meanwhile.
-		if err = f.store.ensure(ref, hint); err == nil {
-			err = f.store.readBlock(ref, from, dst)
-		}
-	}
-	return err
+	return f.store.read(ref, from, dst, hint)
 }
 
 // readCommitted reads committed content into dest at off.
@@ -670,28 +660,6 @@ func (f *volumeFS) materializeAll(ino uint64, n *vnode) error {
 	return f.materialize(ino, n, 0, size)
 }
 
-// materializeDirty copies the base of each dirty block the write-cache file
-// does not Have yet, so a seal reading the file hashes its content. Write,
-// truncate and fallocate normally leave every dirty block there; this keeps a
-// seal correct if a path missed one. n.mu is held exclusively.
-func (f *volumeFS) materializeDirty(n *vnode, file *os.File, size int64, base *manifest.Entry, dirty, have []blockRange) error {
-	for i := range max(manifest.BlockCount(size), 1) {
-		if !blockDirty(dirty, i) || blockDirty(have, i) || int64(i)*manifest.BlockSize >= size {
-			continue
-		}
-		copied, err := f.copyBlock(file, base, i, size)
-		if err != nil {
-			return err
-		}
-		if copied {
-			f.treeMu.Lock()
-			n.Have = addBlockRange(n.Have, blockRange{Start: i, End: i + 1})
-			f.treeMu.Unlock()
-		}
-	}
-	return nil
-}
-
 // Sealed is a Volume's state for a commit (runtime.md §17).
 type Sealed struct {
 	Base      string `json:"base,omitempty"`
@@ -814,10 +782,7 @@ func (f *volumeFS) seal(taken func()) (Sealed, error) {
 		return Sealed{}, err
 	}
 	out.Manifest = &normalized
-	for digest := range f.st.Pending {
-		out.Pending = append(out.Pending, digest)
-	}
-	sort.Strings(out.Pending)
+	out.Pending = slices.Sorted(maps.Keys(f.st.Pending))
 	return out, nil
 }
 
@@ -931,16 +896,13 @@ func (f *volumeFS) sealFile(ino uint64, n *vnode, e *manifest.Entry, seq uint64)
 	// of n go on meanwhile.
 	n.mu.Lock()
 	f.treeMu.Lock()
-	size, base, dirty, have := n.Size, n.Base, slices.Clone(n.Dirty), slices.Clone(n.Have)
+	size, base, dirty := n.Size, n.Base, slices.Clone(n.Dirty)
 	f.treeMu.Unlock()
 	file, err := f.openLocal(ino, n)
 	if err == nil {
 		var info os.FileInfo
 		if info, err = file.Stat(); err == nil && info.Size() != size {
 			err = file.Truncate(size)
-		}
-		if err == nil {
-			err = f.materializeDirty(n, file, size, base, dirty, have)
 		}
 	}
 	n.mu.Unlock()

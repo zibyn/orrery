@@ -242,9 +242,11 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, p *
 		writeProblem(w, "invalid_request", "disk must be non-negative bytes and must not exceed or disable the finite deployment default")
 		return
 	}
-	if !validLabels(req.Labels) {
-		writeProblem(w, "invalid_request", "label keys must be non-empty; keys and values at most 255 characters")
-		return
+	for key, value := range req.Labels {
+		if !validLabel(key) || len(value) > maxNameLen {
+			writeProblem(w, "invalid_request", "label keys must be non-empty; keys and values at most 255 characters")
+			return
+		}
 	}
 	secretMapping := secretEnvRefs(req.Secrets)
 	if !s.checkSecretEnv(w, secretMapping) {
@@ -885,15 +887,6 @@ func (s *Server) queueHint(ctx context.Context, sb store.Sandbox) string {
 
 func validLabel(s string) bool {
 	return s != "" && len(s) <= maxNameLen
-}
-
-func validLabels(labels map[string]string) bool {
-	for key, value := range labels {
-		if !validLabel(key) || len(value) > maxNameLen {
-			return false
-		}
-	}
-	return true
 }
 
 // changed wakes the Reconciler after the caller committed a desired-state

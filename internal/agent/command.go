@@ -116,7 +116,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 				return err
 			}
 			cause, err := c.rt.createSandbox(c.ctx, &createSandboxSpec{
-				sandboxID:   sbID.String(),
+				sandboxID:   sbID,
 				generation:  cmd.Generation,
 				imageDigest: cmd.ImageDigest,
 				cpu:         cmd.Limits.GetCpu(),
@@ -172,18 +172,20 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 		})
 	case *nodev1.ControlMessage_StartExec:
 		cmd := m.StartExec
-		if _, err := uuid.Parse(cmd.SandboxId); err != nil {
+		sandboxID, err := uuid.Parse(cmd.SandboxId)
+		if err != nil {
 			c.result(cmd.CommandId, "invalid sandbox id")
 			return
 		}
-		if _, err := uuid.Parse(cmd.ExecId); err != nil {
+		execID, err := uuid.Parse(cmd.ExecId)
+		if err != nil {
 			c.result(cmd.CommandId, "invalid exec id")
 			return
 		}
 		// StartExec shares the Sandbox key: it must not overtake a Stop or run
 		// against a newer generation.
 		go c.run("sandbox:"+cmd.SandboxId, cmd.CommandId, cmd.Generation, func() error {
-			return c.rt.startExec(c.ctx, cmd)
+			return c.rt.driver.startExec(c.ctx, sandboxID, execID, cmd)
 		})
 	case *nodev1.ControlMessage_CancelExec:
 		cmd := m.CancelExec
@@ -202,15 +204,18 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 		})
 	case *nodev1.ControlMessage_BuildTemplate:
 		cmd := m.BuildTemplate
-		if _, err := uuid.Parse(cmd.VersionId); err != nil {
+		versionID, err := uuid.Parse(cmd.VersionId)
+		if err != nil {
 			c.result(cmd.CommandId, "invalid version id")
 			return
 		}
-		if _, err := uuid.Parse(cmd.SandboxId); err != nil {
+		sandboxID, err := uuid.Parse(cmd.SandboxId)
+		if err != nil {
 			c.result(cmd.CommandId, "invalid sandbox id")
 			return
 		}
-		if _, err := uuid.Parse(cmd.ExecId); err != nil {
+		execID, err := uuid.Parse(cmd.ExecId)
+		if err != nil {
 			c.result(cmd.CommandId, "invalid exec id")
 			return
 		}
@@ -220,7 +225,7 @@ func (c *commandRunner) handle(msg *nodev1.ControlMessage) {
 			if err := c.afterSelfCheck(); err != nil {
 				return err
 			}
-			return c.rt.buildTemplate(c.ctx, cmd)
+			return c.rt.buildTemplate(c.ctx, cmd, versionID, sandboxID, execID)
 		})
 	case *nodev1.ControlMessage_OpenTunnel:
 		cmd := m.OpenTunnel

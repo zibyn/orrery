@@ -39,18 +39,6 @@ const (
 	auditSandboxBindingDelete  = "sandbox.binding.delete"
 )
 
-// serviceAuditActions is the complete set of Audit actions api.md §3 lists
-// for Service, Endpoint and Binding mutations.
-var serviceAuditActions = []string{
-	auditServiceCreate,
-	auditServiceDelete,
-	auditServiceEndpointCreate,
-	auditServiceEndpointReady,
-	auditServiceEndpointDelete,
-	auditSandboxBindingCreate,
-	auditSandboxBindingDelete,
-}
-
 // An RFC 1123 label: lowercase alphanumerics and interior hyphens, at most
 // maxServiceNameLen characters, never starting or ending with a hyphen.
 var serviceNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
@@ -109,10 +97,6 @@ type sandboxBindingList struct {
 	NextCursor *string             `json:"next_cursor"`
 }
 
-func validServiceName(name string) bool {
-	return len(name) <= maxServiceNameLen && serviceNamePattern.MatchString(name)
-}
-
 func servicePortsProblem(ports []int32) (code, detail string) {
 	if len(ports) == 0 {
 		return "invalid_request", "ports must list at least one port"
@@ -150,7 +134,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request, p *
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if !validServiceName(req.Name) {
+	if len(req.Name) > maxServiceNameLen || !serviceNamePattern.MatchString(req.Name) {
 		writeProblem(w, "invalid_request", fmt.Sprintf("name must be an RFC 1123 label of at most %d characters", maxServiceNameLen))
 		return
 	}

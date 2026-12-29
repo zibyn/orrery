@@ -123,7 +123,12 @@ func finalizeGone(ctx context.Context, q *store.Queries, sandboxID uuid.UUID) er
 // while a runtime does. Volume holds follow the Sandbox state
 // (sandbox_volumes_held), so there is nothing else to release.
 func releaseRuntime(ctx context.Context, q *store.Queries, sandboxID uuid.UUID) error {
-	if err := q.ReleaseCompute(ctx, sandboxID); err != nil {
+	// GPU claims first: gpu_allocations restricts the Allocation's deletion
+	// (schema.md).
+	if err := q.DeleteGPUAllocations(ctx, sandboxID); err != nil {
+		return fmt.Errorf("release allocation: %w", err)
+	}
+	if err := q.DeleteAllocation(ctx, sandboxID); err != nil {
 		return fmt.Errorf("release allocation: %w", err)
 	}
 	return nil

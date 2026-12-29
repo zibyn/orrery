@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/orrery/internal/registry"
@@ -26,22 +25,6 @@ const purgeLockID = 724002
 // errPurgeLocked reports that another replica holds the purge lock. The batch
 // is skipped and a later tick retries it.
 var errPurgeLocked = errors.New("purge: another replica holds the lock")
-
-// casObjectKey is the owner-scoped CAS address. References must be
-// matched per owner: knowing a hash must not protect another owner's object.
-type casObjectKey struct {
-	owner  uuid.UUID
-	sha256 string
-}
-
-// casSweepable reports whether an unreferenced CAS object has passed the
-// grace window. A zero grace disables the sweep (defaults.md).
-func casSweepable(now time.Time, grace time.Duration, key casObjectKey, createdAt time.Time, referenced map[casObjectKey]bool) bool {
-	if grace <= 0 || referenced[key] {
-		return false
-	}
-	return createdAt.Before(now.Add(-grace))
-}
 
 // purgeExpired removes every row whose retention has passed: Idempotency Keys
 // (api.md §1), used or expired Enrollment Packets, expired API Tokens and
@@ -200,17 +183,10 @@ func (s *Server) purgeCASObjects(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("list sweepable CAS objects: %w", err)
 		}
-		sweepable := make([]store.ListSweepableCASObjectsRow, 0, len(rows))
-		for _, row := range rows {
-			key := casObjectKey{owner: row.OwnerID, sha256: row.Sha256}
-			if casSweepable(now, s.cfg.CASGrace, key, row.CreatedAt.Time, nil) {
-				sweepable = append(sweepable, row)
-			}
-		}
-		if len(sweepable) == 0 {
+		if len(rows) == 0 {
 			return nil
 		}
-		err = deleteObjectsThenRows(ctx, sweepable,
+		err = deleteObjectsThenRows(ctx, rows,
 			func(ctx context.Context, row store.ListSweepableCASObjectsRow) error {
 				if err := s.objects.DeleteCASObject(ctx, row.OwnerID.String(), row.Sha256); err != nil {
 					return fmt.Errorf("delete CAS object: %w", err)
@@ -219,7 +195,7 @@ func (s *Server) purgeCASObjects(ctx context.Context, now time.Time) error {
 			},
 			func(ctx context.Context) error {
 				return s.purgeTx(ctx, func(q *store.Queries) error {
-					for _, row := range sweepable {
+					for _, row := range rows {
 						if err := q.DeleteCASObject(ctx, store.DeleteCASObjectParams{
 							OwnerID: row.OwnerID, Sha256: row.Sha256,
 						}); err != nil {
@@ -330,16 +306,6 @@ func (s *Server) templateVersionGarbage(ctx context.Context, repo string, versio
 	return imports == 0, true, nil
 }
 
-func (s *Server) deleteTemplateManifest(repo string) func(context.Context, store.TemplateVersion) error {
-	return func(ctx context.Context, version store.TemplateVersion) error {
-		if err := registry.DeleteManifest(ctx, registry.Ref(s.cfg.RegistryPushAddr, repo, *version.Digest),
-			s.cfg.RegistryCredentialDoc); err != nil {
-			return fmt.Errorf("delete Template manifest: %w", err)
-		}
-		return nil
-	}
-}
-
 // purgeTemplateVersionTombstones removes explicitly deleted versions (#151):
 // the registry manifest first, then the row. A version a Sandbox references
 // waits, as under a deleted Template.
@@ -373,26 +339,25 @@ func (s *Server) purgeTemplateVersion(ctx context.Context, repo string, version 
 	if err != nil || !removable {
 		return err
 	}
-	var manifests []store.TemplateVersion
 	if manifest {
-		manifests = append(manifests, version)
+		if err := registry.DeleteManifest(ctx, registry.Ref(s.cfg.RegistryPushAddr, repo, *version.Digest),
+			s.cfg.RegistryCredentialDoc); err != nil {
+			return fmt.Errorf("delete Template manifest: %w", err)
+		}
 	}
-	return deleteObjectsThenRows(ctx, manifests, s.deleteTemplateManifest(repo),
-		func(ctx context.Context) error {
-			return s.purgeTx(ctx, func(q *store.Queries) error {
-				// The current pointer restricts the delete; this only clears it
-				// on a deleted Template, never a live one.
-				if err := q.ClearTemplateCurrent(ctx, version.TemplateID); err != nil {
-					return fmt.Errorf("clear Template current: %w", err)
-				}
-				if err := q.DeleteTemplateVersion(ctx, store.DeleteTemplateVersionParams{
-					ID: version.ID, TemplateID: version.TemplateID,
-				}); err != nil {
-					return fmt.Errorf("delete Template version: %w", err)
-				}
-				return nil
-			})
-		})
+	return s.purgeTx(ctx, func(q *store.Queries) error {
+		// The current pointer restricts the delete; this only clears it
+		// on a deleted Template, never a live one.
+		if err := q.ClearTemplateCurrent(ctx, version.TemplateID); err != nil {
+			return fmt.Errorf("clear Template current: %w", err)
+		}
+		if err := q.DeleteTemplateVersion(ctx, store.DeleteTemplateVersionParams{
+			ID: version.ID, TemplateID: version.TemplateID,
+		}); err != nil {
+			return fmt.Errorf("delete Template version: %w", err)
+		}
+		return nil
+	})
 }
 
 // logWarn reports a sweep error unless the process is shutting down.

@@ -76,9 +76,6 @@ func (r *Runtime) forwardSandboxPort(ctx context.Context, tunnelID string, targe
 // dialTunnel opens the reverse tunnel and sends the frame that names it, so
 // the Control Plane can match this dial to its OpenTunnel (node-protocol.md).
 func (r *Runtime) dialTunnel(ctx context.Context, tunnelID string) (*tunnel.Conn, context.CancelFunc, error) {
-	if r.tunnelStream == nil {
-		return nil, nil, errors.New("agent is not connected")
-	}
 	// The Conn's pump blocks in Recv; cancelling the stream context is what
 	// releases it once the attachment is over.
 	ctx, cancel := context.WithCancel(ctx)

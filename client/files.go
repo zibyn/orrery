@@ -59,7 +59,7 @@ func (c *Client) ReadVolumeArchive(ctx context.Context, volumeID, path string, d
 }
 
 func (c *Client) volumeFileURL(volumeID, suffix, path string) string {
-	return c.baseURL + "/api/v1/volumes/" + url.PathEscape(volumeID) + "/files" + suffix + "?" + url.Values{"path": {path}}.Encode()
+	return "/api/v1/volumes/" + url.PathEscape(volumeID) + "/files" + suffix + "?" + url.Values{"path": {path}}.Encode()
 }
 
 func (c *Client) fileURL(sandboxID, suffix, path string) string {
@@ -67,18 +67,15 @@ func (c *Client) fileURL(sandboxID, suffix, path string) string {
 	if path != "" {
 		q.Set("path", path)
 	}
-	return c.baseURL + "/api/v1/sandboxes/" + url.PathEscape(sandboxID) + "/files" + suffix + "?" + q.Encode()
+	return "/api/v1/sandboxes/" + url.PathEscape(sandboxID) + "/files" + suffix + "?" + q.Encode()
 }
 
 // stream performs a raw-body request and returns the response's Content-Type.
 // Transfers are not bound by the JSON timeout.
 func (c *Client) stream(ctx context.Context, method, endpoint string, body io.Reader, size *int64, byteRange string, dst io.Writer) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	req, err := c.newRequest(ctx, method, endpoint, nil, body)
 	if err != nil {
 		return "", err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	if byteRange != "" {
 		req.Header.Set("Range", byteRange)

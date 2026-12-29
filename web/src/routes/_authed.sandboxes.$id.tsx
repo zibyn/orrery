@@ -1,41 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { Play, ScrollText, Square, Terminal, Trash } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
 
-import {
-  api,
-  type CapacityNode,
-  listAll,
-  type ListResponse,
-  type Sandbox,
-  type SandboxUsage,
-  type Template,
-} from '@/api'
-import { PageHeader } from '@/components/page-header'
+import { api, type CapacityNode, type Sandbox, type SandboxUsage, type Template } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { Detail, LoadingRow } from '@/components/page-parts'
 import { SandboxFiles } from '@/components/sandbox-files'
 import { SandboxPorts } from '@/components/sandbox-ports'
 import { StatusBadge } from '@/components/status-badge'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
@@ -51,6 +26,7 @@ import {
   sandboxDiskLabel,
   stageLabel,
 } from '@/lib/labels'
+import { capacityQuery, sandboxQuery, templatesQuery } from '@/lib/queries'
 import { sandboxPollInterval } from '@/lib/sandbox'
 import { templateForRef } from '@/lib/templates'
 import { formatTimestamp } from '@/lib/tokens'
@@ -61,34 +37,20 @@ export const Route = createFileRoute('/_authed/sandboxes/$id')({
   component: SandboxDetailPage,
 })
 
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-sm">{children}</dd>
-    </div>
-  )
-}
-
 function SandboxDetailPage() {
-  const [confirmOpen, setConfirmOpen] = useState(false)
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { id } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
   const sandbox = useQuery({
-    queryKey: ['sandbox', id],
-    queryFn: () => api<Sandbox>('GET', `/sandboxes/${id}`),
+    ...sandboxQuery(id),
     refetchInterval: (query) => sandboxPollInterval(query.state.data?.state),
   })
 
   const current = sandbox.data
 
-  const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: () => listAll<Template>('/templates'),
-  })
+  const templates = useQuery(templatesQuery)
 
   // Live usage only exists for the current Node and generation (api.md §3).
   const usage = useQuery({
@@ -101,8 +63,7 @@ function SandboxDetailPage() {
   // Node free space is capacity, deliberately a different number from the
   // Sandbox's own used/quota pair.
   const capacity = useQuery({
-    queryKey: ['capacity'],
-    queryFn: () => api<ListResponse<CapacityNode>>('GET', '/capacity'),
+    ...capacityQuery,
     enabled: Boolean(current?.node_id),
   })
   const nodeDisk = capacity.data?.items.find((entry) => entry.node_id === current?.node_id)?.disk
@@ -128,17 +89,10 @@ function SandboxDetailPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/sandboxes" />}>{m.nav_sandboxes()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{current?.name ?? id}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_sandboxes(), to: '/sandboxes' }]}
+            current={current?.name ?? id}
+          />
         }
         title={current?.name ?? id}
         meta={
@@ -198,44 +152,26 @@ function SandboxDetailPage() {
                   {m.sandbox_stop()}
                 </Button>
               )}
-              <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                <AlertDialogTrigger
-                  render={<Button variant="destructive" disabled={busy || remove.isPending} />}
-                >
-                  <Trash data-icon="inline-start" />
-                  {m.sandbox_delete()}
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{m.sandbox_delete_title({ name: current.name })}</AlertDialogTitle>
-                    <AlertDialogDescription>{m.sandbox_delete_description()}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      data-testid="confirm-action"
-                      onClick={() => {
-                        setConfirmOpen(false)
-                        remove.mutate()
-                      }}
-                    >
-                      {m.common_delete()}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <ConfirmDialog
+                trigger={
+                  <AlertDialogTrigger
+                    render={<Button variant="destructive" disabled={busy || remove.isPending} />}
+                  >
+                    <Trash data-icon="inline-start" />
+                    {m.sandbox_delete()}
+                  </AlertDialogTrigger>
+                }
+                title={m.sandbox_delete_title({ name: current.name })}
+                description={m.sandbox_delete_description()}
+                confirmLabel={m.common_delete()}
+                onConfirm={() => remove.mutate()}
+              />
             </>
           ) : undefined
         }
       />
 
-      {sandbox.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.sandbox_loading()}
-        </div>
-      )}
+      {sandbox.isPending && <LoadingRow label={m.sandbox_loading()} />}
 
       {current && (
         <Card>

@@ -4,27 +4,12 @@ import { Pencil, ShieldCheck, Trash } from 'lucide-react'
 import { useState } from 'react'
 
 import { api, listAll, type QuotaUsage, type User } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ListPager, pageSearch, usePagedList } from '@/components/list-pager'
-import { PageHeader } from '@/components/page-header'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { LoadingRow } from '@/components/page-parts'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -50,7 +35,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Spinner } from '@/components/ui/spinner'
 import { useLocale } from '@/lib/i18n'
 import { identityLabel } from '@/lib/labels'
 import { m } from '@/paraglide/messages'
@@ -83,15 +67,10 @@ function UsersPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>{m.nav_group_admin()}</BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.users_title()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[{ label: m.nav_group_admin() }]}
+            current={m.users_title()}
+          />
         }
         title={m.users_title()}
         description={m.users_description()}
@@ -109,12 +88,7 @@ function UsersPage() {
         }
       />
 
-      {users.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.users_loading()}
-        </div>
-      )}
+      {users.isPending && <LoadingRow label={m.users_loading()} />}
 
       {users.data && users.data.length > 0 && (
         <ItemGroup className="gap-2">
@@ -134,7 +108,6 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
   const [editOpen, setEditOpen] = useState(false)
   const [gpus, setGpus] = useState(String(user.quota.gpus))
   const [sandboxes, setSandboxes] = useState(String(user.quota.sandboxes))
-  const [confirmOpen, setConfirmOpen] = useState(false)
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['users'] })
 
@@ -207,33 +180,20 @@ function UserRow({ user, isSelf }: { user: User; isSelf: boolean }) {
                 {m.common_delete()}
               </Button>
             ) : (
-              <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                <AlertDialogTrigger
-                  render={<Button variant="ghost" size="sm" disabled={remove.isPending} />}
-                >
-                  <Trash data-icon="inline-start" />
-                  {m.common_delete()}
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{m.users_delete_confirm({ name: user.name })}</AlertDialogTitle>
-                    <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      data-testid="confirm-action"
-                      onClick={() => {
-                        setConfirmOpen(false)
-                        remove.mutate()
-                      }}
-                    >
-                      {m.common_delete()}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <ConfirmDialog
+                trigger={
+                  <AlertDialogTrigger
+                    render={<Button variant="ghost" size="sm" disabled={remove.isPending} />}
+                  >
+                    <Trash data-icon="inline-start" />
+                    {m.common_delete()}
+                  </AlertDialogTrigger>
+                }
+                title={m.users_delete_confirm({ name: user.name })}
+                description={m.common_irreversible()}
+                confirmLabel={m.common_delete()}
+                onConfirm={() => remove.mutate()}
+              />
             )}
           </ItemActions>
         )}

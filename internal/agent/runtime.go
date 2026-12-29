@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -55,9 +54,6 @@ type Runtime struct {
 	// diskMu orders eviction of a cached diff against a Create taking it
 	// (runtime.md §16).
 	diskMu sync.Mutex
-	// owner maps host paths to the Local Runtime user; nil for containerd,
-	// whose container root maps to host root.
-	owner *rootlessOwner
 	// buildkit is the Agent-configured BuildKit endpoint; empty means none.
 	buildkit string
 	// mesh is the Node Mesh interface; nil when the Node has none.
@@ -157,17 +153,8 @@ func (r *Runtime) setRegistryCredential(raw string) {
 	r.registryMu.Unlock()
 }
 
-func (r *Runtime) registryAuthHeader(ref string) string {
-	r.registryMu.Lock()
-	defer r.registryMu.Unlock()
-	return authHeader(r.registry, ref)
-}
-
 // presign asks the Control Plane for object URLs (node-protocol.md "Presign").
 func (r *Runtime) presign(ctx context.Context, req *nodev1.PresignRequest) (*nodev1.PresignResponse, error) {
-	if r.client == nil {
-		return nil, errors.New("the Node is not connected")
-	}
 	return r.client.Presign(ctx, req)
 }
 
@@ -206,6 +193,15 @@ func stageBinary(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// writeFileAtomic replaces path so a reader sees the old file or the new one.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func copyFile(src, dst string) error {
@@ -313,7 +309,7 @@ func (r *Runtime) reconcileRecords(ctx context.Context, report func(sandboxID st
 		}
 		runDir := sandboxRunPath(r.dataRoot, sandboxID)
 		dirs, _ := filepath.Glob(filepath.Join(runDir, "*"))
-		alive, known := r.runtimeAlive(ctx, sandboxID)
+		alive, known := r.driver.runtimeAlive(ctx, sandboxID)
 		if known && !alive {
 			r.finalizeLost(sandboxID.String())
 			// A missing generation file predates this Agent; without it the
@@ -430,11 +426,7 @@ func writeGeneration(dir string, generation int64) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, "generation.tmp")
-	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(generation, 10)), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "generation"))
+	return writeFileAtomic(filepath.Join(dir, "generation"), []byte(strconv.FormatInt(generation, 10)), 0o644)
 }
 
 func readGeneration(dir string) (int64, bool) {
@@ -492,7 +484,7 @@ func (r *Runtime) managedSnapshot() map[string]int64 {
 
 // createSandboxSpec is the subset of CreateSandbox the drivers use.
 type createSandboxSpec struct {
-	sandboxID   string
+	sandboxID   uuid.UUID
 	generation  int64
 	imageDigest string
 	cpu         float64

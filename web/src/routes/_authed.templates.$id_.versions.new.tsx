@@ -1,19 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, Link, Navigate, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 
-import { api, type Template, type TemplateVersion } from '@/api'
-import { PageHeader } from '@/components/page-header'
+import { api, type TemplateVersion } from '@/api'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
 import { TemplateVersionForm } from '@/components/template-version-form'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { useLocale } from '@/lib/i18n'
+import { templateQuery, templateVersionQuery } from '@/lib/queries'
 import { buildTemplateVersionBody, formFieldsFromRequest } from '@/lib/template-form'
 import { templateIsWritable } from '@/lib/templates'
 import { m } from '@/paraglide/messages'
@@ -35,13 +28,9 @@ function NewTemplateVersionPage() {
   // One key per form mount: repeated submits cannot create a second version (api.md §2).
   const [idempotencyKey] = useState(() => crypto.randomUUID())
 
-  const template = useQuery({
-    queryKey: ['template', id],
-    queryFn: () => api<Template>('GET', `/templates/${id}`),
-  })
+  const template = useQuery(templateQuery(id))
   const source = useQuery({
-    queryKey: ['template-version', id, from],
-    queryFn: () => api<TemplateVersion>('GET', `/templates/${id}/versions/${from}`),
+    ...templateVersionQuery(id, from),
     enabled: from !== undefined,
   })
   const name = template.data?.name ?? id
@@ -50,23 +39,13 @@ function NewTemplateVersionPage() {
     <div className="flex max-w-3xl flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/templates" />}>{m.nav_templates()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/templates/$id" params={{ id }} />}>
-                  {name}
-                </BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{m.template_new_version()}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[
+              { label: m.nav_templates(), to: '/templates' },
+              { label: name, to: '/templates/$id', params: { id } },
+            ]}
+            current={m.template_new_version()}
+          />
         }
         title={m.template_new_version()}
         description={

@@ -724,13 +724,8 @@ func (f *volumeFS) ListXAttr(_ <-chan struct{}, h *fuse.InHeader, dest []byte) (
 	if !ok {
 		return 0, fuse.ENOENT
 	}
-	names := make([]string, 0, len(n.Xattrs))
-	for name := range n.Xattrs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var list []byte
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(n.Xattrs)) {
 		list = append(append(list, name...), 0)
 	}
 	if len(dest) < len(list) {

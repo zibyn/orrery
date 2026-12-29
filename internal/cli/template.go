@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,8 +26,7 @@ func runTemplate(c *client, args []string, stderr io.Writer) error {
 	case "import":
 		return runTemplateImport(c, args[1:])
 	case "ls":
-		fs := flag.NewFlagSet("template ls", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("template ls", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -40,8 +38,7 @@ func runTemplate(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "rm":
-		fs := flag.NewFlagSet("template rm", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("template rm", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -58,8 +55,7 @@ func runTemplate(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(template)
 	case "versions":
-		fs := flag.NewFlagSet("template versions", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("template versions", stderr)
 		limit := fs.Int("limit", 0, "page size (1-200)")
 		cursor := fs.String("cursor", "", "page cursor")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -78,8 +74,7 @@ func runTemplate(c *client, args []string, stderr io.Writer) error {
 		}
 		return c.print(page)
 	case "current":
-		fs := flag.NewFlagSet("template current", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("template current", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -157,21 +152,17 @@ func runTemplateBuild(c *client, args []string, stderr io.Writer) error {
 	if len(positional) != 1 || file == "" {
 		return fmt.Errorf("usage: orrery template build <name> -f Dockerfile [--base TEMPLATE] [--context name=volume ...] [--secret id=secret ...] (with --base, -f holds only the build steps, no FROM)")
 	}
-	dockerfile := []byte(nil)
+	var data []byte
+	var err error
 	if file == "-" {
-		data, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			return err
-		}
-		dockerfile = data
+		data, err = io.ReadAll(os.Stdin)
 	} else {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		dockerfile = data
+		data, err = os.ReadFile(file)
 	}
-	build := &orreryclient.TemplateBuild{Dockerfile: string(dockerfile)}
+	if err != nil {
+		return err
+	}
+	build := &orreryclient.TemplateBuild{Dockerfile: string(data)}
 	if base != "" {
 		build.Base = &base
 	}

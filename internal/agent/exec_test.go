@@ -83,7 +83,7 @@ func TestStartExecReplaysFinishedRecord(t *testing.T) {
 			return stream, nil
 		},
 	}
-	if err := (&containerdDriver{r: r}).startExec(context.Background(), &nodev1.StartExec{
+	if err := (&containerdDriver{r: r}).startExec(context.Background(), sandboxID, execID, &nodev1.StartExec{
 		SandboxId: sandboxID.String(), ExecId: execID.String(),
 	}); err != nil {
 		t.Fatalf("startExec replay: %v", err)
@@ -123,7 +123,7 @@ func TestStartExecReplaysStartupDiagnostic(t *testing.T) {
 	}
 	stream := &fakeExecOutput{ctx: t.Context(), exited: make(chan struct{})}
 	r := newTestRuntime(root, stream)
-	if err := (&containerdDriver{r: r}).startExec(t.Context(), &nodev1.StartExec{SandboxId: sandboxID.String(), ExecId: execID.String()}); err != nil {
+	if err := (&containerdDriver{r: r}).startExec(t.Context(), sandboxID, execID, &nodev1.StartExec{SandboxId: sandboxID.String(), ExecId: execID.String()}); err != nil {
 		t.Fatal(err)
 	}
 	select {

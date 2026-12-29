@@ -170,10 +170,6 @@ func uuidPtr(id *uuid.UUID) *string {
 	return &s
 }
 
-func validScope(s string) bool {
-	return s == "read_only" || s == "user" || s == "admin"
-}
-
 func validDisplayName(s string) bool {
 	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsRune(s, '\x00') && utf8.RuneCountInString(s) <= maxNameLen
 }

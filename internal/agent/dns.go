@@ -102,9 +102,6 @@ func dnsName(name string) string {
 // zone, answering to the host source at addr; the self-check then exercises
 // the real zone/source path.
 func (s *dnsServer) reserveProbe(addr netip.Addr) {
-	if !addr.Is4() {
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.probeAddr = addr.Unmap()

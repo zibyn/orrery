@@ -40,9 +40,6 @@ type volumeTree struct {
 	entries map[string]generation.Entry
 }
 
-// errVolumePath marks a path that escapes the Volume.
-var errVolumePath = errors.New("path must stay inside the Volume")
-
 // cleanLocalPath is raw cleaned, when it is lexically inside its root: no
 // NUL, no ".." segment, not absolute. "" and "." name the root. A path that
 // escapes is refused, never rewritten.
@@ -66,16 +63,6 @@ func cleanLocalPath(raw string) (string, bool) {
 	return path.Clean(raw), true
 }
 
-// volumeLocalPath is a request path relative to the Volume root; a leading
-// "/" names the root too. Paths that escape are refused, never rewritten.
-func volumeLocalPath(raw string) (string, error) {
-	rel, ok := cleanLocalPath(strings.TrimPrefix(raw, "/"))
-	if !ok {
-		return "", errVolumePath
-	}
-	return rel, nil
-}
-
 // loadVolumeTree reads the {id} Volume's head manifest for a file request,
 // writing the problem itself when it cannot.
 func (s *Server) loadVolumeTree(w http.ResponseWriter, r *http.Request, p *principal) (volumeTree, string, bool) {
@@ -87,9 +74,9 @@ func (s *Server) loadVolumeTree(w http.ResponseWriter, r *http.Request, p *princ
 		writeProblem(w, "conflict", "the Volume is deleted")
 		return volumeTree{}, "", false
 	}
-	rel, err := volumeLocalPath(r.URL.Query().Get("path"))
-	if err != nil {
-		writeProblem(w, "invalid_request", err.Error())
+	rel, ok := cleanLocalPath(strings.TrimPrefix(r.URL.Query().Get("path"), "/"))
+	if !ok {
+		writeProblem(w, "invalid_request", "path must stay inside the Volume")
 		return volumeTree{}, "", false
 	}
 	tree, err := s.readVolumeTree(r.Context(), v.OwnerID, v.HeadGenerationID)

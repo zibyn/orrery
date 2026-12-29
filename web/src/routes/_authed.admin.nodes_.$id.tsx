@@ -1,36 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
-import { Pause, Play, Server, Trash } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Server, Trash } from 'lucide-react'
 
-import { api, ApiError, type CapacityNode, type ListResponse, type Node } from '@/api'
+import { api, ApiError, type Node } from '@/api'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { NodeCapacity } from '@/components/node-capacity'
-import { PageHeader } from '@/components/page-header'
+import { NodePauseResumeButton } from '@/components/node-pause-resume-button'
+import { PageBreadcrumb, PageHeader } from '@/components/page-header'
+import { Detail, EmptyState, LoadingRow } from '@/components/page-parts'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Spinner } from '@/components/ui/spinner'
 import {
   Table,
   TableBody,
@@ -43,6 +25,7 @@ import { useLocale } from '@/lib/i18n'
 import { NODE_STATUS_REASONS } from '@/lib/labels'
 import { nodeCapabilities, nodeGPUs } from '@/lib/node-detail'
 import { nodeListPollInterval, totalsFromInventory } from '@/lib/nodes'
+import { capacityQuery } from '@/lib/queries'
 import { formatTimestamp } from '@/lib/tokens'
 import { m } from '@/paraglide/messages'
 
@@ -56,21 +39,11 @@ const CAPABILITY_LEVELS: Record<string, { label: () => string; variant: 'success
   unsupported: { label: m.capability_unsupported, variant: 'secondary' },
 }
 
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-sm">{children}</dd>
-    </div>
-  )
-}
-
 function NodeDetailPage() {
   useLocale() // re-render on a language switch (see lib/i18n.tsx)
   const { id } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [confirmOpen, setConfirmOpen] = useState(false)
 
   const node = useQuery({
     queryKey: ['node', id],
@@ -86,8 +59,7 @@ function NodeDetailPage() {
   // react-query keeps the last data after a failed refetch; a deleted Node is gone.
   const current = notFound ? undefined : node.data
   const capacity = useQuery({
-    queryKey: ['capacity'],
-    queryFn: () => api<ListResponse<CapacityNode>>('GET', '/capacity'),
+    ...capacityQuery,
     refetchInterval: nodeListPollInterval(current && [current]),
   })
 
@@ -118,87 +90,51 @@ function NodeDetailPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         above={
-          <Breadcrumb aria-label={m.common_breadcrumb()}>
-            <BreadcrumbList>
-              <BreadcrumbItem>{m.nav_group_admin()}</BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbLink render={<Link to="/admin/nodes" />}>{m.nodes_title()}</BreadcrumbLink>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{current?.name ?? id}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+          <PageBreadcrumb
+            trail={[
+              { label: m.nav_group_admin() },
+              { label: m.nodes_title(), to: '/admin/nodes' },
+            ]}
+            current={current?.name ?? id}
+          />
         }
         title={current?.name ?? id}
 
         actions={
           current && (
             <>
-              {current.paused ? (
-                <Button
-                  variant="outline"
-                  disabled={busy || current.status === 'lost'}
-                  onClick={() => action.mutate('resume')}
-                >
-                  <Play data-icon="inline-start" />
-                  {m.nodes_resume()}
-                </Button>
-              ) : (
-                <Button variant="outline" disabled={busy} onClick={() => action.mutate('pause')}>
-                  <Pause data-icon="inline-start" />
-                  {m.nodes_pause()}
-                </Button>
-              )}
-              <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                <AlertDialogTrigger render={<Button variant="outline" disabled={busy} />}>
-                  <Trash data-icon="inline-start" />
-                  {m.common_delete()}
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{m.nodes_delete_confirm({ name: current.name })}</AlertDialogTitle>
-                    <AlertDialogDescription>{m.common_irreversible()}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      data-testid="confirm-action"
-                      onClick={() => {
-                        setConfirmOpen(false)
-                        remove.mutate()
-                      }}
-                    >
-                      {m.common_delete()}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <NodePauseResumeButton
+                paused={current.paused}
+                resumeDisabled={busy || current.status === 'lost'}
+                pauseDisabled={busy}
+                onAction={(verb) => action.mutate(verb)}
+              />
+              <ConfirmDialog
+                trigger={
+                  <AlertDialogTrigger render={<Button variant="outline" disabled={busy} />}>
+                    <Trash data-icon="inline-start" />
+                    {m.common_delete()}
+                  </AlertDialogTrigger>
+                }
+                title={m.nodes_delete_confirm({ name: current.name })}
+                description={m.common_irreversible()}
+                confirmLabel={m.common_delete()}
+                onConfirm={() => remove.mutate()}
+              />
             </>
           )
         }
       />
 
-      {node.isPending && (
-        <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-          <Spinner />
-          {m.node_loading()}
-        </div>
-      )}
+      {node.isPending && <LoadingRow label={m.node_loading()} />}
 
       {notFound && (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Server />
-            </EmptyMedia>
-            <EmptyTitle>{m.node_not_found_title()}</EmptyTitle>
-            <EmptyDescription>{m.node_not_found_description()}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState
+          className="border"
+          icon={<Server />}
+          title={m.node_not_found_title()}
+          description={m.node_not_found_description()}
+        />
       )}
 
       {current && (

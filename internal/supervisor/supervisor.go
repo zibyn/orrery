@@ -46,10 +46,11 @@ func Init() {
 	}
 }
 
-// Probe reports the container's own view of its limits. It never fails the
-// process: a missing file is reported as an empty value so the Agent can mark
-// that one capability unsupported.
-func Probe(workdir string) (Result, error) {
+// WriteProbeJSON is the `supervisor probe` command body. It reports the
+// container's own view of its limits and never fails: a missing file is
+// reported as an empty value so the Agent can mark that one capability
+// unsupported.
+func WriteProbeJSON(workdir string) error {
 	result := Result{
 		CPUMax:          cpuMax(),
 		MemoryMax:       readTrimmed(memoryMaxPath()),
@@ -60,15 +61,6 @@ func Probe(workdir string) (Result, error) {
 	}
 	result.NvidiaDevices, _ = filepath.Glob("/dev/nvidia*")
 	sort.Strings(result.NvidiaDevices)
-	return result, nil
-}
-
-// WriteProbeJSON is the `supervisor probe` command body.
-func WriteProbeJSON(workdir string) error {
-	result, err := Probe(workdir)
-	if err != nil {
-		return err
-	}
 	enc := json.NewEncoder(os.Stdout)
 	return enc.Encode(result)
 }

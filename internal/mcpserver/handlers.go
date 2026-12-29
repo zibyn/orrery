@@ -27,18 +27,7 @@ func requireSandboxID(id string) error {
 // Sandbox lifecycle.
 
 type sandboxCreateInput struct {
-	Name     *string                `json:"name"`
-	Labels   map[string]string      `json:"labels"`
-	Runtime  *string                `json:"runtime"`
-	Volumes  []client.SandboxVolume `json:"volumes"`
-	Template *string                `json:"template"`
-	Secrets  map[string]string      `json:"secrets"`
-	CPU      *float64               `json:"cpu"`
-	Memory   *int64                 `json:"memory"`
-	Disk     *int64                 `json:"disk"`
-	GPU      *client.SandboxGPU     `json:"gpu"`
-	IdleStop *int32                 `json:"idle_stop"`
-	Egress   *client.SandboxEgress  `json:"egress"`
+	client.CreateSandboxRequest
 }
 
 func (in *sandboxCreateInput) validate() error {
@@ -52,20 +41,7 @@ func (in *sandboxCreateInput) validate() error {
 }
 
 func (s *server) sandboxCreate(ctx context.Context, _ *sdk.CallToolRequest, in sandboxCreateInput) (*sdk.CallToolResult, error) {
-	created, err := s.c.CreateSandbox(ctx, client.CreateSandboxRequest{
-		Name:     in.Name,
-		Labels:   in.Labels,
-		Runtime:  in.Runtime,
-		Volumes:  in.Volumes,
-		Template: in.Template,
-		Secrets:  in.Secrets,
-		CPU:      in.CPU,
-		Memory:   in.Memory,
-		Disk:     in.Disk,
-		GPU:      in.GPU,
-		IdleStop: in.IdleStop,
-		Egress:   in.Egress,
-	}, "")
+	created, err := s.c.CreateSandbox(ctx, in.CreateSandboxRequest, "")
 	if err != nil {
 		return fail(err)
 	}
@@ -77,15 +53,8 @@ func (s *server) sandboxCreate(ctx context.Context, _ *sdk.CallToolRequest, in s
 }
 
 type sandboxGetInput struct {
-	SandboxID string `json:"sandbox_id"`
-	WaitFor   string `json:"wait_for"`
-}
-
-func (in *sandboxGetInput) validate() error {
-	if err := requireSandboxID(in.SandboxID); err != nil {
-		return err
-	}
-	return nil
+	sandboxIDInput
+	WaitFor string `json:"wait_for"`
 }
 
 func (s *server) sandboxGet(ctx context.Context, _ *sdk.CallToolRequest, in sandboxGetInput) (*sdk.CallToolResult, error) {
@@ -132,12 +101,7 @@ type sandboxIDInput struct {
 	SandboxID string `json:"sandbox_id"`
 }
 
-func (in *sandboxIDInput) validate() error {
-	if err := requireSandboxID(in.SandboxID); err != nil {
-		return err
-	}
-	return nil
-}
+func (in *sandboxIDInput) validate() error { return requireSandboxID(in.SandboxID) }
 
 func (s *server) sandboxStart(ctx context.Context, _ *sdk.CallToolRequest, in sandboxIDInput) (*sdk.CallToolResult, error) {
 	sb, err := s.c.StartSandbox(ctx, in.SandboxID)
@@ -216,13 +180,6 @@ func (in *execRunInput) validate() error {
 	return nil
 }
 
-func (in *execRunInput) wait() time.Duration {
-	if in.WaitSeconds == nil {
-		return 30 * time.Second
-	}
-	return time.Duration(*in.WaitSeconds) * time.Second
-}
-
 func (s *server) execRun(ctx context.Context, req *sdk.CallToolRequest, in execRunInput) (*sdk.CallToolResult, error) {
 	created, err := s.c.CreateExec(ctx, in.SandboxID, client.ExecRequest{
 		Argv:    []string{"sh", "-c", in.Command},
@@ -236,7 +193,11 @@ func (s *server) execRun(ctx context.Context, req *sdk.CallToolRequest, in execR
 		return fail(err)
 	}
 	token := req.Params.GetProgressToken()
-	deadline := time.Now().Add(in.wait())
+	wait := 30 * time.Second
+	if in.WaitSeconds != nil {
+		wait = time.Duration(*in.WaitSeconds) * time.Second
+	}
+	deadline := time.Now().Add(wait)
 	exec := created
 	var frames []client.Frame
 	var offset int64
@@ -450,18 +411,14 @@ func (s *server) fileStat(ctx context.Context, _ *sdk.CallToolRequest, in fileIn
 }
 
 type fileReadInput struct {
-	SandboxID string `json:"sandbox_id"`
-	Path      string `json:"path"`
-	Offset    int64  `json:"offset"`
-	Limit     int64  `json:"limit"`
+	fileInput
+	Offset int64 `json:"offset"`
+	Limit  int64 `json:"limit"`
 }
 
 func (in *fileReadInput) validate() error {
-	if err := requireSandboxID(in.SandboxID); err != nil {
+	if err := in.fileInput.validate(); err != nil {
 		return err
-	}
-	if in.Path == "" {
-		return fmt.Errorf("path is required")
 	}
 	if in.Offset < 0 {
 		return fmt.Errorf("offset must not be negative")
@@ -489,9 +446,6 @@ func (s *server) fileRead(ctx context.Context, _ *sdk.CallToolRequest, in fileRe
 			return fail(err)
 		}
 	}
-	if len(data) > fileLimit {
-		data = data[:fileLimit]
-	}
 	body := map[string]any{
 		"path":         in.Path,
 		"offset":       in.Offset,
@@ -518,18 +472,14 @@ func (s *server) fileRead(ctx context.Context, _ *sdk.CallToolRequest, in fileRe
 }
 
 type fileWriteInput struct {
-	SandboxID string `json:"sandbox_id"`
-	Path      string `json:"path"`
-	Content   string `json:"content"`
-	Encoding  string `json:"encoding"`
+	fileInput
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
 }
 
 func (in *fileWriteInput) validate() error {
-	if err := requireSandboxID(in.SandboxID); err != nil {
+	if err := in.fileInput.validate(); err != nil {
 		return err
-	}
-	if in.Path == "" {
-		return fmt.Errorf("path is required")
 	}
 	if in.Encoding != "" && in.Encoding != "text" && in.Encoding != "base64" {
 		return fmt.Errorf("encoding must be text or base64")

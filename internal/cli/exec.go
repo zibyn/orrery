@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -27,8 +26,7 @@ func runExec(c *client, args []string, stderr io.Writer) error {
 	case "run":
 		return runExecRun(c, args[1:], stderr)
 	case "cancel":
-		fs := flag.NewFlagSet("exec cancel", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlags("exec cancel", stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -46,8 +44,7 @@ func runExec(c *client, args []string, stderr io.Writer) error {
 }
 
 func runExecRun(c *client, args []string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("exec run", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("exec run", stderr)
 	cwd := fs.String("cwd", "", "working directory inside /workspace")
 	timeout := fs.Int64("timeout", 0, "timeout in seconds; 0 means none")
 	useStdin := fs.Bool("stdin", false, "send this process's stdin")

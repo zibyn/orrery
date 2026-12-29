@@ -367,11 +367,10 @@ func (d *containerdDriver) setupNetwork(id uuid.UUID, dir string, policy []egres
 // networkMu sees the old file or the new one, never a torn one.
 func saveNetwork(dir string, network sandboxNetwork) error {
 	raw, _ := json.Marshal(network)
-	tmp := filepath.Join(dir, "network.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "network.json"), raw, 0o644); err != nil {
 		return fmt.Errorf("record network.json: %w", err)
 	}
-	return os.Rename(tmp, filepath.Join(dir, "network.json"))
+	return nil
 }
 
 // removeNetwork reads and removes the Sandbox's network.json under networkMu,
@@ -476,12 +475,7 @@ func (d *containerdDriver) setLinks(ctx context.Context, links []*nodev1.Sandbox
 // compares equal exactly when proto.Equal does. It lets removedLinks diff sets
 // in O(E) instead of O(E²) on every push.
 func linkKey(link *nodev1.SandboxLink) string {
-	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(link)
-	if err != nil {
-		// Generated messages with no required fields cannot fail to marshal;
-		// keep a distinct key rather than panicking.
-		return link.String()
-	}
+	raw, _ := proto.MarshalOptions{Deterministic: true}.Marshal(link)
 	return string(raw)
 }
 
@@ -510,11 +504,10 @@ func saveSandboxLinks(dataRoot string, links []*nodev1.SandboxLink) error {
 	if err != nil {
 		return fmt.Errorf("encode SandboxLinks: %w", err)
 	}
-	tmp := sandboxLinksPath(dataRoot) + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := writeFileAtomic(sandboxLinksPath(dataRoot), raw, 0o644); err != nil {
 		return fmt.Errorf("record SandboxLinks: %w", err)
 	}
-	return os.Rename(tmp, sandboxLinksPath(dataRoot))
+	return nil
 }
 
 // loadSandboxLinks is the last recorded SandboxLinks set, or none. An Access

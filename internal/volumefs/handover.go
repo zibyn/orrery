@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"syscall"
 	"time"
 
@@ -72,55 +73,30 @@ type pausedVolume struct {
 }
 
 func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedVolume, error) {
-	addresses := make([]string, 0, len(d.mounts))
-	for address := range d.mounts {
-		addresses = append(addresses, address)
-	}
-	sort.Strings(addresses)
 	conn.SetDeadline(time.Now().Add(5 * time.Minute)) //nolint:errcheck // bounds a hung successor
 	// One mount per message, acknowledged before the next, so a stream read
 	// never merges two descriptors' headers.
-	for _, address := range addresses {
+	for _, address := range slices.Sorted(maps.Keys(d.mounts)) {
 		srv := d.mounts[address].srv
-		header, _ := json.Marshal(handoverMount{
+		if err := sendMount(conn, reader, handoverMount{
 			Address: address, Init: *srv.KernelSettings(), Negotiated: srv.NegotiatedFlags(),
-		})
-		rights := syscall.UnixRights(int(srv.SessionFile().Fd()))
-		if _, _, err := conn.WriteMsgUnix(append(header, '\n'), rights, nil); err != nil {
+		}, int(srv.SessionFile().Fd()), "mount "+address); err != nil {
 			return nil, err
-		}
-		if err := expectLine(reader, "ok"); err != nil {
-			return nil, fmt.Errorf("mount %s: %w", address, err)
 		}
 	}
 	// Read-only Generation mounts are stateless.
-	generations := make([]string, 0, len(d.generations))
-	for generation := range d.generations {
-		generations = append(generations, generation)
-	}
-	sort.Strings(generations)
-	for _, generation := range generations {
+	for _, generation := range slices.Sorted(maps.Keys(d.generations)) {
 		srv := d.generations[generation].srv
-		header, _ := json.Marshal(handoverMount{
+		if err := sendMount(conn, reader, handoverMount{
 			Generation: generation, GenerationMount: true, Init: *srv.KernelSettings(), Negotiated: srv.NegotiatedFlags(),
-		})
-		rights := syscall.UnixRights(int(srv.SessionFile().Fd()))
-		if _, _, err := conn.WriteMsgUnix(append(header, '\n'), rights, nil); err != nil {
+		}, int(srv.SessionFile().Fd()), "generation "+generation); err != nil {
 			return nil, err
-		}
-		if err := expectLine(reader, "ok"); err != nil {
-			return nil, fmt.Errorf("generation %s: %w", generation, err)
 		}
 	}
 	// A writable session cannot be answered by two processes: each Volume
 	// stops and drains here, and its state goes over with it (runtime.md §17).
-	volumes := make([]string, 0, len(d.volumes))
-	for volume := range d.volumes {
-		volumes = append(volumes, volume)
-	}
-	sort.Strings(volumes)
 	var paused []pausedVolume
-	for _, volume := range volumes {
+	for _, volume := range slices.Sorted(maps.Keys(d.volumes)) {
 		p, err := d.pauseVolume(d.volumes[volume])
 		// StopReading is irreversible: a Volume that got that far is served
 		// again even when the handover fails, so it must be in `paused`, or
@@ -131,12 +107,9 @@ func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedV
 		if err != nil {
 			return paused, fmt.Errorf("Volume %s: %w", volume, err)
 		}
-		header, _ := json.Marshal(handoverMount{Volume: volume, Init: p.init, Negotiated: p.negotiated})
-		if _, _, err := conn.WriteMsgUnix(append(header, '\n'), syscall.UnixRights(p.fd), nil); err != nil {
+		if err := sendMount(conn, reader, handoverMount{Volume: volume, Init: p.init, Negotiated: p.negotiated},
+			p.fd, "Volume "+volume); err != nil {
 			return paused, err
-		}
-		if err := expectLine(reader, "ok"); err != nil {
-			return paused, fmt.Errorf("Volume %s: %w", volume, err)
 		}
 	}
 	end, _ := json.Marshal(handoverMount{End: true})
@@ -144,6 +117,20 @@ func (d *daemon) sendMounts(conn *net.UnixConn, reader *bufio.Reader) ([]pausedV
 		return paused, err
 	}
 	return paused, expectLine(reader, "ready")
+}
+
+// sendMount sends one mount's header and descriptor, then waits for the
+// successor to acknowledge it.
+func sendMount(conn *net.UnixConn, reader *bufio.Reader, header handoverMount, fd int, label string) error {
+	encoded, _ := json.Marshal(header)
+	rights := syscall.UnixRights(fd)
+	if _, _, err := conn.WriteMsgUnix(append(encoded, '\n'), rights, nil); err != nil {
+		return err
+	}
+	if err := expectLine(reader, "ok"); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	return nil
 }
 
 // pauseVolume stops reading a Volume's session, waits for the requests in

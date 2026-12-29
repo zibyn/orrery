@@ -119,9 +119,6 @@ func (u *usageTracker) record(nodeID uuid.UUID, conn *agentConn, id uuid.UUID, s
 		}
 	}
 	sample.nodeID = nodeID
-	if u.samples == nil {
-		u.samples = map[uuid.UUID]usageSample{}
-	}
 	u.samples[id] = sample
 }
 

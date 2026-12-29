@@ -182,7 +182,7 @@ func TestCredentialResolvesPushHost(t *testing.T) {
 		t.Fatalf("ParseCredential: %v", err)
 	}
 	for _, host := range []string{"127.0.0.1:15000", "host.docker.internal:15000"} {
-		if !cred.Has(host) {
+		if _, ok := cred.Get(host); !ok {
 			t.Fatalf("credential does not resolve %s", host)
 		}
 		registry, err := name.NewRegistry(host)
@@ -201,7 +201,7 @@ func TestCredentialResolvesPushHost(t *testing.T) {
 			t.Fatalf("%s resolved to %+v", host, cfg)
 		}
 	}
-	if cred.Has("registry.example:5000") {
+	if _, ok := cred.Get("registry.example:5000"); ok {
 		t.Fatal("unknown host resolved")
 	}
 }
@@ -212,8 +212,14 @@ func TestCredentialAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred.Alias("172.17.0.1:15000", "127.0.0.1:15000")
-	if !cred.Has("172.17.0.1:15000") {
+	if _, ok := cred.Get("172.17.0.1:15000"); !ok {
 		t.Fatal("alias did not resolve")
+	}
+}
+
+func TestParseCredentialRejectsMalformed(t *testing.T) {
+	if _, err := ParseCredential("not json"); err == nil {
+		t.Fatal("malformed credential was accepted")
 	}
 }
 
